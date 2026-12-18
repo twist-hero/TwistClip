@@ -182,6 +182,8 @@ def test_launcher_files_exist():
     assert "scripts\\start.ps1" in bat_text
     assert "-ExecutionPolicy Bypass" in bat_text
     assert "pause" in bat_text.lower()
+    assert "TWISTCLIP PRO" in bat_text
+    assert all(ord(ch) < 128 for ch in bat_text)
 
     script = ps1.read_text(encoding="utf-8")
     # First run bootstraps everything the app needs; later runs reuse it.
@@ -197,8 +199,18 @@ def test_launcher_files_exist():
         "TWISTCLIP_FFPROBE",
         "--open-browser",
         "twistclip.cli",
+        # Pro startup screen with big ASCII logo, version/build and status.
+        "function Show-Banner",
+        "function Get-AppVersion",
+        "function Get-FfmpegVersion",
+        "TWISTCLIP PRO",
+        "TWISTCLIP READY",
+        "Write-Field 'Version'",
+        "Write-Field 'Python'",
+        "Write-Field 'ffmpeg'",
     ):
         assert needle in script, needle
+    assert all(ord(ch) < 128 for ch in script)
 
     # Never embed secrets or user-specific paths in the shared launcher.
     assert "C:\\Users\\CLEMENT" not in script

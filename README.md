@@ -31,7 +31,8 @@ Double-click **`Make-Share-Zip.bat`**. It builds a clean zip in `dist\` (for exa
    `.venv`, and installs the Python packages with `pip install -e .`.
 4. Finds `ffmpeg`/`ffprobe` on the PC; if they are missing it downloads a static build into
    `%LOCALAPPDATA%\Programs\ffmpeg\bin` (again, no admin prompt).
-5. Starts the web app and opens `http://localhost:8080/` in the default browser.
+5. Shows a TWISTCLIP PRO startup screen with the version and build, folder, data folder and Python/ffmpeg
+   status, then starts the web app and opens `http://localhost:8080/` in the default browser.
 
 Keep the Command Prompt window open while using the app; press `Ctrl+C` or close it to stop the server.
 Later runs skip the installs and start in a few seconds. Each person still enters their own AI keys (for

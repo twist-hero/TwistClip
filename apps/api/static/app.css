@@ -548,6 +548,9 @@ input,textarea,select{color:var(--fg)}
   letter-spacing:-.03em;display:inline-flex;align-items:baseline;white-space:nowrap}
 .wordmark b{font-weight:700}
 .wordmark span{font-weight:300;color:#fff}
+.wordmark .pro-tag{font-style:normal;font-family:var(--display);font-size:8px;font-weight:700;
+  letter-spacing:.14em;color:#0B0B0C;background:#fff;border-radius:3px;padding:2px 4px;
+  margin-left:6px;align-self:center;line-height:1}
 .crumb span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chips{margin-left:auto;display:flex;align-items:center;border:1px solid var(--line);
   border-radius:7px;overflow:hidden;flex:none}

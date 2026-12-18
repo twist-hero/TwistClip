@@ -40,10 +40,10 @@ $Root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $Root
 
 function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }
-function Step([string]$Text) { Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
-function Ok([string]$Text) { Write-Host "    ok  $Text" -ForegroundColor Green }
-function Warn([string]$Text) { Write-Host "    !!  $Text" -ForegroundColor Yellow }
-function Fail([string]$Text) { Write-Host "    XX  $Text" -ForegroundColor Red }
+function Step([string]$Text) { Write-Host ""; Write-Host ("  > " + $Text) -ForegroundColor Cyan }
+function Ok([string]$Text) { Write-Host ("    [ok] " + $Text) -ForegroundColor Green }
+function Warn([string]$Text) { Write-Host ("    [!!] " + $Text) -ForegroundColor Yellow }
+function Fail([string]$Text) { Write-Host ("    [XX] " + $Text) -ForegroundColor Red }
 
 function Fatal([string]$Message) {
   Fail $Message
@@ -51,6 +51,104 @@ function Fatal([string]$Message) {
     try { Read-Host "Press Enter to close" | Out-Null } catch {}
   }
   exit 1
+}
+
+# --------------------------------------------------------------------------- #
+# Banner and status helpers
+# --------------------------------------------------------------------------- #
+
+function Get-AppVersion {
+  $value = ''
+  $pyproj = Join-Path $Root 'pyproject.toml'
+  if (Test-Path -LiteralPath $pyproj -PathType Leaf) {
+    try {
+      foreach ($line in (Get-Content -LiteralPath $pyproj -ErrorAction Stop)) {
+        if ($line -match '^\s*version\s*=\s*"([^"]+)"') { $value = $Matches[1]; break }
+      }
+    } catch {}
+  }
+  if (-not $value) {
+    $models = Join-Path $Root 'twistclip\domain\models.py'
+    if (Test-Path -LiteralPath $models -PathType Leaf) {
+      try {
+        foreach ($line in (Get-Content -LiteralPath $models -ErrorAction Stop)) {
+          if ($line -match 'ENGINE_VERSION\s*=\s*"([^"]+)"') { $value = $Matches[1]; break }
+        }
+      } catch {}
+    }
+  }
+  if (-not $value) { $value = '0.0.0' }
+  return $value
+}
+
+function Get-DataDir {
+  if ($env:TWISTCLIP_DATA) { return $env:TWISTCLIP_DATA }
+  if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'TWISTCLIP') }
+  return (Join-Path $HOME 'AppData\Local\TWISTCLIP')
+}
+
+function Write-Field([string]$Label, [string]$Value, [string]$Color = 'White') {
+  Write-Host ("  {0,-10} " -f ($Label + ':')) -ForegroundColor DarkGray -NoNewline
+  Write-Host $Value -ForegroundColor $Color
+}
+
+function Write-Rule([string]$Char = '-', [string]$Color = 'DarkGray') {
+  Write-Host ("  " + ($Char * 68)) -ForegroundColor $Color
+}
+
+function Get-PythonVersion([string]$Exe) {
+  if (-not $Exe -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return '' }
+  try {
+    $out = & $Exe -c "import sys; print('%d.%d.%d' % sys.version_info[:3])" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $out) {
+      $line = ($out | Select-Object -First 1)
+      if ($line) { return $line.ToString().Trim() }
+    }
+  } catch {}
+  return ''
+}
+
+function Get-FfmpegVersion([string]$Dir) {
+  if (-not $Dir) { return '' }
+  $exe = Join-Path $Dir 'ffmpeg.exe'
+  if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return '' }
+  $r = Invoke-CaptureProcess -FilePath $exe -Arguments '-version' -TimeoutMs 5000
+  if ($r.ExitCode -eq 0) {
+    $first = ($r.StdOut -split "`r?`n" | Select-Object -First 1)
+    if ($first -and $first -match 'ffmpeg version\s+(\S+)') { return $Matches[1] }
+  }
+  return ''
+}
+
+function Show-Banner {
+  $version = Get-AppVersion
+  $build = 'dev'
+  try {
+    $sha = Get-LocalSha
+    if ($sha) { $build = Get-ShortSha $sha }
+  } catch {}
+
+  Write-Host ''
+  foreach ($row in @(
+    ' _________          _______  _____ _______ _____ _      _____ _____',
+    '|__   __\ \        / /_   _|/ ____|__   __/ ____| |    |_   _|  __ \',
+    '   | |   \ \  /\  / /  | | | (___    | | | |    | |      | | | |__) |',
+    '   | |    \ \/  \/ /   | |  \___ \   | | | |    | |      | | |  ___/',
+    '   | |     \  /\  /   _| |_ ____) |  | | | |____| |____ _| |_| |',
+    '   |_|      \/  \/   |_____|_____/   |_|  \_____|______|_____|_|'
+  )) {
+    Write-Host ("  " + $row) -ForegroundColor Cyan
+  }
+  Write-Host ''
+  Write-Host ("  TWISTCLIP PRO   v{0}   build {1}" -f $version, $build) -ForegroundColor White
+  Write-Host '  Long video -> captioned short clips' -ForegroundColor DarkGray
+  Write-Host '  Clips | Captions | Faceless Studio | Custom Music' -ForegroundColor DarkGray
+  Write-Host ''
+  Write-Rule
+  Write-Field 'Folder' $Root
+  Write-Field 'Data' (Get-DataDir) 'Gray'
+  Write-Rule
+  Write-Host ''
 }
 
 # --------------------------------------------------------------------------- #
@@ -752,8 +850,7 @@ function Show-UpdateNotice {
 # --------------------------------------------------------------------------- #
 
 function Invoke-Main {
-  Say "TWISTCLIP" 'White'
-  Say "Folder: $Root"
+  Show-Banner
 
   if ($UpdateOnly) {
     [void](Update-TwistClip)
@@ -805,9 +902,13 @@ function Invoke-Main {
   # ---- 3. Python: reuse .venv, else find or install Python --------------- #
   $venvDir = Join-Path $Root '.venv'
   $venvPy = Join-Path $venvDir 'Scripts\python.exe'
+  $pyLabel = ''
 
   if (Test-PythonOk $venvPy) {
-    Ok "Python environment: .venv"
+    $pyVer = Get-PythonVersion $venvPy
+    if (-not $pyVer) { $pyVer = 'ready' }
+    $pyLabel = "$pyVer (.venv)"
+    Ok "Python $pyVer (.venv)"
   } else {
     $basePy = Find-SystemPython
     if (-not $basePy) {
@@ -817,7 +918,8 @@ function Invoke-Main {
     if (-not $basePy) {
       Fatal "Python was installed but could not be found. Install Python 3.12 from python.org and run the launcher again."
     }
-    Ok "Python: $basePy"
+    $baseVer = Get-PythonVersion $basePy
+    if ($baseVer) { Ok "Python $baseVer ($basePy)" } else { Ok "Python: $basePy" }
     if (Test-Path -LiteralPath $venvDir) {
       Warn "The old .venv folder cannot be used; rebuilding it."
       try {
@@ -831,6 +933,10 @@ function Invoke-Main {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $venvPy -PathType Leaf)) {
       Fatal "Could not create the Python environment. Make sure Python's venv module is installed."
     }
+    $venvVer = Get-PythonVersion $venvPy
+    if (-not $venvVer) { $venvVer = $baseVer }
+    if (-not $venvVer) { $venvVer = 'ready' }
+    $pyLabel = "$venvVer (.venv)"
   }
 
   # ---- 4. Python packages (first run, or when pyproject.toml changes) ---- #
@@ -839,46 +945,109 @@ function Invoke-Main {
   $pyHash = ''
   try { $pyHash = (Get-FileHash -LiteralPath $pyproj -Algorithm SHA256).Hash } catch {}
   $readyHash = ''
+  $markerRaw = ''
   if (Test-Path -LiteralPath $marker -PathType Leaf) {
-    try { $readyHash = (Get-Content -LiteralPath $marker -Raw -ErrorAction Stop).Trim() } catch {}
+    try {
+      $markerRaw = (Get-Content -LiteralPath $marker -Raw -ErrorAction Stop).Trim()
+      if ($markerRaw -match '^[0-9a-fA-F]{64}$') {
+        $readyHash = $markerRaw.ToUpperInvariant()
+      } elseif ($pyHash) {
+        # Older launcher stored the install time. Migrate it without reinstalling
+        # when pyproject.toml has not changed since that install.
+        try {
+          $stampTime = [datetimeoffset]::Parse($markerRaw, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+          if ($stampTime -ge (Get-Item -LiteralPath $pyproj).LastWriteTimeUtc) { $readyHash = $pyHash }
+        } catch {}
+      }
+    } catch {}
   }
   $needInstall = -not (Test-PythonDeps $venvPy)
   if (-not $needInstall -and $pyHash) {
     if ($readyHash -ne $pyHash) { $needInstall = $true }
   }
+  $packagesLabel = ''
   if ($needInstall) {
-    Step "Installing TwistClip packages (first run only, this can take a minute)"
-    & $venvPy -m pip install --disable-pip-version-check --no-input -e $Root
-    if ($LASTEXITCODE -ne 0) {
+    Step "Installing Python packages (first run only, this can take a minute)"
+    $pipLog = Join-Path $env:TEMP ("twistclip-pip-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + ".log")
+    $oldPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $pipCode = 1
+    try {
+      & $venvPy -m pip install --disable-pip-version-check --no-input -e $Root *> $pipLog
+      $pipCode = $LASTEXITCODE
+    } catch {
+      $pipCode = 1
+      try { Add-Content -LiteralPath $pipLog -Value $_.Exception.Message } catch {}
+    } finally {
+      $ErrorActionPreference = $oldPref
+    }
+    if ($pipCode -ne 0) {
+      if (Test-Path -LiteralPath $pipLog) {
+        Say "    pip said:" 'DarkGray'
+        Get-Content -LiteralPath $pipLog -Tail 12 -ErrorAction SilentlyContinue | ForEach-Object { Say "    $_" 'Red' }
+        Remove-Item -LiteralPath $pipLog -Force -ErrorAction SilentlyContinue
+      }
       Fatal "Could not install the Python packages. Check the internet connection and run the launcher again."
     }
+    Remove-Item -LiteralPath $pipLog -Force -ErrorAction SilentlyContinue
     if ($pyHash) {
       Set-Content -LiteralPath $marker -Value $pyHash -Encoding ASCII
     } else {
       Set-Content -LiteralPath $marker -Value (Get-Date).ToString('o') -Encoding ASCII
     }
-    Ok "Packages installed"
+    $packagesLabel = 'installed'
+    Ok "Python packages installed"
   } else {
+    if ($pyHash -and $markerRaw -ne $pyHash) {
+      try { Set-Content -LiteralPath $marker -Value $pyHash -Encoding ASCII } catch {}
+    }
+    $packagesLabel = 'ready'
     Ok "Python packages are ready"
   }
 
   # ---- 5. ffmpeg / ffprobe ------------------------------------------------ #
   $ffDir = Find-FfmpegDir
   if (-not $ffDir) { $ffDir = Install-Ffmpeg }
+  $ffLabel = ''
   if ($ffDir) {
     $env:TWISTCLIP_FFMPEG = Join-Path $ffDir 'ffmpeg.exe'
     $env:TWISTCLIP_FFPROBE = Join-Path $ffDir 'ffprobe.exe'
-    Ok "ffmpeg: $ffDir"
+    $ffVer = Get-FfmpegVersion $ffDir
+    if ($ffVer) {
+      $ffLabel = $ffVer
+      Ok "ffmpeg $ffVer ready"
+    } else {
+      $ffLabel = 'ready'
+      Ok "ffmpeg ready ($ffDir)"
+    }
   } else {
+    $ffLabel = 'missing'
     Warn "ffmpeg is not available. The app still opens, but clips and faceless videos need ffmpeg."
   }
 
   # ---- 6. start the web app ----------------------------------------------- #
   $url = "http://localhost:$chosen/"
-  Step "Starting TwistClip at $url"
-  Say "    Keep this window open while you use the app. Press Ctrl+C to stop." 'Gray'
+  $buildLabel = 'dev'
+  try {
+    $shaNow = Get-LocalSha
+    if ($shaNow) { $buildLabel = Get-ShortSha $shaNow }
+  } catch {}
+  Write-Host ''
+  Write-Rule '=' 'DarkCyan'
+  Write-Host "   TWISTCLIP READY" -ForegroundColor Green
+  Write-Field 'Version' ("v{0}  (build {1})" -f (Get-AppVersion), $buildLabel) 'White'
+  Write-Field 'URL' $url 'Cyan'
+  if ($pyLabel) { Write-Field 'Python' $pyLabel 'White' }
+  if ($packagesLabel) { Write-Field 'Packages' $packagesLabel 'White' }
+  if ($ffLabel) { Write-Field 'ffmpeg' $ffLabel 'White' }
+  Write-Field 'Data' (Get-DataDir) 'Gray'
+  Write-Rule '=' 'DarkCyan'
+  Write-Host ''
+  Step "Starting server..."
+  Say "    Keep this window open while you use the app. Press Ctrl+C to stop." 'DarkGray'
+  Say ""
 
-  $serverArgs = @('-X', 'utf8', '-m', 'twistclip.cli', 'serve', '--port', "$chosen")
+  $serverArgs = @('-X', 'utf8', '-m', 'twistclip.cli', 'serve', '--port', "$chosen", '--log-level', 'warning')
   if (-not $NoBrowser) { $serverArgs += '--open-browser' }
   & $venvPy @serverArgs
   $code = $LASTEXITCODE

@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 chcp 65001 >nul
-title TWISTCLIP
+title TWISTCLIP PRO
 pushd "%~dp0"
 
 if not exist "%~dp0scripts\start.ps1" (

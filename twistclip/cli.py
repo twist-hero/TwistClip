@@ -160,7 +160,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
                 pass
 
     display_host = "localhost" if host in {"127.0.0.1", "localhost", "::1", "[::1]"} else host
-    print(f"TWISTCLIP listening on http://{display_host}:{actual_port}")
+    from twistclip.domain.models import ENGINE_VERSION
+
+    print(f"TWISTCLIP v{ENGINE_VERSION} listening on http://{display_host}:{actual_port}")
+    print(f"  version   {ENGINE_VERSION}")
     print(f"  data      {settings.get().data_dir}")
     print(f"  workspace {cfg}")
     sys.stdout.flush()
