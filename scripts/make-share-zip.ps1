@@ -232,10 +232,10 @@ try {
   if ($hasGitRepo -and $dirty) {
     Say ""
     Say "Note: you have uncommitted code changes. They are included in this zip," 'Yellow'
-    Say "      but friends' automatic updates only pick them up after you commit and push." 'Yellow'
+    Say "      but friends' update checks only pick them up after you commit and push." 'Yellow'
   }
 
-  # ---- automatic updates explanation ------------------------------------- #
+  # ---- update prompt explanation ----------------------------------------- #
   $repoUrl = ''
   $branch = 'main'
   $sourceFile = Join-Path $Root 'scripts\update-source.json'
@@ -248,7 +248,7 @@ try {
   }
   if ($repoUrl) {
     Say ""
-    Say "Automatic updates: friends' copies check $repoUrl ($branch) every time they start."
+    Say "Update prompts: friends' copies check $repoUrl ($branch) every time they start and ask before installing."
     $isPublic = $null
     if (-not $NoNetwork -and $repoUrl -match 'github\.com[/:]([^/]+)/([^/]+?)(?:\.git)?/?$') {
       $owner = $Matches[1]
@@ -261,10 +261,10 @@ try {
       }
     }
     if ($isPublic -eq $true) {
-      Say "Repo is public: push new commits to '$branch' and friends get them on their next start." 'Green'
+      Say "Repo is public: push new commits to '$branch' and friends are prompted on their next start." 'Green'
     } elseif ($isPublic -eq $false) {
       Say "Important: this GitHub repo is private (or could not be checked)." 'Yellow'
-      Say "Friends cannot download automatic updates until the repo is public:" 'Yellow'
+      Say "Friends cannot download updates until the repo is public:" 'Yellow'
       Say "GitHub -> repository -> Settings -> General -> Danger Zone -> Change visibility -> Public." 'Yellow'
     }
   }
