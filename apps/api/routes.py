@@ -194,7 +194,12 @@ def auto_edit_file(request: Request, project_id: str) -> FileResponse:
     target = settings.get().renders_dir / project.id / 'auto.mp4'
     if not target.is_file():
         raise NotFound('No auto-edit result yet.', code='no_result')
-    return FileResponse(target, media_type='video/mp4', filename='auto.mp4')
+    return FileResponse(
+        target,
+        media_type='video/mp4',
+        filename='auto.mp4',
+        content_disposition_type='inline',
+    )
 
 @router.delete('/projects/{project_id}')
 def delete_project(request: Request, project_id: str) -> dict[str, Any]:
@@ -634,13 +639,18 @@ def download(render_id: str, request: Request) -> FileResponse:
     try:
         resolved = path.resolve()
         allowed = settings.get().renders_dir.resolve(), settings.get().work_dir.resolve()
-        if not any((resolved == base in resolved.parents for base in allowed)):
+        if not any(resolved == base or base in resolved.parents for base in allowed):
             raise NotFound('That file no longer exists.', code='file_not_found')
     except (OSError, ValueError):
         raise NotFound('That file no longer exists.', code='file_not_found')
     if not resolved.is_file():
         raise NotFound('That file was removed from disk.', code='file_not_found')
-    return FileResponse(resolved, filename=resolved.name, media_type='video/mp4')
+    return FileResponse(
+        resolved,
+        filename=resolved.name,
+        media_type='video/mp4',
+        content_disposition_type='inline',
+    )
 
 @router.get('/exports')
 def list_exports(request: Request, project_id: str | None=None) -> dict[str, Any]:
@@ -689,7 +699,13 @@ def download_export(request: Request, project_id: str, name: str) -> FileRespons
         raise NotFound('That export is gone.', code='file_not_found')
     media_types = {'.zip': 'application/zip', '.mp4': 'video/mp4', '.json': 'application/json', '.srt': 'application/x-subrip', '.edl': 'text/plain'}
     media = media_types.get(target.suffix.lower(), 'application/octet-stream')
-    return FileResponse(target, filename=target.name, media_type=media)
+    disposition = 'inline' if target.suffix.lower() == '.mp4' else 'attachment'
+    return FileResponse(
+        target,
+        filename=target.name,
+        media_type=media,
+        content_disposition_type=disposition,
+    )
 
 @router.get('/brand')
 def get_brand(request: Request) -> dict[str, Any]:
@@ -1734,7 +1750,12 @@ def get_faceless_video_file(request: Request, video_id: str) -> FileResponse:
     if not path.is_file():
         raise NotFound('The faceless video file is missing from disk.', code='video_file_missing')
     name = ''.join(ch if ch.isalnum() or ch in '-_. ' else '_' for ch in (video.title or video.id)).strip()[:60] or video.id
-    return FileResponse(path, media_type='video/mp4', filename=f'{name}.mp4')
+    return FileResponse(
+        path,
+        media_type='video/mp4',
+        filename=f'{name}.mp4',
+        content_disposition_type='inline',
+    )
 
 
 @router.delete('/faceless/videos/{video_id}')

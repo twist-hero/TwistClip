@@ -2006,7 +2006,13 @@ async function loadExports(projectId) {
 
       <span class="hint">${item.short_side ? `${item.short_side}p · ` : ""}${mb(item.bytes)}</span>
 
-      <button class="btn small ghost" data-action="publish-export" data-clip="${esc(item.clip_id)}" data-render="${esc(item.id)}">Publish</button></div>`),
+      <div style="display:flex;gap:6px;align-items:center">
+
+        <button class="btn small" data-action="play" data-url="${esc(item.url)}">${ic("play", 12)}Play</button>
+
+        <button class="btn small ghost" data-action="publish-export" data-clip="${esc(item.clip_id)}" data-render="${esc(item.id)}">Publish</button>
+
+      </div></div>`),
 
     ...packages.map((item) => `<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px;align-items:center">
 
