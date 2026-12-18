@@ -1,0 +1,906 @@
+#requires -Version 5.1
+<#
+  TwistClip one-click launcher for Windows.
+
+  Started by Start-TwistClip.bat. What it does, in order:
+    1. If TwistClip is already running on this PC, just opens the browser.
+    2. Checks GitHub for a newer version and installs it automatically
+       (git pull for git clones, archive download for zip installs).
+    3. Finds Python 3.11+ (or installs Python 3.12 for the current user).
+    4. Creates .venv in the project folder and installs the Python packages.
+    5. Finds ffmpeg/ffprobe (or downloads a static build into LocalAppData).
+    6. Starts the web app and opens it in the default browser.
+
+  Everything is installed per-user, so no administrator password is needed.
+  The install work is done only once; later runs start in a couple of seconds.
+  User data and API keys live in %LOCALAPPDATA%\TWISTCLIP, so updates never
+  touch them.
+
+  Optional arguments (mostly for testing):
+    -Port 8090     use a specific port instead of 8080 (or the next free one)
+    -NoBrowser     do not open the browser
+    -NoPause       never wait for Enter on failure
+    -SkipUpdate    do not check GitHub for updates on this launch
+    -UpdateOnly    check/install updates and exit (nothing else)
+#>
+[CmdletBinding()]
+param(
+  [int]$Port = 0,
+  [switch]$NoBrowser,
+  [switch]$NoPause,
+  [switch]$SkipUpdate,
+  [switch]$UpdateOnly
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $Root
+
+function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }
+function Step([string]$Text) { Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
+function Ok([string]$Text) { Write-Host "    ok  $Text" -ForegroundColor Green }
+function Warn([string]$Text) { Write-Host "    !!  $Text" -ForegroundColor Yellow }
+function Fail([string]$Text) { Write-Host "    XX  $Text" -ForegroundColor Red }
+
+function Fatal([string]$Message) {
+  Fail $Message
+  if (-not $NoPause) {
+    try { Read-Host "Press Enter to close" | Out-Null } catch {}
+  }
+  exit 1
+}
+
+# --------------------------------------------------------------------------- #
+# Ports and existing instance
+# --------------------------------------------------------------------------- #
+
+function Test-TwistClipAt([int]$p) {
+  $resp = $null
+  try {
+    $req = [System.Net.HttpWebRequest]::Create("http://127.0.0.1:${p}/api/v1/faceless/catalog")
+    $req.Method = 'GET'
+    $req.Timeout = 2000
+    $req.ReadWriteTimeout = 2000
+    $req.Proxy = $null
+    $resp = $req.GetResponse()
+    $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
+    try { $body = $reader.ReadToEnd() } finally { $reader.Close() }
+    return ($body -match '"caption_styles"' -and $body -match '"steps"')
+  } catch {
+    return $false
+  } finally {
+    if ($resp) { try { $resp.Close() } catch {} }
+  }
+}
+
+function Test-PortFree([int]$p) {
+  $listener = $null
+  try {
+    $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $p)
+    $listener.Start()
+    $listener.Stop()
+    return $true
+  } catch {
+    if ($listener) { try { $listener.Stop() } catch {} }
+    return $false
+  }
+}
+
+function Open-Browser([string]$Url) {
+  try {
+    Start-Process $Url | Out-Null
+    return $true
+  } catch {
+    Warn "Could not open the browser automatically. Open this address yourself: $Url"
+    return $false
+  }
+}
+
+# --------------------------------------------------------------------------- #
+# Python
+# --------------------------------------------------------------------------- #
+
+function Test-PythonOk([string]$exe) {
+  if (-not $exe) { return $false }
+  if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $false }
+  try {
+    $out = & $exe -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $line = $out | Select-Object -First 1
+    if (-not $line) { return $false }
+    $ver = [version]($line.ToString().Trim())
+    return ($ver -ge [version]'3.11')
+  } catch {
+    return $false
+  }
+}
+
+function Find-SystemPython {
+  $found = New-Object System.Collections.Generic.List[string]
+  $py = Get-Command 'py.exe' -ErrorAction SilentlyContinue
+  if ($py -and $py.Source) {
+    foreach ($tag in @('-3.12', '-3.13', '-3.11', '-3.14', '-3')) {
+      try {
+        $out = & $py.Source $tag -c "import sys; print(sys.executable)" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $out) {
+          $line = ($out | Select-Object -First 1)
+          if ($line) { $found.Add($line.ToString().Trim()) }
+        }
+      } catch {}
+    }
+  }
+  foreach ($name in @('python.exe', 'python3.exe')) {
+    $cmd = Get-Command $name -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -and $cmd.Source -notmatch 'WindowsApps') {
+      $found.Add($cmd.Source)
+    }
+  }
+  if ($env:LOCALAPPDATA) {
+    foreach ($ver in @('Python313', 'Python312', 'Python311', 'Python314')) {
+      $p = Join-Path $env:LOCALAPPDATA "Programs\Python\$ver\python.exe"
+      if (Test-Path -LiteralPath $p -PathType Leaf) { $found.Add($p) }
+    }
+  }
+  foreach ($p in @(
+    'C:\Python313\python.exe',
+    'C:\Python312\python.exe',
+    'C:\Python311\python.exe',
+    'C:\Program Files\Python313\python.exe',
+    'C:\Program Files\Python312\python.exe'
+  )) {
+    if (Test-Path -LiteralPath $p -PathType Leaf) { $found.Add($p) }
+  }
+  foreach ($candidate in ($found | Select-Object -Unique)) {
+    if (Test-PythonOk $candidate) { return $candidate }
+  }
+  return $null
+}
+
+function Install-Python {
+  $arch = $env:PROCESSOR_ARCHITECTURE
+  if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
+  $suffix = 'amd64'
+  if ($arch -eq 'ARM64') { $suffix = 'arm64' }
+  $ver = '3.12.8'
+  $name = "python-$ver-$suffix.exe"
+  $url = "https://www.python.org/ftp/python/$ver/$name"
+  $dest = Join-Path $env:TEMP "twistclip-$name"
+
+  Step "Installing Python $ver (one time, no admin needed)"
+  Say "    Downloading $url"
+  $downloaded = $false
+  $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+  if ($curl -and $curl.Source) {
+    & curl.exe -L --fail --retry 2 --silent --show-error -o $dest $url
+    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $dest -PathType Leaf)) { $downloaded = $true }
+  }
+  if (-not $downloaded) {
+    try {
+      Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 900
+      $downloaded = (Test-Path -LiteralPath $dest -PathType Leaf)
+    } catch {
+      Warn "Download failed: $($_.Exception.Message)"
+    }
+  }
+  if (-not $downloaded) {
+    Fail "Could not download Python. Check the internet connection, then run the launcher again."
+    return $false
+  }
+
+  try {
+    $sig = Get-AuthenticodeSignature -LiteralPath $dest
+    if ($sig.Status -ne 'Valid') {
+      Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+      Fail "The Python installer could not be verified (signature: $($sig.Status)). Download stopped."
+      return $false
+    }
+  } catch {
+    Warn "Could not check the Python installer signature; continuing."
+  }
+
+  Say "    Running the Python installer (silent, this can take a minute)..."
+  $arguments = '/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0 Include_doc=0 Shortcuts=0'
+  try {
+    $proc = Start-Process -FilePath $dest -ArgumentList $arguments -Wait -PassThru
+  } catch {
+    Fail "The Python installer could not start: $($_.Exception.Message)"
+    return $false
+  } finally {
+    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+  }
+  if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
+    Fail "The Python installer exited with code $($proc.ExitCode)."
+    return $false
+  }
+  Ok "Python $ver installed"
+  return $true
+}
+
+function Test-PythonDeps([string]$exe) {
+  try {
+    & $exe -c "import fastapi, uvicorn, pydantic, multipart" 2>$null
+    return ($LASTEXITCODE -eq 0)
+  } catch {
+    return $false
+  }
+}
+
+# --------------------------------------------------------------------------- #
+# ffmpeg
+# --------------------------------------------------------------------------- #
+
+function Test-FfmpegDir([string]$dir) {
+  if (-not $dir) { return $false }
+  return ((Test-Path -LiteralPath (Join-Path $dir 'ffmpeg.exe') -PathType Leaf) -and
+          (Test-Path -LiteralPath (Join-Path $dir 'ffprobe.exe') -PathType Leaf))
+}
+
+function Find-FfmpegDir {
+  $dirs = New-Object System.Collections.Generic.List[string]
+  if ($env:TWISTCLIP_FFMPEG) {
+    $d = Split-Path -Parent $env:TWISTCLIP_FFMPEG
+    if ($d) { $dirs.Add($d) }
+  }
+  $cmd = Get-Command 'ffmpeg.exe' -ErrorAction SilentlyContinue
+  if ($cmd -and $cmd.Source) { $dirs.Add((Split-Path -Parent $cmd.Source)) }
+
+  $roots = New-Object System.Collections.Generic.List[string]
+  if ($env:LOCALAPPDATA) {
+    $roots.Add((Join-Path $env:LOCALAPPDATA 'Programs\ffmpeg'))
+    $roots.Add((Join-Path $env:LOCALAPPDATA 'TwistClip\ffmpeg'))
+    $roots.Add((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'))
+  }
+  $roots.Add('C:\ffmpeg\bin')
+  $roots.Add('C:\Program Files\ffmpeg\bin')
+  $roots.Add((Join-Path $Root 'tools\ffmpeg\bin'))
+  $roots.Add((Join-Path $Root 'tools\ffmpeg'))
+
+  foreach ($r in $roots) {
+    if (-not (Test-Path -LiteralPath $r -PathType Container)) { continue }
+    $dirs.Add($r)
+    try {
+      foreach ($sub in (Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue)) {
+        $dirs.Add($sub.FullName)
+        $bin = Join-Path $sub.FullName 'bin'
+        if (Test-Path -LiteralPath $bin -PathType Container) { $dirs.Add($bin) }
+      }
+    } catch {}
+  }
+  foreach ($d in ($dirs | Select-Object -Unique)) {
+    if (Test-FfmpegDir $d) { return $d }
+  }
+  return $null
+}
+
+function Install-Ffmpeg {
+  $urls = @(
+    'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+    'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
+  )
+  $stamp = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+  $tmp = Join-Path $env:TEMP "twistclip-ffmpeg-$stamp"
+  New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+  $zip = Join-Path $tmp 'ffmpeg.zip'
+
+  Step "Installing ffmpeg (one time, about 120 MB download)"
+  $downloaded = $false
+  $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+  foreach ($url in $urls) {
+    Say "    Downloading $url"
+    try {
+      if ($curl -and $curl.Source) {
+        & curl.exe -L --fail --retry 2 --silent --show-error --max-time 900 -o $zip $url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $zip -PathType Leaf) -and ((Get-Item -LiteralPath $zip).Length -gt 5000000)) {
+          $downloaded = $true
+          break
+        }
+      } else {
+        Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 900
+        if ((Test-Path -LiteralPath $zip -PathType Leaf) -and ((Get-Item -LiteralPath $zip).Length -gt 5000000)) {
+          $downloaded = $true
+          break
+        }
+      }
+    } catch {
+      Warn "Download failed from this mirror: $($_.Exception.Message)"
+    }
+    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+  }
+  if (-not $downloaded) {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Fail "Could not download ffmpeg. Check the internet connection, then run the launcher again."
+    return $null
+  }
+
+  Say "    Unpacking ffmpeg..."
+  $extract = Join-Path $tmp 'extract'
+  $unpacked = $false
+  try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extract)
+    $unpacked = $true
+  } catch {}
+  if (-not $unpacked) {
+    try {
+      Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+      $unpacked = $true
+    } catch {
+      Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+      Fail "Could not unpack the ffmpeg download: $($_.Exception.Message)"
+      return $null
+    }
+  }
+
+  $ff = Get-ChildItem -LiteralPath $extract -Recurse -Filter 'ffmpeg.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+  $fp = Get-ChildItem -LiteralPath $extract -Recurse -Filter 'ffprobe.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $ff -or -not $fp) {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Fail "The ffmpeg download did not contain ffmpeg.exe and ffprobe.exe."
+    return $null
+  }
+
+  $targetDir = Join-Path $env:LOCALAPPDATA 'Programs\ffmpeg\bin'
+  New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+  Copy-Item -LiteralPath $ff.FullName -Destination (Join-Path $targetDir 'ffmpeg.exe') -Force
+  Copy-Item -LiteralPath $fp.FullName -Destination (Join-Path $targetDir 'ffprobe.exe') -Force
+  Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  if (Test-FfmpegDir $targetDir) {
+    Ok "ffmpeg installed to $targetDir"
+    return $targetDir
+  }
+  Fail "ffmpeg was downloaded but could not be copied to $targetDir."
+  return $null
+}
+
+# --------------------------------------------------------------------------- #
+# Automatic updates
+# --------------------------------------------------------------------------- #
+
+function Get-GitPath {
+  $cmd = Get-Command 'git.exe' -ErrorAction SilentlyContinue
+  if (-not $cmd) { $cmd = Get-Command 'git' -ErrorAction SilentlyContinue }
+  if ($cmd -and $cmd.Source) { return $cmd.Source }
+  $fallback = 'C:\Program Files\Git\cmd\git.exe'
+  if (Test-Path -LiteralPath $fallback -PathType Leaf) { return $fallback }
+  return $null
+}
+
+function Get-ShortSha([string]$Sha) {
+  if (-not $Sha) { return '' }
+  if ($Sha.Length -gt 7) { return $Sha.Substring(0, 7) }
+  return $Sha
+}
+
+function Join-Args([string[]]$Items) {
+  $parts = @()
+  foreach ($item in $Items) {
+    if ($null -eq $item) { $parts += '""'; continue }
+    $value = [string]$item
+    if ($value.Length -eq 0 -or $value -match '[\s"]') {
+      $parts += '"' + ($value -replace '"', '\"') + '"'
+    } else {
+      $parts += $value
+    }
+  }
+  return ($parts -join ' ')
+}
+
+function Invoke-CaptureProcess {
+  param(
+    [string]$FilePath,
+    [string]$Arguments = '',
+    [int]$TimeoutMs = 15000,
+    [string]$WorkingDirectory = ''
+  )
+  $proc = $null
+  try {
+    $si = New-Object System.Diagnostics.ProcessStartInfo
+    $si.FileName = $FilePath
+    $si.Arguments = $Arguments
+    $si.UseShellExecute = $false
+    $si.CreateNoWindow = $true
+    $si.RedirectStandardOutput = $true
+    $si.RedirectStandardError = $true
+    if ($WorkingDirectory) { $si.WorkingDirectory = $WorkingDirectory }
+    $si.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+    $si.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $si
+    if (-not $proc.Start()) {
+      return @{ ExitCode = -1; StdOut = ''; StdErr = 'could not start process'; TimedOut = $false }
+    }
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit($TimeoutMs)) {
+      try { $proc.Kill() } catch {}
+      return @{ ExitCode = -1; StdOut = ''; StdErr = 'timed out'; TimedOut = $true }
+    }
+    try { $proc.WaitForExit() } catch {}
+    $stdout = ''
+    $stderr = ''
+    try { $stdout = [string]$outTask.Result } catch {}
+    try { $stderr = [string]$errTask.Result } catch {}
+    return @{ ExitCode = $proc.ExitCode; StdOut = $stdout; StdErr = $stderr; TimedOut = $false }
+  } catch {
+    return @{ ExitCode = -1; StdOut = ''; StdErr = $_.Exception.Message; TimedOut = $false }
+  } finally {
+    if ($proc) { try { $proc.Dispose() } catch {} }
+  }
+}
+
+function Get-UpdateSource {
+  $repoUrl = 'https://github.com/twist-hero/TwistClip.git'
+  $branch = 'main'
+  $file = Join-Path $Root 'scripts\update-source.json'
+  if (Test-Path -LiteralPath $file -PathType Leaf) {
+    try {
+      $cfg = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+      if ($cfg.repo) { $repoUrl = [string]$cfg.repo }
+      if ($cfg.branch) { $branch = [string]$cfg.branch }
+    } catch {}
+  }
+  if ($env:TWISTCLIP_UPDATE_REPO) { $repoUrl = $env:TWISTCLIP_UPDATE_REPO }
+  if ($env:TWISTCLIP_UPDATE_BRANCH) { $branch = $env:TWISTCLIP_UPDATE_BRANCH }
+  return @{ Repo = $repoUrl.Trim(); Branch = $branch.Trim() }
+}
+
+function Get-GitHubRepoInfo([string]$RepoUrl) {
+  if (-not $RepoUrl) { return $null }
+  $m = [regex]::Match($RepoUrl, 'github\.com[/:]([^/]+)/([^/]+?)(?:\.git)?/?$')
+  if ($m.Success) {
+    return @{ Owner = $m.Groups[1].Value; Name = $m.Groups[2].Value }
+  }
+  return $null
+}
+
+function Get-RemoteShaViaGit([string]$GitExe, [string]$RepoUrl, [string]$Branch) {
+  $line = Join-Args @('ls-remote', '--heads', $RepoUrl, "refs/heads/$Branch")
+  $r = Invoke-CaptureProcess -FilePath $GitExe -Arguments $line -TimeoutMs 15000
+  if ($r.ExitCode -eq 0) {
+    $m = [regex]::Match($r.StdOut, '(?m)^([0-9a-f]{40})\s+refs/heads/')
+    if ($m.Success) { return $m.Groups[1].Value }
+  }
+  return $null
+}
+
+function Get-RemoteShaViaApi([string]$RepoUrl, [string]$Branch) {
+  $info = Get-GitHubRepoInfo $RepoUrl
+  if (-not $info) { return $null }
+  try {
+    $uri = "https://api.github.com/repos/$($info.Owner)/$($info.Name)/commits/$Branch"
+    $resp = Invoke-RestMethod -Uri $uri -UserAgent 'TwistClip' -TimeoutSec 10 -ErrorAction Stop
+    if ($resp -and $resp.sha -and ([string]$resp.sha -match '^[0-9a-f]{40}$')) {
+      return [string]$resp.sha
+    }
+  } catch {}
+  # Public repos also expose the commit list as an Atom feed (no API rate limit).
+  try {
+    $feed = "https://github.com/$($info.Owner)/$($info.Name)/commits/$Branch.atom"
+    $resp = Invoke-WebRequest -Uri $feed -UseBasicParsing -UserAgent 'TwistClip' -TimeoutSec 10 -ErrorAction Stop
+    $m = [regex]::Match([string]$resp.Content, 'Commit/([0-9a-f]{40})')
+    if ($m.Success) { return $m.Groups[1].Value }
+  } catch {}
+  return $null
+}
+
+function Get-RemoteSha {
+  param([hashtable]$Source)
+  $gitExe = Get-GitPath
+  $hasRepo = Test-Path -LiteralPath (Join-Path $Root '.git')
+  if ($hasRepo -and $gitExe) {
+    $sha = Get-RemoteShaViaGit $gitExe $Source.Repo $Source.Branch
+    if ($sha) { return $sha }
+  }
+  $sha = Get-RemoteShaViaApi $Source.Repo $Source.Branch
+  if ($sha) { return $sha }
+  if (-not ($hasRepo -and $gitExe) -and $gitExe) {
+    $sha = Get-RemoteShaViaGit $gitExe $Source.Repo $Source.Branch
+    if ($sha) { return $sha }
+  }
+  return $null
+}
+
+function Get-LocalSha {
+  $gitExe = Get-GitPath
+  if ($gitExe -and (Test-Path -LiteralPath (Join-Path $Root '.git'))) {
+    $r = Invoke-CaptureProcess -FilePath $gitExe -Arguments 'rev-parse HEAD' -TimeoutMs 8000 -WorkingDirectory $Root
+    if ($r.ExitCode -eq 0) {
+      $line = ($r.StdOut -split "`r?`n" | Select-Object -First 1)
+      if ($line -and $line.Trim() -match '^[0-9a-f]{40}$') { return $line.Trim() }
+    }
+  }
+  $stampFile = Join-Path $Root '.twistclip-version'
+  if (Test-Path -LiteralPath $stampFile -PathType Leaf) {
+    try {
+      $line = (Get-Content -LiteralPath $stampFile -ErrorAction Stop | Select-Object -First 1)
+      if ($line -and $line.Trim() -match '^[0-9a-f]{40}$') { return $line.Trim() }
+    } catch {}
+  }
+  return $null
+}
+
+function Set-LocalStamp([string]$Sha) {
+  if ($Sha -match '^[0-9a-f]{40}$') {
+    try {
+      Set-Content -LiteralPath (Join-Path $Root '.twistclip-version') -Value $Sha -Encoding ASCII
+    } catch {}
+  }
+}
+
+function Test-RemoteIsNewer([string]$RemoteSha) {
+  $localSha = Get-LocalSha
+  if (-not $localSha) { return $true }
+  if ($localSha -eq $RemoteSha) { return $false }
+  $gitExe = Get-GitPath
+  if ($gitExe -and (Test-Path -LiteralPath (Join-Path $Root '.git'))) {
+    $line = Join-Args @('merge-base', '--is-ancestor', $RemoteSha, 'HEAD')
+    $r = Invoke-CaptureProcess -FilePath $gitExe -Arguments $line -TimeoutMs 15000 -WorkingDirectory $Root
+    # Exit 0 means this clone already contains the remote commit (local is ahead).
+    if ($r.ExitCode -eq 0) { return $false }
+  }
+  return $true
+}
+
+function Copy-TreeOverlay([string]$SourceDir, [string]$DestDir) {
+  if (-not (Test-Path -LiteralPath $DestDir)) {
+    New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
+  }
+  foreach ($item in (Get-ChildItem -LiteralPath $SourceDir -Force)) {
+    $target = Join-Path $DestDir $item.Name
+    if ($item.PSIsContainer) {
+      Copy-TreeOverlay $item.FullName $target
+    } else {
+      Copy-Item -LiteralPath $item.FullName -Destination $target -Force
+    }
+  }
+}
+
+function Update-TwistClipViaZip {
+  param([hashtable]$Source, [string]$RemoteSha)
+  $info = Get-GitHubRepoInfo $Source.Repo
+  $archiveUrl = $env:TWISTCLIP_UPDATE_ARCHIVE_URL
+  if (-not $info -and -not $archiveUrl) {
+    Warn "Automatic update needs a GitHub repository address; starting the current version."
+    return $false
+  }
+  $stamp = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+  $tmp = Join-Path $env:TEMP "twistclip-update-$stamp"
+  $zipFile = Join-Path $tmp 'update.zip'
+  $extract = Join-Path $tmp 'extract'
+  $newApps = Join-Path $Root 'apps.twistclip-new'
+  $oldApps = Join-Path $Root 'apps.twistclip-old'
+  $newPkg = Join-Path $Root 'twistclip.twistclip-new'
+  $oldPkg = Join-Path $Root 'twistclip.twistclip-old'
+  $swapped = $false
+  try {
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    Step "Downloading TwistClip update ($(Get-ShortSha $RemoteSha))"
+    if ($archiveUrl) {
+      $url = $archiveUrl
+    } else {
+      $url = "https://codeload.github.com/$($info.Owner)/$($info.Name)/zip/refs/heads/$($Source.Branch)"
+    }
+    $downloaded = $false
+    $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+    if ($curl -and $curl.Source) {
+      & curl.exe -L --fail --retry 2 --silent --show-error --max-time 180 -o $zipFile $url
+      if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $zipFile -PathType Leaf)) { $downloaded = $true }
+    }
+    if (-not $downloaded) {
+      try {
+        Invoke-WebRequest -Uri $url -OutFile $zipFile -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
+        $downloaded = (Test-Path -LiteralPath $zipFile -PathType Leaf)
+      } catch {}
+    }
+    if (-not $downloaded -or (Get-Item -LiteralPath $zipFile).Length -lt 1000) {
+      Warn "Could not download the update (the GitHub repo may be private). Starting the current version."
+      return $false
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $extract)
+    $srcRoot = $null
+    foreach ($dir in (Get-ChildItem -LiteralPath $extract -Directory)) {
+      if (Test-Path -LiteralPath (Join-Path $dir.FullName 'pyproject.toml') -PathType Leaf) {
+        $srcRoot = $dir.FullName
+        break
+      }
+    }
+    if (-not $srcRoot -or
+        -not (Test-Path -LiteralPath (Join-Path $srcRoot 'apps\api\main.py') -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $srcRoot 'twistclip\cli.py') -PathType Leaf)) {
+      Warn "The downloaded update did not look like TwistClip. Starting the current version."
+      return $false
+    }
+
+    # Remove leftovers from an interrupted earlier update.
+    foreach ($p in @($newApps, $oldApps, $newPkg, $oldPkg)) {
+      if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    # Stage the new code next to the old code first, so a failed copy can be undone.
+    Copy-Item -LiteralPath (Join-Path $srcRoot 'apps') -Destination $newApps -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $srcRoot 'twistclip') -Destination $newPkg -Recurse -Force
+    if (-not (Test-Path -LiteralPath (Join-Path $newApps 'api\main.py') -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $newPkg 'cli.py') -PathType Leaf)) {
+      Warn "The update was incomplete. Starting the current version."
+      return $false
+    }
+
+    $movedApps = $false
+    $movedPkg = $false
+    try {
+      if (Test-Path -LiteralPath (Join-Path $Root 'apps')) {
+        Move-Item -LiteralPath (Join-Path $Root 'apps') -Destination $oldApps
+        $movedApps = $true
+      }
+      Move-Item -LiteralPath $newApps -Destination (Join-Path $Root 'apps')
+
+      if (Test-Path -LiteralPath (Join-Path $Root 'twistclip')) {
+        Move-Item -LiteralPath (Join-Path $Root 'twistclip') -Destination $oldPkg
+        $movedPkg = $true
+      }
+      Move-Item -LiteralPath $newPkg -Destination (Join-Path $Root 'twistclip')
+      $swapped = $true
+    } catch {
+      # Put the previous code back if the swap failed halfway.
+      try { if (Test-Path -LiteralPath (Join-Path $Root 'apps')) { Remove-Item -LiteralPath (Join-Path $Root 'apps') -Recurse -Force } } catch {}
+      try { if ($movedApps -and (Test-Path -LiteralPath $oldApps)) { Move-Item -LiteralPath $oldApps -Destination (Join-Path $Root 'apps') } } catch {}
+      try { if (Test-Path -LiteralPath (Join-Path $Root 'twistclip')) { Remove-Item -LiteralPath (Join-Path $Root 'twistclip') -Recurse -Force } } catch {}
+      try { if ($movedPkg -and (Test-Path -LiteralPath $oldPkg)) { Move-Item -LiteralPath $oldPkg -Destination (Join-Path $Root 'twistclip') } } catch {}
+      throw
+    }
+
+    # Copy the rest (top-level files, scripts, tools, ...) over the current install.
+    # Skip developer files that are not part of the shared app.
+    $skipNames = @('tests', 'docs', 'desktop', 'reports', 'research', '.github', '.git')
+    foreach ($item in (Get-ChildItem -LiteralPath $srcRoot -Force)) {
+      if ($item.Name -eq 'apps' -or $item.Name -eq 'twistclip') { continue }
+      if ($skipNames -contains $item.Name) { continue }
+      if (-not $item.PSIsContainer) {
+        if ($item.Name -match '^_') { continue }
+        if ($item.Name -eq 'MYFACELESSAI_DASHBOARD_ANALYSIS.md') { continue }
+        if ($item.Name -eq 'rea-dashboard.evidence.json') { continue }
+      }
+      $target = Join-Path $Root $item.Name
+      if ($item.PSIsContainer) {
+        Copy-TreeOverlay $item.FullName $target
+      } else {
+        Copy-Item -LiteralPath $item.FullName -Destination $target -Force
+      }
+    }
+
+    foreach ($p in @($oldApps, $oldPkg)) {
+      if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    Set-LocalStamp $RemoteSha
+    Ok "Updated TwistClip to $(Get-ShortSha $RemoteSha)"
+    return $true
+  } catch {
+    if ($swapped) {
+      try { if (Test-Path -LiteralPath (Join-Path $Root 'apps')) { Remove-Item -LiteralPath (Join-Path $Root 'apps') -Recurse -Force } } catch {}
+      try { if (Test-Path -LiteralPath $oldApps) { Move-Item -LiteralPath $oldApps -Destination (Join-Path $Root 'apps') } } catch {}
+      try { if (Test-Path -LiteralPath (Join-Path $Root 'twistclip')) { Remove-Item -LiteralPath (Join-Path $Root 'twistclip') -Recurse -Force } } catch {}
+      try { if (Test-Path -LiteralPath $oldPkg) { Move-Item -LiteralPath $oldPkg -Destination (Join-Path $Root 'twistclip') } } catch {}
+    }
+    Warn "Automatic update failed: $($_.Exception.Message). Starting the current version."
+    return $false
+  } finally {
+    foreach ($p in @($newApps, $newPkg)) {
+      if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+function Update-TwistClip {
+  param([switch]$Quiet)
+  $source = Get-UpdateSource
+  $remote = Get-RemoteSha $source
+  if (-not $remote) {
+    if (-not $Quiet) {
+      Warn "Update check skipped (could not reach GitHub). Starting the installed version."
+    }
+    return $false
+  }
+  $local = Get-LocalSha
+  if ($local -eq $remote) {
+    if (-not $Quiet) { Ok "TwistClip is up to date ($(Get-ShortSha $remote))" }
+    return $false
+  }
+  if (-not (Test-RemoteIsNewer $remote)) {
+    if (-not $Quiet) { Ok "TwistClip is up to date ($(Get-ShortSha $local))" }
+    return $false
+  }
+
+  $gitExe = Get-GitPath
+  if ($gitExe -and (Test-Path -LiteralPath (Join-Path $Root '.git'))) {
+    # A git clone: only update when there are no local code edits.
+    $dirty = Invoke-CaptureProcess -FilePath $gitExe -Arguments 'status --porcelain --untracked-files=no' -TimeoutMs 15000 -WorkingDirectory $Root
+    if ($dirty.ExitCode -ne 0 -or $dirty.StdOut.Trim().Length -gt 0) {
+      Warn "This folder has local code changes; skipping the automatic update."
+      return $false
+    }
+    Step "Updating TwistClip to $(Get-ShortSha $remote)"
+    $line = Join-Args @('pull', '--ff-only', 'origin', $source.Branch)
+    $pull = Invoke-CaptureProcess -FilePath $gitExe -Arguments $line -TimeoutMs 180000 -WorkingDirectory $Root
+    if ($pull.ExitCode -ne 0) {
+      $detail = (($pull.StdErr + ' ' + $pull.StdOut).Trim() -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 1)
+      Warn "Automatic update failed: $detail. Starting the current version."
+      return $false
+    }
+    Set-LocalStamp $remote
+    Ok "Updated TwistClip to $(Get-ShortSha $remote)"
+    return $true
+  }
+
+  return (Update-TwistClipViaZip -Source $source -RemoteSha $remote)
+}
+
+function Show-UpdateNotice {
+  try {
+    $source = Get-UpdateSource
+    $remote = Get-RemoteSha $source
+    if ($remote -and (Test-RemoteIsNewer $remote)) {
+      Warn "A newer version of TwistClip is available. Close the running TWISTCLIP window, then double-click Start-TwistClip.bat again to install it."
+    }
+  } catch {}
+}
+
+# --------------------------------------------------------------------------- #
+# Main
+# --------------------------------------------------------------------------- #
+
+function Invoke-Main {
+  Say "TWISTCLIP" 'White'
+  Say "Folder: $Root"
+
+  if ($UpdateOnly) {
+    [void](Update-TwistClip)
+    return 0
+  }
+
+  # ---- 1. pick a port, or reuse a copy that is already running ----------- #
+  $basePort = 8080
+  if ($Port -gt 0) {
+    $basePort = $Port
+  } elseif ($env:TWISTCLIP_PORT) {
+    try { $basePort = [int]$env:TWISTCLIP_PORT } catch {}
+  }
+
+  $chosen = 0
+  if ($Port -gt 0) {
+    if (Test-TwistClipAt $Port) {
+      $url = "http://localhost:$Port/"
+      Ok "TwistClip is already running at $url"
+      if (-not $SkipUpdate) { Show-UpdateNotice }
+      if (-not $NoBrowser) { [void](Open-Browser $url) }
+      return 0
+    }
+    if (-not (Test-PortFree $Port)) {
+      Fatal "Port $Port is already used by another program. Close it, or start with a different -Port."
+    }
+    $chosen = $Port
+  } else {
+    foreach ($p in ($basePort..($basePort + 20))) {
+      if (Test-TwistClipAt $p) {
+        $url = "http://localhost:$p/"
+        Ok "TwistClip is already running at $url"
+        if (-not $SkipUpdate) { Show-UpdateNotice }
+        if (-not $NoBrowser) { [void](Open-Browser $url) }
+        return 0
+      }
+      if (Test-PortFree $p) { $chosen = $p; break }
+    }
+    if ($chosen -eq 0) {
+      Fatal "No free port was found between $basePort and $($basePort + 20)."
+    }
+  }
+
+  # ---- 2. automatic updates (before Python/packages are touched) --------- #
+  if (-not $SkipUpdate) {
+    [void](Update-TwistClip)
+  }
+
+  # ---- 3. Python: reuse .venv, else find or install Python --------------- #
+  $venvDir = Join-Path $Root '.venv'
+  $venvPy = Join-Path $venvDir 'Scripts\python.exe'
+
+  if (Test-PythonOk $venvPy) {
+    Ok "Python environment: .venv"
+  } else {
+    $basePy = Find-SystemPython
+    if (-not $basePy) {
+      if (-not (Install-Python)) { return 1 }
+      $basePy = Find-SystemPython
+    }
+    if (-not $basePy) {
+      Fatal "Python was installed but could not be found. Install Python 3.12 from python.org and run the launcher again."
+    }
+    Ok "Python: $basePy"
+    if (Test-Path -LiteralPath $venvDir) {
+      Warn "The old .venv folder cannot be used; rebuilding it."
+      try {
+        Remove-Item -LiteralPath $venvDir -Recurse -Force
+      } catch {
+        Fatal "Could not rebuild .venv. Close other TwistClip windows and run the launcher again."
+      }
+    }
+    Step "Creating the Python environment (.venv)"
+    & $basePy -m venv $venvDir
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $venvPy -PathType Leaf)) {
+      Fatal "Could not create the Python environment. Make sure Python's venv module is installed."
+    }
+  }
+
+  # ---- 4. Python packages (first run, or when pyproject.toml changes) ---- #
+  $marker = Join-Path $venvDir '.twistclip-ready'
+  $pyproj = Join-Path $Root 'pyproject.toml'
+  $pyHash = ''
+  try { $pyHash = (Get-FileHash -LiteralPath $pyproj -Algorithm SHA256).Hash } catch {}
+  $readyHash = ''
+  if (Test-Path -LiteralPath $marker -PathType Leaf) {
+    try { $readyHash = (Get-Content -LiteralPath $marker -Raw -ErrorAction Stop).Trim() } catch {}
+  }
+  $needInstall = -not (Test-PythonDeps $venvPy)
+  if (-not $needInstall -and $pyHash) {
+    if ($readyHash -ne $pyHash) { $needInstall = $true }
+  }
+  if ($needInstall) {
+    Step "Installing TwistClip packages (first run only, this can take a minute)"
+    & $venvPy -m pip install --disable-pip-version-check --no-input -e $Root
+    if ($LASTEXITCODE -ne 0) {
+      Fatal "Could not install the Python packages. Check the internet connection and run the launcher again."
+    }
+    if ($pyHash) {
+      Set-Content -LiteralPath $marker -Value $pyHash -Encoding ASCII
+    } else {
+      Set-Content -LiteralPath $marker -Value (Get-Date).ToString('o') -Encoding ASCII
+    }
+    Ok "Packages installed"
+  } else {
+    Ok "Python packages are ready"
+  }
+
+  # ---- 5. ffmpeg / ffprobe ------------------------------------------------ #
+  $ffDir = Find-FfmpegDir
+  if (-not $ffDir) { $ffDir = Install-Ffmpeg }
+  if ($ffDir) {
+    $env:TWISTCLIP_FFMPEG = Join-Path $ffDir 'ffmpeg.exe'
+    $env:TWISTCLIP_FFPROBE = Join-Path $ffDir 'ffprobe.exe'
+    Ok "ffmpeg: $ffDir"
+  } else {
+    Warn "ffmpeg is not available. The app still opens, but clips and faceless videos need ffmpeg."
+  }
+
+  # ---- 6. start the web app ----------------------------------------------- #
+  $url = "http://localhost:$chosen/"
+  Step "Starting TwistClip at $url"
+  Say "    Keep this window open while you use the app. Press Ctrl+C to stop." 'Gray'
+
+  $serverArgs = @('-X', 'utf8', '-m', 'twistclip.cli', 'serve', '--port', "$chosen")
+  if (-not $NoBrowser) { $serverArgs += '--open-browser' }
+  & $venvPy @serverArgs
+  $code = $LASTEXITCODE
+  # 0 = normal stop, 130 / 0xC000013A = stopped with Ctrl+C or the window was closed
+  $stoppedByUser = @(0, 130, -1073741510, 3221225786)
+  if ($stoppedByUser -notcontains $code) {
+    Fatal "TwistClip stopped with exit code $code. See the messages above."
+  }
+  return 0
+}
+
+try {
+  $result = Invoke-Main
+  if ($null -eq $result) { $result = 0 }
+  exit ([int]$result)
+} catch {
+  Fail "Unexpected error: $($_.Exception.Message)"
+  if (-not $NoPause) {
+    try { Read-Host "Press Enter to close" | Out-Null } catch {}
+  }
+  exit 1
+}

@@ -17,6 +17,46 @@ python -m twistclip.cli serve
 # open http://localhost:8080
 ```
 
+### Share it with a friend (Windows one-click)
+
+Double-click **`Make-Share-Zip.bat`**. It builds a clean zip in `dist\` (for example
+`dist\TwistClip-share-20261218-1530.zip`) with everything needed to run the web app, leaving out `.git`,
+`.venv`, logs, tests and developer notes. Send that zip to your friend. They unzip it and double-click
+**`Start-TwistClip.bat`**. A Command Prompt window opens, and the launcher:
+
+1. Reuses TwistClip if it is already running on this PC (just opens the browser), otherwise picks a free port
+   starting at `8080`.
+2. Checks GitHub for a newer version and installs it automatically before starting (see below).
+3. On first run only: installs Python 3.12 if no Python 3.11+ is found (per-user, no admin prompt), creates
+   `.venv`, and installs the Python packages with `pip install -e .`.
+4. Finds `ffmpeg`/`ffprobe` on the PC; if they are missing it downloads a static build into
+   `%LOCALAPPDATA%\Programs\ffmpeg\bin` (again, no admin prompt).
+5. Starts the web app and opens `http://localhost:8080/` in the default browser.
+
+Keep the Command Prompt window open while using the app; press `Ctrl+C` or close it to stop the server.
+Later runs skip the installs and start in a few seconds. Each person still enters their own AI keys (for
+example the Pollinations key for faceless videos) under **Settings → AI setup**; keys are never shared. They
+live in `%LOCALAPPDATA%\TWISTCLIP`, and updates never touch them.
+
+### Send updates to friends automatically
+
+Friends' copies check the repository configured in `scripts\update-source.json` (currently
+`https://github.com/twist-hero/TwistClip.git`, branch `main`) every time they start:
+
+- If the copy is a git clone, the launcher runs a fast-forward `git pull` (local code changes are left alone).
+- If the copy came from a share zip, it downloads that branch's archive from GitHub, swaps in the new `apps\`
+  and `twistclip\` code, and updates the launcher files while keeping `.venv`, `tools\yt-dlp`, and user data
+  intact. Python packages are only reinstalled when `pyproject.toml` changes.
+
+So the workflow is just: make your changes, commit them, and `git push` to `main`. Friends get the update the
+next time they start TwistClip (if the app is already open, close the TWISTCLIP window first).
+
+**Important:** automatic updates need the GitHub repository to be **public** (or the friend's copy must have
+git access to it). `github.com/twist-hero/TwistClip` is currently private, so `Make-Share-Zip.bat` warns about
+this. Make it public on GitHub (`Settings → General → Danger Zone → Change visibility → Public`) before
+sharing. The share zip needs to include the updated launcher only once; after that, future updates arrive
+automatically.
+
 No API keys required. The heuristic scorer produces clips, transcripts come from a sidecar SRT or a
 local ASR engine when one is installed, and renders run through ffmpeg. Adding a model key upgrades
 the selection quality; it does not gate the product. That is a deliberate inversion of the reference,

@@ -151,6 +151,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
         # One machine-readable line on stdout: the desktop shell parses this and
         # nothing else. Human lines go to stderr above it.
         print("TWISTCLIP_READY " + json.dumps(payload), flush=True)
+        if getattr(args, "open_browser", False):
+            try:
+                import webbrowser
+
+                webbrowser.open(f"http://{display_host}:{actual_port}/")
+            except Exception:  # noqa: BLE001 - opening a browser is only a convenience
+                pass
 
     display_host = "localhost" if host in {"127.0.0.1", "localhost", "::1", "[::1]"} else host
     print(f"TWISTCLIP listening on http://{display_host}:{actual_port}")
@@ -484,6 +491,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--watch-parent",
         action="store_true",
         help="exit when stdin closes; the desktop shell uses this so no engine outlives its window",
+    )
+    serve.add_argument(
+        "--open-browser",
+        action="store_true",
+        help="open the app in the default browser once the server is ready",
     )
     serve.set_defaults(func=cmd_serve)
 
