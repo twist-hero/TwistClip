@@ -199,7 +199,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     line("loudnorm", "present" if ffmpeg.has_filter("loudnorm") else "missing", ffmpeg.has_filter("loudnorm"))
     hardware = ffmpeg.encoders_matching("nvenc") + ffmpeg.encoders_matching("qsv") + ffmpeg.encoders_matching("videotoolbox")
     line("hardware encode", ", ".join(hardware[:4]) if hardware else "none (libx264 only)", None)
-    line("yt-dlp", ingest.find_ytdlp() or "not installed (URL import disabled)", None)
+    line("yt-dlp", ingest.ytdlp_location() or "not installed (URL import disabled)", None)
 
     asr = transcribe.backends()
     line("ASR backend", asr["configured"], None)

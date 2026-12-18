@@ -27,6 +27,8 @@ import os
 from collections import Counter
 import re
 import tempfile
+import threading
+import time
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.error
@@ -45,6 +47,29 @@ log = logging.getLogger("twistclip")
 
 GROQ_CHUNK_S = 600
 GROQ_TIMEOUT_S = 300
+
+# Local speech defaults tuned for first-run friends: the base model is ~3x
+# smaller/faster than small, no audio filter chain is applied before decoding,
+# and beam search is off so captions appear in a reasonable time on CPU.
+DEFAULT_ASR_MODEL = "base"
+DEFAULT_ASR_BEAM = "1"
+DEFAULT_ASR_PREPROCESS = ""
+DEFAULT_ASR_DECODE_TIMEOUT_S = 300.0
+DEFAULT_ASR_LOAD_TIMEOUT_S = 300.0
+DEFAULT_ASR_TIMEOUT_S = 1800.0
+DEFAULT_HF_DOWNLOAD_TIMEOUT_S = 20.0
+
+
+class _AsrTimeout(RuntimeError):
+    """A local speech step exceeded its time budget."""
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return float(default)
+    return value if value > 0 else float(default)
 
 
 # WebVTT allows the hours field to be omitted (``MM:SS.mmm``); SRT always has it.
@@ -307,11 +332,15 @@ def _patch_av_open() -> None:
         pass
 
 
-def _decode_audio_to_array(media_path: Path):
+def _decode_audio_to_array(media_path: Path, *, timeout_s: float | None = None):
     """Decode ``media_path`` to a 16 kHz mono float32 array via ffmpeg.
 
     Bypasses PyAV entirely so local speech works even when the installed PyAV
-    build is incompatible with faster-whisper's decoder.
+    build is incompatible with faster-whisper's decoder. No loudness/denoise
+    filter runs by default: ffmpeg's ``loudnorm,afftdn`` chain is CPU-heavy and
+    can take longer than the transcription itself. Set TWISTCLIP_ASR_PREPROCESS
+    to opt in. The subprocess is time-bounded so a stuck decode cannot leave the
+    Transcript stage spinning forever.
     """
     import subprocess
 
@@ -319,18 +348,36 @@ def _decode_audio_to_array(media_path: Path):
         ffmpeg = ffmpeg_bin.MediaBinaries().require_ffmpeg()
     except Exception:  # noqa: BLE001
         ffmpeg = "ffmpeg"
-    import os
 
-    filters = os.environ.get("TWISTCLIP_ASR_PREPROCESS", "loudnorm,afftdn").strip()
+    filters = os.environ.get("TWISTCLIP_ASR_PREPROCESS", DEFAULT_ASR_PREPROCESS).strip()
+    if timeout_s is None:
+        timeout_s = _env_float("TWISTCLIP_ASR_DECODE_TIMEOUT", DEFAULT_ASR_DECODE_TIMEOUT_S)
     cmd = [str(ffmpeg), "-nostdin", "-loglevel", "error", "-i", str(media_path), "-vn", "-ac", "1", "-ar", "16000"]
     if filters:
         cmd += ["-af", filters]
     cmd += ["-f", "s16le", "-"]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def _run(argv: list[str]):
+        try:
+            return subprocess.run(
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise _AsrTimeout(
+                f"ffmpeg took longer than {int(timeout_s)} seconds to decode the audio."
+            ) from exc
+        except OSError as exc:
+            raise RuntimeError(f"ffmpeg could not decode the audio: {exc}") from exc
+
+    proc = _run(cmd)
     if (proc.returncode != 0 or not proc.stdout) and filters:
         # Fall back to decoding without preprocessing filters.
         cmd = [str(ffmpeg), "-nostdin", "-loglevel", "error", "-i", str(media_path), "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"]
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc = _run(cmd)
     if proc.returncode != 0 or not proc.stdout:
         raise RuntimeError("ffmpeg could not decode the audio")
     import numpy as np  # type: ignore[import-not-found]
@@ -368,6 +415,58 @@ def _load_whisper_model(model_size: str, device: str, compute_type: str, cpu_thr
     return WhisperModel(model_size, **kwargs)
 
 
+def _configure_hf_download_timeouts() -> None:
+    """Bound stalled Hugging Face downloads so a first run cannot hang forever."""
+    try:
+        timeout = float(
+            os.environ.setdefault(
+                "HF_HUB_DOWNLOAD_TIMEOUT", str(int(DEFAULT_HF_DOWNLOAD_TIMEOUT_S))
+            )
+        )
+    except (TypeError, ValueError):
+        timeout = DEFAULT_HF_DOWNLOAD_TIMEOUT_S
+        os.environ["HF_HUB_DOWNLOAD_TIMEOUT"] = str(int(timeout))
+    os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "10")
+    try:
+        import huggingface_hub.constants as hf_constants
+
+        hf_constants.HF_HUB_DOWNLOAD_TIMEOUT = timeout
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _load_whisper_model_with_timeout(
+    model_size: str,
+    device: str,
+    compute_type: str,
+    cpu_threads: int,
+    timeout_s: float,
+):
+    """Load a model in a daemon thread so a stalled download does not hang a job."""
+    result: dict[str, Any] = {}
+
+    def _work() -> None:
+        try:
+            result["model"] = _load_whisper_model(
+                model_size, device, compute_type, cpu_threads
+            )
+        except Exception as exc:  # noqa: BLE001
+            result["error"] = exc
+
+    worker = threading.Thread(target=_work, name="twistclip-asr-load", daemon=True)
+    worker.start()
+    worker.join(timeout=max(0.05, float(timeout_s)))
+    if worker.is_alive():
+        raise _AsrTimeout(
+            f"The speech model '{model_size}' did not finish loading within "
+            f"{int(timeout_s)} seconds. Check the internet connection, or set "
+            "TWISTCLIP_ASR_MODEL to a smaller model such as tiny or base."
+        )
+    if "error" in result:
+        raise result["error"]
+    return result["model"]
+
+
 def _is_repeated_phrase(text: str) -> bool:
     """True when ``text`` looks like a Whisper hallucination (repeated phrase)."""
     tokens = [t for t in text.lower().split() if t]
@@ -392,17 +491,40 @@ def _transcribe_local(
     on_progress: Any = None,
 ) -> tuple[list[Word], list[Segment], str]:
     _patch_av_open()
+    _configure_hf_download_timeouts()
+
+    def report(frac: float, message: str) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(frac, message)
+            except Exception:  # noqa: BLE001
+                pass
+
     cpu_threads = int(os.environ.get("TWISTCLIP_ASR_CPU_THREADS", "0"))
-    model = _load_whisper_model(model_size, device, compute_type, cpu_threads)
+    report(0.01, f"Loading speech model ({model_size})")
+    model = _load_whisper_model_with_timeout(
+        model_size,
+        device,
+        compute_type,
+        cpu_threads,
+        _env_float("TWISTCLIP_ASR_LOAD_TIMEOUT", DEFAULT_ASR_LOAD_TIMEOUT_S),
+    )
 
     # Decode through ffmpeg so a broken/incompatible PyAV cannot break local
-    # speech. Fall back to the file path if decoding fails.
+    # speech. Fall back to the file path if decoding fails for other reasons.
+    report(0.03, "Preparing audio")
     try:
         audio_input = _decode_audio_to_array(media_path)
+    except _AsrTimeout:
+        raise
     except Exception:  # noqa: BLE001
         audio_input = str(media_path)
 
-    beam_size = int(os.environ.get("TWISTCLIP_ASR_BEAM", "2"))
+    beam_size = max(
+        1,
+        int(os.environ.get("TWISTCLIP_ASR_BEAM", DEFAULT_ASR_BEAM) or DEFAULT_ASR_BEAM),
+    )
+    report(0.05, "Transcribing speech")
     segments_iter, info = model.transcribe(
         audio_input,
         language=language or None,
@@ -410,13 +532,21 @@ def _transcribe_local(
         vad_filter=True,
         vad_parameters={"min_silence_duration_ms": 350},
         beam_size=beam_size,
+        best_of=beam_size,
         condition_on_previous_text=False,
     )
 
     total_ms = _duration_ms(media_path) or 1
+    total_s = max(1.0, total_ms / 1000.0)
+    deadline = time.monotonic() + _env_float(
+        "TWISTCLIP_ASR_TIMEOUT", DEFAULT_ASR_TIMEOUT_S
+    )
     words: list[Word] = []
     segments: list[Segment] = []
+    last_pct = -1
     for seg in segments_iter:
+        if time.monotonic() > deadline:
+            raise _AsrTimeout("Local transcription took too long and was stopped.")
         text = (seg.text or "").strip()
         no_speech = getattr(seg, "no_speech_prob", None)
         if no_speech is not None and float(no_speech) > 0.6:
@@ -448,12 +578,12 @@ def _transcribe_local(
                     confidence=float(getattr(w, "probability", 0.0) or 0.0) or None,
                 )
             )
-        if on_progress is not None:
-            try:
-                frac = min(1.0, float(seg.end) / max(1.0, total_ms / 1000.0))
-                on_progress(frac, f"Transcribing {int(frac * 100)}%")
-            except Exception:  # noqa: BLE001
-                pass
+        frac = min(1.0, float(seg.end) / total_s)
+        pct = min(99, max(1, int(frac * 100)))
+        if pct != last_pct:
+            last_pct = pct
+            report(frac, f"Transcribing {pct}%")
+    report(1.0, "Speech transcribed")
     return words, segments, getattr(info, "language", language or "en")
 
 
@@ -743,7 +873,7 @@ def _transcript_cache_key(
         "stt_model": cfg.stt_model,
         "asr_settings": "|".join(
             (
-                model_size or os.environ.get("TWISTCLIP_ASR_MODEL", "small"),
+                model_size or os.environ.get("TWISTCLIP_ASR_MODEL", DEFAULT_ASR_MODEL),
                 device or os.environ.get("TWISTCLIP_ASR_DEVICE", "auto"),
                 compute or os.environ.get("TWISTCLIP_ASR_COMPUTE", ""),
             )
@@ -811,7 +941,7 @@ def transcribe(
     path = Path(media_path)
     chosen = (backend or cfg.asr_backend or "auto").strip().lower()
 
-    _model_size = os.environ.get("TWISTCLIP_ASR_MODEL", "small")
+    _model_size = os.environ.get("TWISTCLIP_ASR_MODEL", DEFAULT_ASR_MODEL)
     _device = os.environ.get("TWISTCLIP_ASR_DEVICE", "auto")
     if _device == "auto":
         try:
@@ -898,6 +1028,9 @@ def transcribe(
                     compute_type=compute,
                     on_progress=on_progress,
                 )
+            except _AsrTimeout as exc:
+                log.warning("faster-whisper timed out: %s", exc)
+                return Transcript(language=language or "en", provider="none", model="none")
             except Exception as exc:  # noqa: BLE001 - a model failure must not fail the job
                 log.warning("faster-whisper failed: %s", exc)
                 if compute == "int8":

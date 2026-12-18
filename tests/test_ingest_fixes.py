@@ -49,14 +49,37 @@ def test_ytdlp_command_prefers_python_module(monkeypatch):
     monkeypatch.setattr(ingest, "_has_yt_dlp_module", lambda: True)
     assert ingest.ytdlp_command() == [sys.executable, "-m", "yt_dlp"]
     assert ingest.ytdlp_available() is True
+    assert ingest.ytdlp_location() == f"{sys.executable} -m yt_dlp"
 
     monkeypatch.setattr(ingest, "_has_yt_dlp_module", lambda: False)
     monkeypatch.setattr(ingest, "find_ytdlp", lambda: "C:/tools/yt-dlp.exe")
     assert ingest.ytdlp_command() == ["C:/tools/yt-dlp.exe"]
+    assert ingest.ytdlp_location() == "C:/tools/yt-dlp.exe"
 
     monkeypatch.setattr(ingest, "find_ytdlp", lambda: None)
     assert ingest.ytdlp_command() is None
     assert ingest.ytdlp_available() is False
+    assert ingest.ytdlp_location() is None
+
+
+def test_pyproject_ships_yt_dlp_for_fresh_installs():
+    import tomllib
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    deps = tomllib.loads(text)["project"]["dependencies"]
+    assert any(dep.startswith("yt-dlp") for dep in deps)
+
+
+def test_diagnostics_reports_module_backed_ytdlp(monkeypatch):
+    monkeypatch.setattr(ingest, "_has_yt_dlp_module", lambda: True)
+    monkeypatch.setattr(ingest, "find_ytdlp", lambda: None)
+    with TestClient(app) as client:
+        r = client.get("/api/v1/diagnostics", headers={"x-twistclip": "1"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ytdlp"] == f"{sys.executable} -m yt_dlp"
+    assert body["ytdlp_available"] is True
 
 
 def test_download_stream_passes_scrubbed_env(monkeypatch):

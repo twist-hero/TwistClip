@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from twistclip.domain.models import Word
 from twistclip.pipeline.transcribe import (
     cue_to_words,
@@ -169,7 +170,7 @@ def test_decode_audio_preprocess_filter(monkeypatch):
 
     calls = []
 
-    def fake_run(cmd, stdout=None, stderr=None):
+    def fake_run(cmd, stdout=None, stderr=None, **kwargs):
         calls.append(list(cmd))
         # return enough bytes for 1 sample
         return subprocess.CompletedProcess(cmd, 0, stdout=b"\x00\x00", stderr=b"")
@@ -183,3 +184,164 @@ def test_decode_audio_preprocess_filter(monkeypatch):
     except Exception:
         pass
     assert any("-af" in c and "loudnorm" in c for c in calls)
+
+
+def test_decode_audio_default_has_no_expensive_filter(monkeypatch):
+    import subprocess
+    from pathlib import Path
+    from twistclip.pipeline import transcribe as T
+
+    calls = []
+
+    def fake_run(cmd, stdout=None, stderr=None, **kwargs):
+        calls.append((list(cmd), kwargs))
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"\x00\x00", stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.delenv("TWISTCLIP_ASR_PREPROCESS", raising=False)
+    monkeypatch.setattr("twistclip.media.ffmpeg.MediaBinaries", lambda: type("M", (), {"require_ffmpeg": lambda self: "ffmpeg"})())
+    T._decode_audio_to_array(Path("dummy.mp4"))
+    assert calls
+    cmd, kwargs = calls[0]
+    assert "-af" not in cmd
+    assert "loudnorm" not in cmd and "afftdn" not in cmd
+    assert kwargs.get("timeout") == T.DEFAULT_ASR_DECODE_TIMEOUT_S
+
+
+def test_decode_audio_times_out_instead_of_hanging(monkeypatch):
+    import subprocess
+    from pathlib import Path
+    from twistclip.pipeline import transcribe as T
+
+    seen = {}
+
+    def fake_run(cmd, stdout=None, stderr=None, **kwargs):
+        seen["timeout"] = kwargs.get("timeout")
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 1)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("twistclip.media.ffmpeg.MediaBinaries", lambda: type("M", (), {"require_ffmpeg": lambda self: "ffmpeg"})())
+    with pytest.raises(RuntimeError) as info:
+        T._decode_audio_to_array(Path("dummy.mp4"), timeout_s=1.5)
+    assert seen["timeout"] == 1.5
+    assert "longer than" in str(info.value)
+
+
+def test_local_transcribe_defaults_to_fast_model_and_beam(monkeypatch, tmp_path):
+    from pathlib import Path
+    from twistclip.domain.models import Segment, Word
+    from twistclip.pipeline import transcribe as T
+
+    captured: list[dict] = []
+
+    def fake_local(path, **kwargs):
+        captured.append(kwargs)
+        return (
+            [Word(text="hello", start_ms=0, end_ms=400)],
+            [Segment(text="hello", start_ms=0, end_ms=400, index=0)],
+            "en",
+        )
+
+    monkeypatch.setattr(T, "faster_whisper_available", lambda: True)
+    monkeypatch.setattr(T, "_transcribe_local", fake_local)
+    monkeypatch.delenv("TWISTCLIP_ASR_MODEL", raising=False)
+
+    media = Path(tmp_path) / "default_model.mp4"
+    media.write_bytes(b"unique-bytes-for-default-model-test")
+    result = T.transcribe(media, backend="faster-whisper")
+    assert result.provider == "faster-whisper"
+    assert captured[-1]["model_size"] == T.DEFAULT_ASR_MODEL == "base"
+
+    monkeypatch.setenv("TWISTCLIP_ASR_MODEL", "tiny")
+    other = Path(tmp_path) / "override_model.mp4"
+    other.write_bytes(b"unique-bytes-for-override-model-test")
+    T.transcribe(other, backend="faster-whisper")
+    assert captured[-1]["model_size"] == "tiny"
+
+
+def test_local_timeout_returns_empty_transcript_without_retry(monkeypatch, tmp_path):
+    from pathlib import Path
+    from twistclip.pipeline import transcribe as T
+
+    calls = []
+
+    def fake_local(path, **kwargs):
+        calls.append(kwargs)
+        raise T._AsrTimeout("too slow")
+
+    monkeypatch.setattr(T, "faster_whisper_available", lambda: True)
+    monkeypatch.setattr(T, "_transcribe_local", fake_local)
+    media = Path(tmp_path) / "slow.mp4"
+    media.write_bytes(b"unique-bytes-for-timeout-test")
+    result = T.transcribe(media, backend="faster-whisper")
+    assert result.provider == "none" and result.words == []
+    assert len(calls) == 1
+
+
+def test_model_load_timeout_raises_instead_of_hanging(monkeypatch):
+    import threading
+    from twistclip.pipeline import transcribe as T
+
+    stop = threading.Event()
+    monkeypatch.setattr(T, "_load_whisper_model", lambda *a, **k: stop.wait(0.25))
+    with pytest.raises(RuntimeError) as info:
+        T._load_whisper_model_with_timeout("base", "cpu", "int8", 0, 0.05)
+    assert "did not finish loading" in str(info.value)
+
+
+def test_local_transcribe_reports_progress_phases(monkeypatch):
+    import types
+    from pathlib import Path
+    from twistclip.pipeline import transcribe as T
+
+    class FakeModel:
+        def transcribe(self, audio, **kwargs):
+            FakeModel.kwargs = kwargs
+            seg = types.SimpleNamespace(
+                text="hello world",
+                start=0.0,
+                end=1.0,
+                no_speech_prob=0.0,
+                compression_ratio=1.0,
+                words=[
+                    types.SimpleNamespace(word="hello", start=0.0, end=0.5, probability=0.9),
+                    types.SimpleNamespace(word="world", start=0.5, end=1.0, probability=0.9),
+                ],
+            )
+            return iter([seg]), types.SimpleNamespace(language="en")
+
+    fake_model = FakeModel()
+    monkeypatch.setattr(T, "_configure_hf_download_timeouts", lambda: None)
+    monkeypatch.setattr(T, "_load_whisper_model_with_timeout", lambda *a: fake_model)
+    monkeypatch.setattr(T, "_decode_audio_to_array", lambda path: [0.0])
+    monkeypatch.setattr(T, "_duration_ms", lambda path: 1000)
+    monkeypatch.delenv("TWISTCLIP_ASR_BEAM", raising=False)
+    messages: list[str] = []
+    words, segments, _ = T._transcribe_local(
+        Path("clip.mp4"),
+        language=None,
+        model_size="base",
+        device="cpu",
+        compute_type="int8",
+        on_progress=lambda frac, msg: messages.append(msg),
+    )
+    assert len(words) == 2 and len(segments) == 1
+    assert any("Loading speech model" in m for m in messages)
+    assert any("Preparing audio" in m for m in messages)
+    assert any("Transcribing" in m for m in messages)
+    assert messages[-1] == "Speech transcribed"
+    assert FakeModel.kwargs["beam_size"] == 1
+    assert FakeModel.kwargs["best_of"] == 1
+
+
+def test_hf_download_timeout_is_bounded(monkeypatch):
+    import os
+
+    from twistclip.pipeline import transcribe as T
+
+    monkeypatch.delenv("HF_HUB_DOWNLOAD_TIMEOUT", raising=False)
+    try:
+        T._configure_hf_download_timeouts()
+        assert float(os.environ["HF_HUB_DOWNLOAD_TIMEOUT"]) == 20.0
+    finally:
+        os.environ.pop("HF_HUB_DOWNLOAD_TIMEOUT", None)

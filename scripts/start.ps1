@@ -319,7 +319,7 @@ function Install-Python {
 
 function Test-PythonDeps([string]$exe) {
   try {
-    & $exe -c "import fastapi, uvicorn, pydantic, multipart" 2>$null
+    & $exe -c "import fastapi, uvicorn, pydantic, multipart, yt_dlp" 2>$null
     return ($LASTEXITCODE -eq 0)
   } catch {
     return $false

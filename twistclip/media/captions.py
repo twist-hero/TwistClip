@@ -299,8 +299,113 @@ def _safe_margin_v(play_h: int, safe_areas: Sequence[str], offset_y: float) -> i
     return int(round(play_h * (frac + 0.03) + play_h * offset_y))
 
 
-def _wrap(words: list[str], max_chars: int, max_lines: int) -> list[str]:
+CAPTION_WIDTH_FRACTION = 0.92
+
+_UPPER_EM = {
+    "A": 0.72,
+    "B": 0.70,
+    "C": 0.72,
+    "D": 0.72,
+    "E": 0.68,
+    "F": 0.62,
+    "G": 0.78,
+    "H": 0.72,
+    "I": 0.32,
+    "J": 0.56,
+    "K": 0.72,
+    "L": 0.62,
+    "M": 0.92,
+    "N": 0.72,
+    "O": 0.78,
+    "P": 0.68,
+    "Q": 0.78,
+    "R": 0.72,
+    "S": 0.67,
+    "T": 0.63,
+    "U": 0.72,
+    "V": 0.67,
+    "W": 0.96,
+    "X": 0.67,
+    "Y": 0.67,
+    "Z": 0.62,
+}
+
+
+def _glyph_em(ch: str) -> float:
+    if ch == " " or ch in ".,:;'!|`":
+        return 0.32
+    if ch in "-()[]{}/\\\"_~<>=" :
+        return 0.42
+    if ch.isdigit():
+        return 0.64
+    if "A" <= ch <= "Z":
+        return _UPPER_EM.get(ch, 0.72)
+    if "a" <= ch <= "z":
+        if ch in "mw":
+            return 0.90
+        if ch in "iljtfr":
+            return 0.34
+        return round(_UPPER_EM.get(ch.upper(), 0.72) * 0.78, 3)
+    if ord(ch) > 0x2E7F:
+        return 1.0
+    return 0.62
+
+
+def estimate_text_width(text: str, size: float, *, bold: bool = False) -> float:
+    """Conservative rendered width of ``text`` in pixels for caption fonts.
+
+    libass wraps at glyph advances, not character counts, so one-line
+    templates need a pixel budget based on font size, casing and weight.
+    """
+    total = sum(_glyph_em(ch) for ch in str(text))
+    return total * max(0.0, float(size)) * (1.04 if bold else 1.0)
+
+
+def _caption_max_width(play_w: int) -> float:
+    return max(1.0, float(play_w) * CAPTION_WIDTH_FRACTION)
+
+
+def _wrap_indices(
+    tokens: Sequence[str],
+    *,
+    max_width: float,
+    size: float,
+    bold: bool,
+) -> list[list[int]]:
+    """Greedy word wrap by estimated pixel width; returns index groups per line."""
+    lines: list[list[int]] = []
+    current: list[int] = []
+    space_w = estimate_text_width(" ", size, bold=bold)
+    current_w = 0.0
+    for idx, token in enumerate(tokens):
+        token_w = estimate_text_width(token, size, bold=bold)
+        proposed = token_w if not current else current_w + space_w + token_w
+        if current and proposed > max_width:
+            lines.append(current)
+            current = [idx]
+            current_w = token_w
+        else:
+            current.append(idx)
+            current_w = proposed
+    if current:
+        lines.append(current)
+    return lines
+
+
+def _wrap(
+    words: list[str],
+    max_chars: int,
+    max_lines: int,
+    *,
+    max_width: float | None = None,
+    size: float = 64.0,
+    bold: bool = False,
+) -> list[str]:
     """Greedy wrap that respects the line budget and drops overflow."""
+    if max_width is not None:
+        line_idx = _wrap_indices(words, max_width=max_width, size=size, bold=bold)
+        lines = [" ".join(words[i] for i in line) for line in line_idx]
+        return lines[:max_lines]
     lines: list[str] = []
     current = ""
     for w in words:
@@ -319,13 +424,43 @@ def _wrap(words: list[str], max_chars: int, max_lines: int) -> list[str]:
     return lines
 
 
-def group_words(words: Sequence[Word], tpl: Template) -> list[list[Word]]:
+def group_words(
+    words: Sequence[Word],
+    tpl: Template,
+    *,
+    play_w: int = 1080,
+    play_h: int = 1920,
+    size: int | None = None,
+    uppercase: bool | None = None,
+) -> list[list[Word]]:
     """Cluster words into cues. Gap and budget driven, never sentence driven.
 
     Sentence-based grouping is what makes burned captions lag behind fast speech
     on a cut timeline; a duration budget per cue keeps each line on screen for
-    roughly as long as it takes to read.
+    roughly as long as it takes to read. The width budget uses rendered pixel
+    estimates so libass never has to auto-wrap a one-line template.
     """
+    eff_size = size if size is not None else max(16, int(round(play_h * tpl.size_frac)))
+    max_width = _caption_max_width(play_w)
+    use_upper = tpl.uppercase if uppercase is None else uppercase
+
+    def surface(word: Word) -> str:
+        return word.text.upper() if use_upper else word.text
+
+    def fits(cue: Sequence[Word]) -> bool:
+        if len(cue) > tpl.max_words:
+            return False
+        chars = sum(len(x.text) + 1 for x in cue) - 1
+        if chars > tpl.max_chars * tpl.max_lines:
+            return False
+        lines = _wrap_indices(
+            [surface(x) for x in cue],
+            max_width=max_width,
+            size=eff_size,
+            bold=tpl.bold,
+        )
+        return len(lines) <= tpl.max_lines
+
     cues: list[list[Word]] = []
     current: list[Word] = []
 
@@ -333,12 +468,10 @@ def group_words(words: Sequence[Word], tpl: Template) -> list[list[Word]]:
         if current:
             gap = w.start_ms - current[-1].end_ms
             span = w.end_ms - current[0].start_ms
-            chars = sum(len(x.text) + 1 for x in current) + len(w.text)
             over = (
-                len(current) >= tpl.max_words
-                or chars > tpl.max_chars * tpl.max_lines
-                or span > tpl.max_cue_ms
+                span > tpl.max_cue_ms
                 or gap > tpl.gap_break_ms
+                or not fits([*current, w])
             )
             if over:
                 cues.append(current)
@@ -387,6 +520,39 @@ def keyword_set(keywords: Iterable[str] | None) -> frozenset[str]:
     return frozenset(out)
 
 
+def _cue_coloured_indices(
+    cue: Sequence[Word],
+    tpl: Template,
+    keywords: frozenset[str],
+) -> set[int]:
+    if keywords:
+        return {i for i, w in enumerate(cue) if _normalise_keyword(w.text) in keywords}
+    idx = _emphasise_index(cue, tpl.emphasise)
+    return {idx} if idx is not None else set()
+
+
+def _styled_cue_tokens(
+    cue: Sequence[Word],
+    tpl: Template,
+    *,
+    primary: str,
+    highlight: str,
+    uppercase: bool,
+    keywords: frozenset[str],
+) -> list[str]:
+    coloured_idx = _cue_coloured_indices(cue, tpl, keywords)
+    tokens: list[str] = []
+    for i, w in enumerate(cue):
+        text = escape_ass_text(w.text)
+        if uppercase:
+            text = text.upper()
+        if i in coloured_idx:
+            tokens.append(f"{{\\1c{highlight}}}{text}{{\\1c{primary}}}")
+        else:
+            tokens.append(text)
+    return tokens
+
+
 def _cue_text(
     cue: Sequence[Word],
     tpl: Template,
@@ -396,37 +562,30 @@ def _cue_text(
     uppercase: bool,
     keywords: frozenset[str] = frozenset(),
 ) -> str:
-    def surface(word: Word) -> str:
-        text = escape_ass_text(word.text)
-        return text.upper() if uppercase else text
-
-    if keywords:
-        coloured_idx = {
-            i for i, w in enumerate(cue) if _normalise_keyword(w.text) in keywords
-        }
-    else:
-        idx = _emphasise_index(cue, tpl.emphasise)
-        coloured_idx = {idx} if idx is not None else set()
-
     if tpl.karaoke and any(w.duration_ms > 0 for w in cue):
+        coloured_idx = _cue_coloured_indices(cue, tpl, keywords)
         parts: list[str] = []
         for i, w in enumerate(cue):
             cs = max(3, int(round(w.duration_ms / 10)))
-            text = surface(w)
+            text = escape_ass_text(w.text)
+            if uppercase:
+                text = text.upper()
             if i in coloured_idx:
                 parts.append(f"{{\\kf{cs}}}{{\\1c{highlight}}}{text}{{\\1c{primary}}}")
             else:
                 parts.append(f"{{\\kf{cs}}}{text}")
         return " ".join(parts)
 
-    coloured: list[str] = []
-    for i, w in enumerate(cue):
-        text = surface(w)
-        if i in coloured_idx:
-            coloured.append(f"{{\\1c{highlight}}}{text}{{\\1c{primary}}}")
-        else:
-            coloured.append(text)
-    return " ".join(coloured)
+    return " ".join(
+        _styled_cue_tokens(
+            cue,
+            tpl,
+            primary=primary,
+            highlight=highlight,
+            uppercase=uppercase,
+            keywords=keywords,
+        )
+    )
 
 
 def format_cue_text(
@@ -658,7 +817,15 @@ def build_caption_plan(
         ordered = [w for w in ordered if w.end_ms > shift]
 
     cues: list[CaptionCue] = []
-    for group in group_words(ordered, tpl):
+    caption_max_width = _caption_max_width(play_w)
+    for group in group_words(
+        ordered,
+        tpl,
+        play_w=play_w,
+        play_h=play_h,
+        size=size,
+        uppercase=use_upper,
+    ):
         if not group:
             continue
         start = max(0, group[0].start_ms - shift)
@@ -675,40 +842,24 @@ def build_caption_plan(
         )
         if not tpl.karaoke:
             plain = [w.text.upper() if use_upper else w.text for w in group]
-            lines = _wrap(plain, tpl.max_chars, tpl.max_lines)
-            if len(lines) > 1:
-                text = "\\N".join(lines)
-                if kw:
-                    styled_lines: list[str] = []
-                    for line in lines:
-                        styled_tokens: list[str] = []
-                        for token in line.split(" "):
-                            escaped = escape_ass_text(token)
-                            if token and _normalise_keyword(token) in kw:
-                                styled_tokens.append(
-                                    f"{{\\1c{highlight_ass}}}{escaped}{{\\1c{primary_ass}}}"
-                                )
-                            else:
-                                styled_tokens.append(escaped)
-                        styled_lines.append(" ".join(styled_tokens))
-                    text = "\\N".join(styled_lines)
-                else:
-                    # Re-derive the styled text per line so emphasis survives wrapping.
-                    idx = _emphasise_index(group, tpl.emphasise)
-                    if idx is not None:
-                        emphasized = plain[idx]
-                        styled_lines = []
-                        for line in lines:
-                            if emphasized in line:
-                                coloured = line.replace(
-                                    emphasized,
-                                    f"{{\\1c{highlight_ass}}}{emphasized}{{\\1c{primary_ass}}}",
-                                    1,
-                                )
-                                styled_lines.append(coloured)
-                            else:
-                                styled_lines.append(line)
-                        text = "\\N".join(styled_lines)
+            line_idx = _wrap_indices(
+                plain,
+                max_width=caption_max_width,
+                size=size,
+                bold=tpl.bold,
+            )
+            if len(line_idx) > 1:
+                styled = _styled_cue_tokens(
+                    group,
+                    tpl,
+                    primary=primary_ass,
+                    highlight=highlight_ass,
+                    uppercase=use_upper,
+                    keywords=kw,
+                )
+                text = "\\N".join(
+                    " ".join(styled[i] for i in indices) for indices in line_idx
+                )
         cues.append(CaptionCue(start_ms=start, end_ms=end, text=text, style="base"))
 
     if wm_style is not None and watermark_text:

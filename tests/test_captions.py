@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
+
 from twistclip.domain.models import Word
 from twistclip.media.captions import (
+    CAPTION_WIDTH_FRACTION,
     SAFE_BOTTOM,
     TEMPLATES,
     ass_color,
@@ -11,6 +14,7 @@ from twistclip.media.captions import (
     build_ass,
     build_caption_plan,
     escape_ass_text,
+    estimate_text_width,
     group_words,
     parse_ass_time,
     plain_text,
@@ -153,3 +157,32 @@ def test_same_words_same_bytes():
     a = build_ass(build_caption_plan(spoken, play_w=720, play_h=1280))
     b = build_ass(build_caption_plan(spoken, play_w=720, play_h=1280))
     assert a == b
+
+
+def test_one_line_template_never_auto_wraps_by_width():
+    # lime-pop at 1080x1920: 119px bold uppercase. "TALKS ABOUT. WHAT" is
+    # within max_chars=18 but wider than the canvas, so libass used to wrap
+    # it onto two lines. The cue must split before WHAT instead.
+    spoken = words(("talks", 0, 400), ("about.", 400, 800), ("what", 800, 1200))
+    plan = build_caption_plan(spoken, template="lime-pop", play_w=1080, play_h=1920)
+    assert all("\\N" not in cue.text for cue in plan.cues)
+    assert plain_text(plan).splitlines() == ["TALKS ABOUT.", "WHAT"]
+    size = plan.styles["base"].size
+    for line in plain_text(plan).splitlines():
+        assert estimate_text_width(line, size, bold=True) <= 1080 * CAPTION_WIDTH_FRACTION
+
+
+def test_multiline_template_wraps_by_width_without_losing_words():
+    raw = "the quick brown fox jumps over the lazy dog again and again".split()
+    spoken = words(*[(token, i * 500, i * 500 + 420) for i, token in enumerate(raw)])
+    plan = build_caption_plan(spoken, template="simple", play_w=1080, play_h=1920)
+    size = plan.styles["base"].size
+    max_width = 1080 * CAPTION_WIDTH_FRACTION
+    for cue in plan.cues:
+        lines = cue.text.split("\\N")
+        assert len(lines) <= 2
+        for line in lines:
+            bare = re.sub(r"\{[^}]*\}", "", line)
+            if len(bare.split()) > 1:
+                assert estimate_text_width(bare, size, bold=False) <= max_width
+    assert plain_text(plan).replace(" / ", " ").split() == raw

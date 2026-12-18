@@ -10,6 +10,27 @@ from twistclip.pipeline import faceless as F
 from twistclip.domain.errors import ValidationError
 
 
+def test_build_caption_file_lime_pop_stays_one_line(tmp_path):
+    from twistclip.media.captions import plain_text
+    from twistclip.domain.models import Word
+
+    spoken = [
+        Word(text="talks", start_ms=0, end_ms=400),
+        Word(text="about.", start_ms=400, end_ms=800),
+        Word(text="what", start_ms=800, end_ms=1200),
+    ]
+    ass_path, plan = F.build_caption_file(
+        spoken,
+        caption_style="lime-pop",
+        ratio="9:16",
+        width=1080,
+        height=1920,
+        workdir=tmp_path,
+    )
+    assert plain_text(plan).splitlines() == ["TALKS ABOUT.", "WHAT"]
+    assert "\\N" not in ass_path.read_text(encoding="utf-8")
+
+
 def test_target_duration_normalization():
     for value in (30, 60, 120):
         spec = F.normalize_spec({"topic": "t", "target_duration": value})

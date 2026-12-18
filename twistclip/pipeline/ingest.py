@@ -254,6 +254,21 @@ def ytdlp_available() -> bool:
     return ytdlp_command() is not None
 
 
+def ytdlp_location() -> str | None:
+    """Where the working yt-dlp lives, for doctor lines and diagnostics.
+
+    The Python module is preferred by ``ytdlp_command`` even when no binary
+    is on PATH, so diagnostics must report the module too instead of claiming
+    link import is missing.
+    """
+    command = ytdlp_command()
+    if not command:
+        return None
+    if len(command) == 3 and command[1] == "-m":
+        return f"{command[0]} -m {command[2]}"
+    return command[0]
+
+
 _BROKEN_PATTERNS = (
     r"requested format is not available",
     r"only images are available",
