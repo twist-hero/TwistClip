@@ -46,6 +46,8 @@ const state = {
 
   keysModalOpen: false,
 
+  playerKeyHandler: null,
+
   postizKeySet: false,
 
   postizTokenType: "none",
@@ -4413,17 +4415,24 @@ function beginSourceImport({ url, title, live_seconds }) {
 
 
 function closeModal() {
-
-  document.getElementById("modal-root").innerHTML = "";
-
+  if (state.playerKeyHandler) {
+    document.removeEventListener("keydown", state.playerKeyHandler);
+    state.playerKeyHandler = null;
+  }
+  const root = document.getElementById("modal-root");
+  const playerVideo = root?.querySelector(".player video");
+  if (playerVideo) {
+    try {
+      playerVideo.pause();
+      playerVideo.removeAttribute("src");
+      playerVideo.load();
+    } catch (_) { /* ignore */ }
+  }
+  if (root) root.innerHTML = "";
   state.exporting = null;
-
   state.keysModalOpen = false;
-
   state.tourOpen = false;
-
   state.tourIndex = 0;
-
 }
 
 
@@ -8689,29 +8698,29 @@ document.addEventListener("click", async (event) => {
       }
 
       case "play": {
-
         const url = target.dataset.url;
-
-        document.getElementById("modal-root").innerHTML = `<div class="player" data-action="close-modal">
-
-          <div class="in"><button class="x" data-action="close-modal">${ic("close", 16)}</button><video src="${esc(url)}" controls autoplay playsinline preload="auto"></video></div></div>`;
-
-        document.querySelector(".player .in")?.addEventListener("click", (e) => e.stopPropagation());
-
-        const player = document.querySelector(".player video");
-
+        const root = document.getElementById("modal-root");
+        root.innerHTML = `<div class="player" role="dialog" aria-modal="true" aria-label="Clip preview">
+          <div class="in"><button class="x" type="button" data-action="close-modal" aria-label="Close preview">${ic("close", 16)}</button><video src="${esc(url)}" controls autoplay playsinline preload="auto"></video></div></div>`;
+        const playerEl = root.querySelector(".player");
+        playerEl?.addEventListener("click", (e) => {
+          if (e.target === playerEl) closeModal();
+        });
+        const onPlayerKey = (e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            closeModal();
+          }
+        };
+        state.playerKeyHandler = onPlayerKey;
+        document.addEventListener("keydown", onPlayerKey);
+        const player = root.querySelector(".player video");
         if (player) {
-
           player.muted = false;
-
           player.volume = 1;
-
           player.play().catch(() => {});
-
         }
-
         return;
-
       }
 
       case "render-clip":
