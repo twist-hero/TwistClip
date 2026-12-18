@@ -623,7 +623,7 @@ class Job(BaseModel):
     id: str = Field(default_factory=lambda: new_id("job"))
     workspace_id: str
     project_id: str | None = None
-    kind: Literal["analyze", "render", "batch", "package", "publish", "auto_edit", "faceless", "faceless_regen"] = "analyze"
+    kind: Literal["analyze", "render", "batch", "package", "publish", "auto_edit", "split", "faceless", "faceless_regen"] = "analyze"
     status: JobStatus = JobStatus.QUEUED
     stage: str = "queued"
     progress: float = Field(default=0.0, ge=0.0, le=1.0)

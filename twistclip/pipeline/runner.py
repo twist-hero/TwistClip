@@ -535,6 +535,72 @@ def publish_job(
 
 
 # --------------------------------------------------------------------------- #
+# Split a source into even chapters
+# --------------------------------------------------------------------------- #
+
+
+def split_job(
+    project: Project,
+    payload: dict[str, Any],
+    *,
+    on_stage: Callable[[str, float, str], None],
+) -> dict[str, Any]:
+    on_stage("import", 0.02, "Resolving the media")
+    repo.update_project(project.id, status=ProjectStatus.IMPORTING, clear_error=True)
+    source = _resolve_source(project, payload, on_stage=on_stage)
+
+    try:
+        count = int(payload.get("count") or project.options.clip_count or 6)
+    except (TypeError, ValueError):
+        count = 6
+    count = max(1, min(20, count))
+
+    duration_ms = int(getattr(source, "duration_ms", 0) or 0)
+    if duration_ms < 1000:
+        raise MediaError("The source is too short to split.", code="source_too_short")
+    if count > duration_ms // 1000:
+        count = max(1, duration_ms // 1000)
+
+    per = duration_ms // count
+    if per < 1000:
+        raise MediaError("The source is too short for that many parts.", code="source_too_short")
+
+    on_stage("split", 0.5, f"Splitting into {count} parts")
+    state = _clip_state(project)
+    clips: list[Clip] = []
+    for i in range(count):
+        start = i * per
+        end = (i + 1) * per if i < count - 1 else duration_ms
+        if end - start < 500:
+            continue
+        clips.append(
+            Clip(
+                id=new_id("clp"),
+                project_id=project.id,
+                idx=i,
+                start_ms=start,
+                end_ms=end,
+                title=f"{project.title or 'Clip'} · part {i + 1}",
+                headline="",
+                score=50.0,
+                hook=50.0,
+                flow=50.0,
+                value=50.0,
+                trend=50.0,
+                rationale="Even chapter.",
+                state=state.model_copy(deep=True),
+                created_at=db.now_ms(),
+            )
+        )
+    if not clips:
+        raise MediaError("Could not split the source.", code="no_split")
+    repo.replace_clips(project.id, clips)
+    repo.update_project(project.id, status=ProjectStatus.READY, clear_error=True)
+    on_stage("done", 1.0, f"{len(clips)} parts ready")
+    return {"clips": len(clips)}
+
+
+# --------------------------------------------------------------------------- #
 # Auto-edit talking videos
 # --------------------------------------------------------------------------- #
 
@@ -840,6 +906,9 @@ class JobRunner:
             elif job.kind == "auto_edit":
                 assert project is not None
                 result = auto_edit_job(project, payload, on_stage=on_stage)
+            elif job.kind == "split":
+                assert project is not None
+                result = split_job(project, payload, on_stage=on_stage)
             elif job.kind == "faceless":
                 result = faceless.run_faceless_job(payload, on_stage=on_stage)
             elif job.kind == "faceless_regen":

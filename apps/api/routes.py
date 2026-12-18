@@ -187,6 +187,14 @@ def auto_edit(request: Request, project_id: str, body: dict[str, Any] | None=Non
     job = _enqueue(request, project, 'auto_edit', payload)
     return job
 
+
+@router.post('/projects/{project_id}/split')
+def split_project(request: Request, project_id: str, body: dict[str, Any] | None=None) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    payload = body or {}
+    job = _enqueue(request, project, 'split', payload)
+    return job
+
 @router.get('/projects/{project_id}/auto-edit/file')
 def auto_edit_file(request: Request, project_id: str) -> FileResponse:
     project = _require_project(request, project_id)

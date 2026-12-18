@@ -552,7 +552,7 @@ function renderHome(focus) {
 
     }
 
-    state.draft = { url, title: url.slice(0, 80), options: state.draft?.options || defaultOptions(), preset: state.draft?.preset };
+    state.draft = { url, title: url.slice(0, 80), options: state.draft?.options || defaultOptions(), preset: state.draft?.preset, mode: state.draft?.mode || "clips" };
 
     location.hash = "#/options";
 
@@ -578,7 +578,7 @@ function renderHome(focus) {
 
       state.autoEdit = false;
 
-      state.draft = { options: { ...defaultOptions(), ...preset.opts }, title: preset.name, preset: preset.name };
+      state.draft = { options: { ...defaultOptions(), ...preset.opts }, title: preset.name, preset: preset.name, mode: "clips" };
 
       if (location.hash === "#/new") renderHome(false);
 
@@ -946,6 +946,22 @@ function renderOptions() {
 
   const o = d.options;
 
+  const clipCountRow = d.mode === "shorten" ? "" : `<div class="row-set">
+
+            <span class="ico">${ic("scissors", 16)}</span>${d.mode === "split" ? "Parts" : "Clips"}
+
+            <span class="stepper">
+
+              <button data-step="-1" aria-label="Fewer clips">−</button>
+
+              <input id="clip-count" type="number" min="1" max="20" value="${o.clip_count}">
+
+              <button data-step="1" aria-label="More clips">+</button>
+
+            </span>
+
+          </div>`;
+
   const src = d.source;
 
   const srcLine = src
@@ -966,7 +982,7 @@ function renderOptions() {
 
           <h1 style="font-size:26px">Make clips</h1>
 
-          <div class="sub">One source, one analysis pass, a ranked list of clips.</div>
+          <div class="sub">${d.mode === "shorten" ? "Trim silence and filler, keep one tight video." : d.mode === "split" ? "Split the source into even chapters." : "One source, one analysis pass, a ranked list of clips."}</div>
 
         </div>
 
@@ -1008,11 +1024,11 @@ function renderOptions() {
 
             <h4>What do you want to make?</h4>
 
-            <button class="mode on">${ic("scissors", 18)}<span>Clip into shorts<small>Find the best moments</small></span></button>
+            <button class="mode ${d.mode === "clips" ? "on" : ""}" data-mode="clips">${ic("scissors", 18)}<span>Clip into shorts<small>Find the best moments</small></span></button>
 
-            <button class="mode" data-action="soon" data-what="Shorten into one video">${ic("wand", 18)}<span>Shorten into one video<small>One cut, no split</small></span></button>
+            <button class="mode ${d.mode === "shorten" ? "on" : ""}" data-mode="shorten">${ic("wand", 18)}<span>Shorten into one video<small>One cut, no split</small></span></button>
 
-            <button class="mode" data-action="soon" data-what="Split into parts">${ic("join", 18)}<span>Split into parts<small>Even chapters</small></span></button>
+            <button class="mode ${d.mode === "split" ? "on" : ""}" data-mode="split">${ic("join", 18)}<span>Split into parts<small>Even chapters</small></span></button>
 
           </div>
 
@@ -1070,21 +1086,7 @@ function renderOptions() {
 
           </button>
 
-          <div class="row-set">
-
-            <span class="ico">${ic("scissors", 16)}</span>Clips
-
-            <span class="stepper">
-
-              <button data-step="-1" aria-label="Fewer clips">−</button>
-
-              <input id="clip-count" type="number" min="1" max="20" value="${o.clip_count}">
-
-              <button data-step="1" aria-label="More clips">+</button>
-
-            </span>
-
-          </div>
+          ${clipCountRow}
 
           <label class="toggle">Burn captions<span class="switch ${o.captions ? "on" : ""}" data-toggle="captions"></span></label>
 
@@ -1172,7 +1174,9 @@ function renderOptions() {
 
       opts().clip_count = next;
 
-      document.getElementById("clip-count").value = String(next);
+      const cc = document.getElementById("clip-count");
+
+      if (cc) cc.value = String(next);
 
       paintRows();
 
@@ -1180,7 +1184,9 @@ function renderOptions() {
 
   });
 
-  document.getElementById("clip-count").addEventListener("change", (e) => {
+  const clipCountEl = document.getElementById("clip-count");
+
+  if (clipCountEl) clipCountEl.addEventListener("change", (e) => {
 
     opts().clip_count = Math.max(1, Math.min(20, Number(e.target.value) || 6));
 
@@ -1211,6 +1217,18 @@ function renderOptions() {
   });
 
 
+
+  document.querySelectorAll("[data-mode]").forEach((btn) => {
+
+    btn.addEventListener("click", () => {
+
+      state.draft.mode = btn.dataset.mode;
+
+      renderOptions();
+
+    });
+
+  });
 
   document.getElementById("create").addEventListener("click", createProject);
 
@@ -1350,7 +1368,7 @@ async function uploadFile(file) {
 
     const res = await api("/uploads", { method: "POST", form: fd });
 
-    state.draft = { source: res.source, title: file.name.replace(/\.[^.]+$/, ""), options: state.draft?.options || defaultOptions(), preset: state.draft?.preset };
+    state.draft = { source: res.source, title: file.name.replace(/\.[^.]+$/, ""), options: state.draft?.options || defaultOptions(), preset: state.draft?.preset, mode: state.draft?.mode || "clips" };
 
     location.hash = "#/options";
 
@@ -1485,7 +1503,9 @@ async function createProject() {
 
   try {
 
-    const body = { title: d.title, options: d.options, analyse: true };
+    const mode = d.mode || "clips";
+
+    const body = { title: d.title, options: d.options, analyse: mode === "clips" };
 
     if (d.source) body.source_id = d.source.id;
 
@@ -1494,6 +1514,16 @@ async function createProject() {
     if (d.live_seconds) body.live_seconds = d.live_seconds;
 
     const project = await api("/projects", { method: "POST", body });
+
+    if (mode === "shorten") {
+
+      await api(`/projects/${project.id}/auto-edit`, { method: "POST", body: { silence: true, fillers: true, clean_audio: true, headline: true, caption_template: d.options?.caption_template || "word-cut", url: body.url, path: body.path, source_id: body.source_id, live_seconds: d.live_seconds } });
+
+    } else if (mode === "split") {
+
+      await api(`/projects/${project.id}/split`, { method: "POST", body: { count: d.options?.clip_count || 6, url: body.url, path: body.path, source_id: body.source_id, live_seconds: d.live_seconds } });
+
+    }
 
     state.draft = null;
 
@@ -4412,7 +4442,7 @@ function beginSourceImport({ url, title, live_seconds }) {
 
   }
 
-  state.draft = { url, title, options: state.draft?.options || defaultOptions(), preset: state.draft?.preset, live_seconds };
+  state.draft = { url, title, options: state.draft?.options || defaultOptions(), preset: state.draft?.preset, live_seconds, mode: state.draft?.mode || "clips" };
 
   location.hash = "#/options";
 
@@ -8567,7 +8597,6 @@ document.addEventListener("click", async (event) => {
 
       case "do-publish": await doPublish(target.dataset.clip); return;
 
-      case "soon": toast(`${target.dataset.what || "This"} is not built yet.`); return;
 
       case "upload": document.getElementById("file")?.click(); return;
 
