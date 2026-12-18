@@ -246,6 +246,7 @@ def test_make_share_zip_and_update_source_files():
     assert "scripts\\make-share-zip.ps1" in bat_text
     assert "-ExecutionPolicy Bypass" in bat_text
     assert "pause" in bat_text.lower()
+    assert "TWISTCLIP PRO" in bat_text
     assert all(ord(ch) < 128 for ch in bat_text)
 
     script = ps1.read_text(encoding="utf-8")
@@ -256,6 +257,10 @@ def test_make_share_zip_and_update_source_files():
         "ls-files",
         "Start-TwistClip.bat",
         "NoNetwork",
+        "TWISTCLIP PRO",
+        "SHARE ZIP READY",
+        "Zip file",
+        "Folder",
     ):
         assert needle in script, needle
     assert all(ord(ch) < 128 for ch in script)

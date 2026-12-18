@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-title Make TwistClip Share Zip
+title TWISTCLIP PRO - Make Share Zip
 pushd "%~dp0"
 
 if not exist "%~dp0scripts\make-share-zip.ps1" (

@@ -36,6 +36,63 @@ $git = Get-Command 'git.exe' -ErrorAction SilentlyContinue
 if (-not $git) { $git = Get-Command 'git' -ErrorAction SilentlyContinue }
 $hasGitRepo = (Test-Path -LiteralPath (Join-Path $Root '.git')) -and ($null -ne $git)
 
+function Get-AppVersion {
+  $value = ''
+  $pyproj = Join-Path $Root 'pyproject.toml'
+  if (Test-Path -LiteralPath $pyproj -PathType Leaf) {
+    try {
+      foreach ($line in (Get-Content -LiteralPath $pyproj -ErrorAction Stop)) {
+        if ($line -match '^\s*version\s*=\s*"([^"]+)"') { $value = $Matches[1]; break }
+      }
+    } catch {}
+  }
+  if (-not $value) { $value = '0.0.0' }
+  return $value
+}
+
+function Get-BuildLabel {
+  $short = 'dev'
+  if ($hasGitRepo) {
+    try {
+      $out = & $git.Source -C $Root rev-parse --short HEAD 2>$null
+      if ($LASTEXITCODE -eq 0 -and $out) {
+        $line = ($out | Select-Object -First 1)
+        if ($line) { $short = $line.ToString().Trim() }
+      }
+    } catch {}
+  }
+  return $short
+}
+
+function Write-Banner {
+  Write-Host ''
+  foreach ($row in @(
+    ' _________          _______  _____ _______ _____ _      _____ _____',
+    '|__   __\ \        / /_   _|/ ____|__   __/ ____| |    |_   _|  __ \',
+    '   | |   \ \  /\  / /  | | | (___    | | | |    | |      | | | |__) |',
+    '   | |    \ \/  \/ /   | |  \___ \   | | | |    | |      | | |  ___/',
+    '   | |     \  /\  /   _| |_ ____) |  | | | |____| |____ _| |_| |',
+    '   |_|      \/  \/   |_____|_____/   |_|  \_____|______|_____|_|'
+  )) {
+    Write-Host ("  " + $row) -ForegroundColor Cyan
+  }
+  Write-Host ''
+  Write-Host ("  TWISTCLIP PRO   v{0}   build {1}" -f (Get-AppVersion), (Get-BuildLabel)) -ForegroundColor White
+  Write-Host '  Share Zip Builder' -ForegroundColor DarkGray
+  Write-Host ''
+}
+
+function Write-Rule([string]$Char = '-', [string]$Color = 'DarkGray') {
+  Write-Host ("  " + ($Char * 68)) -ForegroundColor $Color
+}
+
+function Write-Field([string]$Label, [string]$Value, [string]$Color = 'White') {
+  Write-Host ("  {0,-10} " -f ($Label + ':')) -ForegroundColor DarkGray -NoNewline
+  Write-Host $Value -ForegroundColor $Color
+}
+
+Write-Banner
+
 function Test-Included([string]$rel) {
   $norm = $rel -replace '\\', '/'
   if ($norm -match '(^|/)(\.git|\.venv|venv|node_modules|data|dist|build|__pycache__|\.pytest_cache|\.ruff_cache|\.freebuff|research|twistclip\.egg-info)(/|$)') {
@@ -154,16 +211,24 @@ try {
   )
 
   # ---- tell the person what happened ------------------------------------- #
-  $sizeMb = [Math]::Round((Get-Item -LiteralPath $Output).Length / 1MB, 1)
-  Say ""
-  Say "Share zip created:" 'Green'
-  Say "  $Output" 'White'
-  Say "  $sizeMb MB, $copied files" 'Gray'
-  Say ""
-  Say "Send this zip to your friends. They unzip it and double-click Start-TwistClip.bat."
-  if ($head -match '^[0-9a-f]{40}$') {
-    Say "Installed version: $($head.Substring(0, 7))"
-  }
+  $zipFile = Get-Item -LiteralPath $Output
+  $sizeMb = [Math]::Round($zipFile.Length / 1MB, 1)
+  $zipDir = Split-Path -Parent $Output
+  $buildLabel = if ($head -match '^[0-9a-f]{40}$') { $head.Substring(0, 7) } else { Get-BuildLabel }
+  $appVersion = Get-AppVersion
+  $dirtyNow = $false
+  if ($hasGitRepo -and $dirty) { $dirtyNow = $true }
+  Write-Host ''
+  Write-Rule '=' 'DarkCyan'
+  Write-Host '   SHARE ZIP READY' -ForegroundColor Green
+  Write-Field 'Zip file' $Output 'Cyan'
+  Write-Field 'Folder' $zipDir 'White'
+  Write-Field 'Size' ("{0} MB, {1} files" -f $sizeMb, $copied) 'White'
+  Write-Field 'Version' ("v{0}  (build {1})" -f $appVersion, $buildLabel) 'White'
+  Write-Rule '=' 'DarkCyan'
+  Write-Host ''
+  Say "  Send this zip to your friends. They unzip it and double-click Start-TwistClip.bat."
+  Say "  The zip is in the Folder shown above." 'DarkGray'
   if ($hasGitRepo -and $dirty) {
     Say ""
     Say "Note: you have uncommitted code changes. They are included in this zip," 'Yellow'
