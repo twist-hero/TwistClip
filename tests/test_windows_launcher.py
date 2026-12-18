@@ -87,7 +87,14 @@ def _update_env(remote: Path, **extra: str) -> dict[str, str]:
     return env
 
 
-def _run_update(powershell: str, script: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+def _run_update(
+    powershell: str,
+    script: Path,
+    env: dict[str, str],
+    *,
+    input_text: str | None = None,
+    extra_args: list[str] | None = None,
+) -> subprocess.CompletedProcess:
     return subprocess.run(
         [
             powershell,
@@ -99,9 +106,11 @@ def _run_update(powershell: str, script: Path, env: dict[str, str]) -> subproces
             str(script),
             "-UpdateOnly",
             "-NoPause",
+            *(extra_args or []),
         ],
         capture_output=True,
         text=True,
+        input=input_text,
         timeout=120,
         env=env,
     )
@@ -283,6 +292,9 @@ def test_make_share_zip_and_update_source_files():
         "System.IO.Compression.FileSystem",
         "Get-FileHash",
         "merge-base",
+        "UPDATE AVAILABLE",
+        "Install the new version now?",
+        "-PromptUpdate",
     ):
         assert needle in start_script, needle
 
@@ -391,6 +403,46 @@ def test_launcher_git_copy_updates_itself(tmp_path):
     assert "local code changes" in proc.stdout.lower()
     assert _git(["rev-parse", "HEAD"], work) == second
     assert (work / "apps" / "api" / "main.py").read_text(encoding="utf-8").strip() == "my local edit"
+
+
+def test_launcher_prompts_before_installing_update(tmp_path):
+    powershell = _powershell()
+    if os.name != "nt" or not powershell or not shutil.which("git"):
+        pytest.skip("needs Windows PowerShell and git")
+
+    remote, dev = _make_remote_repo(tmp_path)
+    work = tmp_path / "work"
+    _git(["clone", str(remote), str(work)], tmp_path)
+    env = _update_env(remote)
+    first = _git(["rev-parse", "HEAD"], work)
+
+    second = _push_v2(dev)
+    skipped = _run_update(
+        powershell,
+        work / "scripts" / "start.ps1",
+        env,
+        input_text="n\n",
+        extra_args=["-PromptUpdate"],
+    )
+    assert skipped.returncode == 0, skipped.stderr or skipped.stdout
+    assert "UPDATE AVAILABLE" in skipped.stdout
+    assert "Install the new version now? [Y/n]" in skipped.stdout
+    assert "Update skipped" in skipped.stdout
+    assert _git(["rev-parse", "HEAD"], work) == first
+    assert (work / "apps" / "api" / "main.py").read_text(encoding="utf-8").strip() == "v1"
+
+    accepted = _run_update(
+        powershell,
+        work / "scripts" / "start.ps1",
+        env,
+        input_text="\n",
+        extra_args=["-PromptUpdate"],
+    )
+    assert accepted.returncode == 0, accepted.stderr or accepted.stdout
+    assert "UPDATE AVAILABLE" in accepted.stdout
+    assert "Updated TwistClip" in accepted.stdout
+    assert _git(["rev-parse", "HEAD"], work) == second
+    assert (work / "apps" / "api" / "main.py").read_text(encoding="utf-8").strip() == "v2"
 
 
 def test_launcher_zip_copy_updates_from_archive(tmp_path):

@@ -4,7 +4,7 @@
 
   Started by Start-TwistClip.bat. What it does, in order:
     1. If TwistClip is already running on this PC, just opens the browser.
-    2. Checks GitHub for a newer version and installs it automatically
+    2. Checks GitHub for a newer version and prompts to install it
        (git pull for git clones, archive download for zip installs).
     3. Finds Python 3.11+ (or installs Python 3.12 for the current user).
     4. Creates .venv in the project folder and installs the Python packages.
@@ -22,6 +22,7 @@
     -NoPause       never wait for Enter on failure
     -SkipUpdate    do not check GitHub for updates on this launch
     -UpdateOnly    check/install updates and exit (nothing else)
+    -PromptUpdate  ask before installing when used with -UpdateOnly
 #>
 [CmdletBinding()]
 param(
@@ -29,7 +30,8 @@ param(
   [switch]$NoBrowser,
   [switch]$NoPause,
   [switch]$SkipUpdate,
-  [switch]$UpdateOnly
+  [switch]$UpdateOnly,
+  [switch]$PromptUpdate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -792,7 +794,7 @@ function Update-TwistClipViaZip {
 }
 
 function Update-TwistClip {
-  param([switch]$Quiet)
+  param([switch]$Quiet, [switch]$Prompt)
   $source = Get-UpdateSource
   $remote = Get-RemoteSha $source
   if (-not $remote) {
@@ -809,6 +811,31 @@ function Update-TwistClip {
   if (-not (Test-RemoteIsNewer $remote)) {
     if (-not $Quiet) { Ok "TwistClip is up to date ($(Get-ShortSha $local))" }
     return $false
+  }
+
+  if ($Prompt) {
+    $localLabel = 'unknown'
+    if ($local) { $localLabel = 'build ' + (Get-ShortSha $local) }
+    Write-Host ''
+    Write-Rule '=' 'Yellow'
+    Write-Host '   UPDATE AVAILABLE' -ForegroundColor Yellow
+    Write-Host ''
+    Write-Field 'Installed' $localLabel 'Gray'
+    Write-Field 'Available' ('build ' + (Get-ShortSha $remote)) 'White'
+    Write-Rule '=' 'Yellow'
+    $answer = ''
+    Write-Host -NoNewline '  Install the new version now? [Y/n] '
+    try {
+      $answer = Read-Host
+    } catch {
+      $answer = 'y'
+    }
+    $choice = ([string]$answer).Trim().ToLowerInvariant()
+    if ($choice -and @('y', 'yes') -notcontains $choice) {
+      Warn "Update skipped. Starting the current version."
+      return $false
+    }
+    Write-Host ''
   }
 
   $gitExe = Get-GitPath
@@ -853,7 +880,7 @@ function Invoke-Main {
   Show-Banner
 
   if ($UpdateOnly) {
-    [void](Update-TwistClip)
+    [void](Update-TwistClip -Prompt:$PromptUpdate)
     return 0
   }
 
@@ -894,9 +921,9 @@ function Invoke-Main {
     }
   }
 
-  # ---- 2. automatic updates (before Python/packages are touched) --------- #
+  # ---- 2. check for updates (prompt before installing) -------------------- #
   if (-not $SkipUpdate) {
-    [void](Update-TwistClip)
+    [void](Update-TwistClip -Prompt)
   }
 
   # ---- 3. Python: reuse .venv, else find or install Python --------------- #
