@@ -1,0 +1,70 @@
+appId: app.twistclip.desktop
+productName: TWISTCLIP
+copyright: Copyright © 2026 TWISTCLIP
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/*.ts'
+  - '!**/*.tsx'
+
+# The Python engine is a separate process. It ships beside the app, read-only,
+# so a shell update never rewrites the engine and an engine update never touches
+# user projects. Absent until Phase 3 builds it — electron-builder ignores a
+# missing extraResources path, so this file stays valid either way.
+extraResources:
+  - from: ../dist/engine
+    to: engine
+    filter: ['**/*']
+  - from: ../THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
+
+asar: true
+# Default is true in Electron 38; stated explicitly because the opposite was
+# one of the findings in the OpenCode 2.5.1 review.
+asarIntegrity: true
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  icon: build/icon.ico
+  # Signing is supplied by the release environment. When TWISTCLIP_REQUIRE_SIGNING=1
+  # and no certificate is configured, scripts/release.mjs refuses to publish —
+  # electron-builder itself will still produce an unsigned local build.
+  signtoolOptions:
+    publisherName: TWISTCLIP
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: TWISTCLIP
+  uninstallDisplayName: TWISTCLIP
+  deleteAppDataOnUninstall: false
+  differentialPackage: true
+  artifactName: TWISTCLIP-Setup-${version}.${ext}
+
+portable:
+  artifactName: TWISTCLIP-${version}-portable.${ext}
+
+fileAssociations:
+  - ext: twistclip
+    name: TWISTCLIP project
+    description: TWISTCLIP project file
+
+publish:
+  provider: generic
+  url: https://updates.twistclip.app/desktop/stable
+  channel: stable
+  useMultipleRangeRequest: false

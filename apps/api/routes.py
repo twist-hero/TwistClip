@@ -1,0 +1,1751 @@
+"""API routes.
+
+Conventions enforced here, not in the client:
+
+* every mutation returns the fresh resource, so the client never guesses state;
+* every list is scoped to the current workspace by ``repo``;
+* long work returns a job, never blocks a request;
+* errors carry the domain's ``code`` so the UI can branch on a value.
+"""
+
+from __future__ import annotations
+import asyncio
+import json
+import os
+import platform
+import shutil
+import sys
+import time
+import uuid
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, AsyncIterator
+from fastapi import (APIRouter, File, Request, UploadFile)
+from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse)
+from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, ClipPatch, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
+from twistclip import logs, settings
+from twistclip.domain.entitlements import for_plan
+from twistclip.domain.errors import NotFound, ValidationError
+from twistclip.domain.models import (BrandKit, CaptionCue, Clip, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, new_id)
+from twistclip.media import captions as cap
+from twistclip.pipeline import (ingest, render, runner, transcribe)
+from twistclip.store import db, repo
+router = APIRouter()
+
+def workspace_id(request: Request) -> str:
+    return request.app.state.workspace_id
+
+def _plan(request: Request) -> str:
+    row = repo.get_workspace(workspace_id(request)) or {}
+    return str(row.get('plan') or settings.get().default_plan)
+
+def _source_view(source: Any) -> dict[str, Any] | None:
+    if source is None:
+        return
+    return {'id': source.id, 'kind': source.kind, 'filename': Path(source.storage_path).name, 'duration_ms': source.duration_ms, 'width': source.width, 'height': source.height, 'fps': source.fps, 'has_audio': source.has_audio, 'size_bytes': source.size_bytes, 'origin_url': source.origin_url, 'sha256': source.sha256}
+
+def _render_view(render: Any) -> dict[str, Any]:
+    present = Path(render.path).is_file()
+    if present:
+        return {'id': render.id, 'plan_hash': render.plan_hash, 'bytes': render.bytes, 'short_side': render.short_side, 'created_at': render.created_at, 'present': present, 'url': f'/api/v1/files/{render.id}'}
+    return {'id': None, 'plan_hash': None, 'bytes': None, 'short_side': None, 'created_at': None, 'present': None, 'url': None}
+
+def _clip_view(clip: Clip, *, with_renders: bool=True) -> dict[str, Any]:
+    data = clip.model_dump(mode='json')
+    data['duration_ms'] = clip.duration_ms
+    if with_renders:
+        data['renders'] = [_render_view(r) for r in repo.list_renders(clip.id)]
+    return data
+
+def _project_view(project: Project, *, with_clips: bool=True) -> dict[str, Any]:
+    source = repo.get_source(project.workspace_id, project.source_id) if project.source_id else None
+    clips = repo.list_clips(project.id)
+    rendered = sum((1 for c in clips if any((Path(r.path).is_file() for r in repo.list_renders(c.id)))))
+    data = {'id': project.id, 'title': project.title, 'status': str(project.status), 'created_at': project.created_at, 'updated_at': project.updated_at, 'options': project.options.model_dump(mode='json'), 'source': _source_view(source), 'error': {'code': project.error_code, 'message': project.error_message} if project.error_code else None, 'counts': {'clips': len(clips), 'rendered': rendered}, 'poster': f'/api/v1/clips/{clips[0].id}/poster' if clips else None, 'auto_edit': (settings.get().renders_dir / project.id / 'auto.mp4').is_file(), 'jobs': [j.model_dump(mode='json') for j in repo.list_jobs(project.workspace_id, project_id=project.id, limit=8)]}
+    if with_clips:
+        data['clips'] = [_clip_view(c) for c in clips]
+    return data
+
+def _require_project(request: Request, project_id: str) -> Project:
+    project = repo.get_project(workspace_id(request), project_id)
+    if project is None:
+        raise NotFound(f'No project {project_id}.', code='project_not_found')
+    return project
+
+def _require_clip(request: Request, clip_id: str) -> tuple[Clip, Project]:
+    clip = repo.get_clip(clip_id)
+    if clip is None:
+        raise NotFound(f'No clip {clip_id}.', code='clip_not_found')
+    project = repo.get_project(workspace_id(request), clip.project_id)
+    if project is None:
+        raise NotFound(f'No clip {clip_id} in this workspace.', code='clip_not_found')
+    return clip, project
+
+def _enqueue(request: Request, project: Project, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    job = runner.get_runner().submit(workspace_id=workspace_id(request), project_id=project.id, kind=kind, payload=payload)
+    return job.model_dump(mode='json')
+
+@router.get('/me')
+def me(request: Request) -> dict[str, Any]:
+    ws = workspace_id(request)
+    row = repo.get_workspace(ws) or {}
+    ents = for_plan(str(row.get('plan') or settings.get().default_plan))
+    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': bool(settings.get().llm_api_key), 'keys': settings.keys_ready()}}
+
+@router.get('/capabilities')
+def capabilities() -> dict[str, Any]:
+    '''Everything the client needs to render its controls, from one place.'''
+
+    return {'ratios': ['9:16', '16:9', '1:1', '4:5'], 'short_sides': [360, 480, 720, 1080, 1440, 2160], 'caption_templates': [{'id': t.name, 'words': t.max_words, 'chars': t.max_chars, 'lines': t.max_lines, 'uppercase': t.uppercase, 'karaoke': t.karaoke} for t in cap.TEMPLATES.values()], 'safe_areas': list(cap.SAFE_BOTTOM), 'crop_modes': ['fill', 'fit', 'subject'], 'scorers': ['auto', 'heuristic', 'model', 'clipsai'], 'plans': ['free', 'creator', 'studio', 'enterprise']}
+
+@router.get('/projects')
+def list_projects(request: Request, limit: int=50) -> dict[str, Any]:
+    items = repo.list_projects(workspace_id(request), limit=max(1, min(200, limit)))
+    return {'items': [_project_view(p, with_clips=False) for p in items]}
+
+@router.post('/projects', status_code=201)
+def create_project(request: Request, body: ProjectCreate) -> dict[str, Any]:
+    ws = workspace_id(request)
+    if not body.url and not body.path and not body.source_id:
+        raise ValidationError('Attach a file, a link, or an existing source before creating a project.', code='source_required')
+    opts = body.options or ProjectOptions()
+    title = (body.title or '').strip()
+    if not title:
+        title = Path(body.path).stem if body.path else (body.url or 'New project')[:80]
+    project = repo.insert_project(Project(workspace_id=ws, title=title, options=opts, source_id=body.source_id, created_at=db.now_ms(), updated_at=db.now_ms()))
+    payload = {}
+    if body.url:
+        payload['url'] = body.url
+    if body.path:
+        payload['path'] = body.path
+    if body.live_seconds:
+        payload['live_seconds'] = body.live_seconds
+    job = None
+    if body.analyse:
+        job = _enqueue(request, project, 'analyze', payload)
+    view = _project_view(project)
+    view['job'] = job
+    return view
+
+@router.post('/projects/batch', status_code=201)
+@router.post('/batch', status_code=201)
+@router.post('/batch/projects', status_code=201)
+def create_projects_batch(request: Request, body: ProjectBatchCreate) -> dict[str, Any]:
+    ws = workspace_id(request)
+    items = list(body.items or [])
+    if body.urls:
+        items.extend((ProjectBatchItem(url=u) for u in body.urls))
+    if body.paths:
+        items.extend((ProjectBatchItem(path=p) for p in body.paths))
+    if not items:
+        raise ValidationError('Provide at least one file or link.', code='source_required')
+    opts = body.options or ProjectOptions()
+    projects = []
+    jobs = []
+    for item in items:
+        if not item.url and not item.path and not item.source_id:
+            raise ValidationError('Each item needs a file, a link, or a source id.', code='source_required')
+        title = (item.title or '').strip()
+        if not title:
+            title = Path(item.path).stem if item.path else (item.url or 'New project')[:80]
+        project = repo.insert_project(Project(workspace_id=ws, title=title, options=opts, source_id=item.source_id, created_at=db.now_ms(), updated_at=db.now_ms()))
+        payload = {}
+        if item.url:
+            payload['url'] = item.url
+        if item.path:
+            payload['path'] = item.path
+        if item.live_seconds:
+            payload['live_seconds'] = item.live_seconds
+        job = None
+        if body.analyse:
+            job = _enqueue(request, project, 'analyze', payload)
+        view = _project_view(project)
+        view['job'] = job
+        projects.append(view)
+        if job is None:
+            continue
+        jobs.append(job)
+        continue
+    return {'projects': projects, 'jobs': jobs, 'count': len(projects)}
+
+@router.get('/projects/{project_id}')
+def get_project(request: Request, project_id: str) -> dict[str, Any]:
+    return _project_view(_require_project(request, project_id))
+
+@router.patch('/projects/{project_id}')
+def patch_project(request: Request, project_id: str, body: ProjectPatch) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    repo.update_project(project.id, title=body.title, options=body.options)
+    return _project_view(_require_project(request, project_id))
+
+@router.post('/projects/{project_id}/auto-edit')
+def auto_edit(request: Request, project_id: str, body: dict[str, Any] | None=None) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    payload = body or {}
+    job = _enqueue(request, project, 'auto_edit', payload)
+    return job
+
+@router.get('/projects/{project_id}/auto-edit/file')
+def auto_edit_file(request: Request, project_id: str) -> FileResponse:
+    project = _require_project(request, project_id)
+    from pathlib import Path as _P
+    target = settings.get().renders_dir / project.id / 'auto.mp4'
+    if not target.is_file():
+        raise NotFound('No auto-edit result yet.', code='no_result')
+    return FileResponse(target, media_type='video/mp4', filename='auto.mp4')
+
+@router.delete('/projects/{project_id}')
+def delete_project(request: Request, project_id: str) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    for clip in repo.list_clips(project.id):
+        for render in repo.list_renders(clip.id):
+            Path(render.path).unlink(missing_ok=True)
+    db.execute('DELETE FROM projects WHERE id = ?', (project.id,))
+    return {'deleted': project.id}
+
+@router.post('/projects/{project_id}/analyse')
+def reanalyse(request: Request, project_id: str, body: AnalyseRequest | None=None) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    supplied = {}
+    if body is not None:
+        if body.url:
+            supplied['url'] = body.url
+        if body.path:
+            supplied['path'] = body.path
+        if body.live_seconds:
+            supplied['live_seconds'] = body.live_seconds
+        if body.scoring_only:
+            supplied['scoring_only'] = True
+    if project.source_id:
+        payload = {}
+        if supplied.get('scoring_only'):
+            payload['scoring_only'] = True
+    elif supplied.get('url') or supplied.get('path'):
+        payload = supplied
+    else:
+        payload = repo.project_import_payload(project.id)
+        if supplied.get('live_seconds'):
+            if payload.get('url') or payload.get('path'):
+                payload['live_seconds'] = supplied['live_seconds']
+        if supplied.get('scoring_only'):
+            payload['scoring_only'] = True
+    if not project.source_id and not payload.get('url') and not payload.get('path'):
+        raise ValidationError('This project has no media attached. Start a new project and paste the link again.', code='source_missing')
+    repo.update_project(project.id, status=ProjectStatus.CREATED, clear_error=True)
+    return _enqueue(request, project, 'analyze', payload)
+
+@router.post('/projects/{project_id}/render')
+def render_project(request: Request, project_id: str, body: RenderRequest) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    clip_ids = body.clip_ids or [c.id for c in repo.list_clips(project.id)]
+    if not clip_ids:
+        raise ValidationError('This project has no clips to export.', code='no_clips')
+    return _enqueue(request, project, 'render', {'clip_ids': clip_ids, 'short_side': body.short_side, 'preview': body.preview})
+
+@router.post('/projects/{project_id}/package')
+def package_project(request: Request, project_id: str, body: PackageRequest) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    return _enqueue(request, project, 'package', {'mode': body.mode, 'clip_ids': body.clip_ids or [], 'short_side': body.short_side, 'name': body.name})
+
+@router.get('/clips/{clip_id}')
+def get_clip(request: Request, clip_id: str) -> dict[str, Any]:
+    clip, _ = _require_clip(request, clip_id)
+    return _clip_view(clip)
+
+
+@router.post('/clips/{clip_id}/analytics', status_code=200)
+def record_clip_analytics(request: Request, clip_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    body = body or {}
+    clip, _ = _require_clip(request, clip_id)
+    repo.record_clip_analytics(
+        clip.id,
+        views=int(body.get('views') or 0),
+        watch_time_ms=int(body.get('watch_time_ms') or 0),
+        likes=int(body.get('likes') or 0),
+        source=str(body.get('source') or 'manual'),
+    )
+    return {'ok': True}
+
+
+@router.get('/analytics/top-clips')
+def top_clips(request: Request, limit: int = 20) -> dict[str, Any]:
+    ids = repo.list_top_clips(limit=limit)
+    return {'clip_ids': ids}
+
+
+@router.post('/clips/{clip_id}/publish', status_code=200)
+def publish_clip(request: Request, clip_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    from twistclip.publish import postiz
+
+    body = body or {}
+    clip, project = _require_clip(request, clip_id)
+    renders = repo.list_renders(clip.id)
+    if not renders:
+        raise ValidationError('Render the clip before publishing.', code='no_render')
+    path = renders[0].path
+    integration_ids = body.get('integration_ids') or []
+    if not isinstance(integration_ids, list) or not integration_ids:
+        raise ValidationError('Pick at least one social account.', code='no_integrations')
+    content = str(body.get('content') or clip.title or '')
+    media = postiz.upload_file(path)
+    schedule_type = str(body.get('schedule_type') or 'now')
+    date = body.get('date')
+    result = postiz.create_post(
+        integration_ids=[str(x) for x in integration_ids],
+        content=content,
+        media=media,
+        schedule_type=schedule_type,
+        date=date,
+    )
+    return {'ok': True, 'result': result}
+
+
+@router.get('/clips/{clip_id}/explain')
+def clip_explain(request: Request, clip_id: str) -> dict[str, Any]:
+    """Why this clip was picked: score breakdown, rationale and transcript."""
+
+    clip, project = _require_clip(request, clip_id)
+    clips = repo.list_clips(project.id)
+    ranked = sorted(clips, key=lambda c: -float(c.score or 0.0))
+    rank = next((i + 1 for i, c in enumerate(ranked) if c.id == clip.id), None)
+
+    weights = {"hook": 0.34, "flow": 0.20, "value": 0.30, "trend": 0.16}
+    axes = []
+    for key in ("hook", "flow", "value", "trend"):
+        val = float(getattr(clip, key, 0.0) or 0.0)
+        w = weights[key]
+        axes.append(
+            {
+                "key": key,
+                "label": key.capitalize(),
+                "value": round(val, 1),
+                "weight": w,
+                "contribution": round(val * w, 2),
+            }
+        )
+
+    transcript_text = ""
+    word_count = 0
+    if project.source_id:
+        transcript = repo.get_transcript(project.source_id)
+        if transcript is not None:
+            words = transcript.words_between(clip.start_ms, clip.end_ms)
+            transcript_text = " ".join(w.text for w in words).strip()
+            word_count = len(words)
+
+    return {
+        "clip_id": clip.id,
+        "title": clip.title,
+        "headline": clip.headline,
+        "start_ms": clip.start_ms,
+        "end_ms": clip.end_ms,
+        "duration_ms": clip.duration_ms,
+        "score": round(float(clip.score or 0.0), 2),
+        "axes": axes,
+        "weights": weights,
+        "rationale": clip.rationale,
+        "transcript": transcript_text,
+        "word_count": word_count,
+        "scorer": project.options.scorer,
+        "rank": rank,
+        "total_clips": len(clips),
+    }
+
+
+@router.get('/clips/{clip_id}/envelope')
+def clip_envelope(request: Request, clip_id: str) -> dict[str, Any]:
+    clip, project = _require_clip(request, clip_id)
+    source = repo.get_source(project.workspace_id, project.source_id) if project.source_id else None
+    if source is None or not source.has_audio:
+        return {'hop_ms': 250, 'start_ms': 0, 'values': []}
+    from twistclip.pipeline import artifacts, transcribe
+    from twistclip.media import audio as audio_mod
+    env = artifacts.load_envelope(source)
+    if env is None:
+        try:
+            env = audio_mod.envelope(source.storage_path)
+        except Exception:
+            env = None
+        if env is not None:
+            artifacts.save_envelope(source, env)
+    if env is None:
+        return {'hop_ms': 250, 'start_ms': 0, 'values': []}
+    return {'hop_ms': env.hop_ms, 'start_ms': env.start_ms, 'values': [round(float(v), 2) for v in env.values]}
+
+def _compile_caption_plan(clip: Clip, project: Project) -> Any:
+    source = repo.get_source(project.workspace_id, project.source_id) if project.source_id else None
+    if source is None:
+        raise NotFound('This clip has no source media.', code='source_missing')
+    transcript = repo.get_transcript(project.source_id) if project.source_id else None
+    brand = repo.get_brand_kit(project.workspace_id)
+    try:
+        return render.compile_for(clip=clip, source=source, transcript=transcript, project=project, brand=brand, state=clip.state)
+    except Exception as exc:
+        raise ValidationError('Captions could not be built for this clip. Check that it has a transcript.', code='captions_unavailable') from exc
+
+def _captions_payload(clip: Clip, project: Project) -> dict[str, Any]:
+    plan = _compile_caption_plan(clip, project)
+    caption_plan = plan.captions
+    st = clip.state
+    trim = st.trim if st.trim else [0, clip.duration_ms]
+    trim_offset = int(trim[0]) if trim else 0
+    if st.caption_cues is not None:
+        editable = [{'start_ms': cue.start_ms, 'end_ms': cue.end_ms, 'text': cue.text} for cue in st.caption_cues]
+    else:
+        speed = st.effects.speed if st.effects.speed else 1.0
+        editable = []
+        for cue in caption_plan.cues if caption_plan else []:
+            if cue.style != 'base':
+                continue
+            start = max(0, min(clip.duration_ms, trim_offset + int(round(cue.start_ms * speed))))
+            end = max(start, min(clip.duration_ms, trim_offset + int(round(cue.end_ms * speed))))
+            editable.append({'start_ms': start, 'end_ms': end, 'text': cap.cue_line(cue)})
+    payload = {'cues': [], 'srt': '', 'vtt': '', 'template': st.captions.template, 'plan_hash': plan.plan_hash(), 'edited': st.caption_cues is not None, 'editable_cues': editable, 'keywords': list(st.captions.keywords)}
+    if caption_plan is None or not caption_plan.cues:
+        return payload
+    payload['cues'] = [{'start_ms': cue.start_ms, 'end_ms': cue.end_ms, 'text': cap.cue_line(cue), 'style': cue.style} for cue in caption_plan.cues]
+    payload['srt'] = cap.to_srt(caption_plan)
+    payload['vtt'] = cap.to_vtt(caption_plan)
+    return payload
+
+@router.get('/clips/{clip_id}/captions')
+def clip_captions(request: Request, clip_id: str, fmt: str | None=None) -> Any:
+    """The caption plan this clip would burn in, plus SRT and VTT sidecars.
+
+    Compiled from the same function the renderer uses, so the file a user
+    downloads and the text in the MP4 cannot disagree. Times are relative to the
+    clip's first frame, which is what a platform expects for a standalone upload.
+    ``editable_cues`` are the same lines in clip-local milliseconds, which is
+    what the caption editor edits and ``PUT`` accepts.
+    """
+
+    clip, project = _require_clip(request, clip_id)
+    if fmt in {'srt', 'vtt'}:
+        plan = _compile_caption_plan(clip, project)
+        caption_plan = plan.captions
+        if caption_plan is None or not caption_plan.cues:
+            body = ''
+        else:
+            body = cap.to_srt(caption_plan) if fmt == 'srt' else cap.to_vtt(caption_plan)
+        return PlainTextResponse(body, headers={'content-disposition': f'attachment; filename="{clip.idx:02d}-{clip.id}.{fmt}"'})
+    return _captions_payload(clip, project)
+
+@router.put('/clips/{clip_id}/captions')
+def put_clip_captions(request: Request, clip_id: str, body: CaptionCuesPut) -> dict[str, Any]:
+    '''Save hand-edited caption cues, or reset them to the transcript.
+
+    Cues are stored in clip-local milliseconds so a later trim shifts the render
+    window, not the words. The response is the freshly compiled caption payload,
+    exactly like ``GET``, so the editor preview and sidecars stay in step.
+    '''
+
+    clip, project = _require_clip(request, clip_id)
+    if body.cues is None:
+        cues = None
+    else:
+        duration = clip.duration_ms
+        cues = []
+        for index, item in enumerate(body.cues):
+            if item.end_ms > duration:
+                raise ValidationError('Caption cue times must stay inside the clip.', code='caption_time_out_of_range', detail={'index': index, 'start_ms': item.start_ms, 'end_ms': item.end_ms, 'clip_duration_ms': duration})
+            text = ' '.join(item.text.split())
+            if not text:
+                raise ValidationError('Caption cue text cannot be empty.', code='caption_text_empty', detail={'index': index})
+            cues.append(CaptionCue(start_ms=item.start_ms, end_ms=item.end_ms, text=text, style='base'))
+    repo.update_clip_state(clip.id, clip.state.model_copy(update={'caption_cues': cues}))
+    fresh = repo.get_clip(clip.id) or clip
+    return _captions_payload(fresh, project)
+
+@router.patch('/clips/{clip_id}')
+def patch_clip(request: Request, clip_id: str, body: ClipPatch) -> dict[str, Any]:
+    clip, _ = _require_clip(request, clip_id)
+    if body.title is not None:
+        repo.update_clip_fields(clip.id, title=body.title[:120])
+    if body.headline is not None:
+        repo.update_clip_fields(clip.id, headline=body.headline[:120])
+    if body.state is not None:
+        repo.update_clip_state(clip.id, body.state)
+    fresh = repo.get_clip(clip.id)
+    assert fresh is not None
+    return _clip_view(fresh)
+
+@router.post('/clips/{clip_id}/render')
+def render_one(request: Request, clip_id: str, body: RenderRequest) -> dict[str, Any]:
+    clip, project = _require_clip(request, clip_id)
+    return _enqueue(request, project, 'render', {'clip_ids': [clip.id], 'short_side': body.short_side, 'preview': body.preview})
+
+@router.get('/clips/{clip_id}/renders')
+def clip_renders(request: Request, clip_id: str) -> dict[str, Any]:
+    clip, _ = _require_clip(request, clip_id)
+    return {'items': [_render_view(r) for r in repo.list_renders(clip.id)]}
+
+@router.get('/clips/{clip_id}/poster')
+def clip_poster(request: Request, clip_id: str, w: int=360) -> FileResponse:
+    '''A still from inside the clip, generated once and cached.
+
+    Analysis produces timings long before it produces pixels, so the grid needs a
+    frame to show while the clip is unrendered. One ffmpeg seek per clip, then the
+    file is served from the cache forever.
+    '''
+
+    clip, project = _require_clip(request, clip_id)
+    if not project.source_id:
+        raise NotFound('This clip has no source media.', code='source_missing')
+    source = repo.get_source(project.workspace_id, project.source_id)
+    if source is None:
+        raise NotFound('The source media is gone.', code='source_missing')
+    width = max(120, min(960, int(w)))
+    folder = settings.get().data_dir / 'cache' / 'posters'
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f'{clip.id}-{width}-{clip.start_ms}-{clip.end_ms}.jpg'
+    if not target.is_file():
+        at = (clip.start_ms + min(clip.end_ms - clip.start_ms, 2500)) / 1000.0
+        argv = ['ffmpeg_bin_placeholder', '-y', '-hide_banner', '-v', 'error', '-ss', f'{at:.3f}', '-i', source.storage_path, '-frames:v', '1', '-vf', f'scale={width}:-2', '-q:v', '4', str(target)]
+        from twistclip.media import ffmpeg
+        argv[0] = ffmpeg.MediaBinaries().require_ffmpeg()
+        try:
+            ffmpeg.run(argv, timeout=120)
+        except Exception as exc:
+            raise NotFound(f'No poster could be generated: {exc}', code='poster_failed') from exc
+    if not target.is_file():
+        raise NotFound('That poster could not be generated.', code='poster_failed')
+    return FileResponse(target, media_type='image/jpeg')
+
+@router.post('/uploads', status_code=201)
+async def upload(request: Request, file: UploadFile=File(...)) -> dict[str, Any]:
+    ws = workspace_id(request)
+    stage = settings.get().work_dir / f'incoming-{os.urandom(6).hex()}'
+    size = 0
+    try:
+        try:
+            with open(stage, 'wb') as fh:
+                block = await file.read(1048576)
+                if not block:
+                    pass
+                else:
+                    size += len(block)
+                    if size > ingest.MAX_BYTES:
+                        raise ValidationError('That upload is too large.', code='source_too_large')
+                    fh.write(block)
+        finally:
+            source = ingest.ingest_local(ws, stage, kind='upload', language_hint=None, move=True)
+    finally:
+        stage.unlink(missing_ok=True)
+
+@router.post('/assets', status_code=201)
+async def upload_asset(request: Request, file: UploadFile=File(...)) -> dict[str, Any]:
+    '''Store an arbitrary file (background music, logo, ...) and return its path.'''
+
+    cfg = settings.get()
+    cfg.assets_dir.mkdir(parents=True, exist_ok=True)
+    safe = ''.join((c if c.isalnum() or c in '-_.' else '_' for c in file.filename or 'asset'))
+    safe = safe.strip('._') or 'asset'
+    suffix = Path(safe).suffix
+    dest = cfg.assets_dir / f'{new_id('ast')}-{safe}'
+    size = 0
+    try:
+        with open(dest, 'wb') as fh:
+            block = await file.read(1048576)
+            if not block:
+                pass
+            else:
+                size += len(block)
+                if size > ingest.MAX_BYTES:
+                    dest.unlink(missing_ok=True)
+                    raise ValidationError('That file is too large.', code='source_too_large')
+                fh.write(block)
+    except ValidationError:
+        raise
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        logs.get_logger().warning('asset upload failed: %s', exc)
+        raise ValidationError('Could not store the file on this computer.', code='asset_store_failed')
+    return {'path': str(dest), 'name': safe, 'bytes': size}
+
+_ASSET_KINDS = {'.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image', '.gif': 'image', '.svg': 'image', '.mp3': 'audio', '.wav': 'audio', '.m4a': 'audio', '.aac': 'audio', '.ogg': 'audio', '.mp4': 'video', '.mov': 'video', '.mkv': 'video', '.webm': 'video', '.ttf': 'font', '.otf': 'font', '.woff': 'font', '.woff2': 'font'}
+
+def _asset_kind(suffix: str) -> str:
+    return _ASSET_KINDS.get(suffix.lower(), 'file')
+
+def _asset_path(name: str) -> Path:
+    '''Resolve a stored asset by its bare file name, refusing any path part.
+
+    Assets live in one flat folder and are addressed by name. ``Path(name).name``
+    strips directories, so ``../../secrets`` can never escape ``assets_dir``.
+    '''
+
+    if not name or name != Path(name).name:
+        raise ValidationError('That is not an asset name.', code='asset_name_invalid')
+    path = settings.get().assets_dir / name
+    if not path.is_file():
+        raise NotFound(f'No asset named {name}.', code='asset_not_found')
+    return path
+
+@router.get('/assets')
+def list_assets() -> dict[str, Any]:
+    '''Everything in the assets folder: logos, music beds, fonts, B-roll stills.'''
+
+    cfg = settings.get()
+    cfg.assets_dir.mkdir(parents=True, exist_ok=True)
+    items = []
+    for path in cfg.assets_dir.iterdir():
+        if not path.is_file() or path.name.startswith('.'):
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        items.append({'name': path.name, 'bytes': stat.st_size, 'created_at': int(stat.st_mtime * 1000), 'kind': _asset_kind(path.suffix), 'ext': path.suffix.lower()})
+    items.sort(key=(lambda item: int(item['created_at'])), reverse=True)
+    return {'items': items, 'total_bytes': sum((int(item['bytes']) for item in items)), 'dir': str(cfg.assets_dir)}
+
+@router.get('/assets/{name}')
+def get_asset(name: str) -> FileResponse:
+    return FileResponse(_asset_path(name), filename=Path(name).name)
+
+@router.delete('/assets/{name}')
+def delete_asset(request: Request, name: str) -> dict[str, Any]:
+    '''Delete one stored asset. Refused while the brand kit points at it.'''
+
+    path = _asset_path(name)
+    kit = repo.get_brand_kit(workspace_id(request))
+    if kit is not None and kit.logo_path:
+        logo = Path(kit.logo_path)
+        if not logo.is_absolute():
+            logo = settings.get().assets_dir / logo.name
+        if logo.resolve() == path.resolve():
+            raise ValidationError('This file is the current brand logo. Pick another logo first.', code='asset_in_use')
+    try:
+        path.unlink()
+    except OSError as exc:
+        logs.get_logger().warning('asset delete failed: %s', exc)
+        raise ValidationError('Could not delete that file.', code='asset_delete_failed') from exc
+    return {'deleted': True, 'name': name}
+
+@router.get('/files/{render_id}')
+def download(render_id: str, request: Request) -> FileResponse:
+    ws = workspace_id(request)
+    row = db.query_one('SELECT r.path FROM renders r JOIN clips c ON c.id = r.clip_id JOIN projects p ON p.id = c.project_id WHERE r.id = ? AND p.workspace_id = ?', (render_id, ws))
+    if row is None:
+        raise NotFound('That file no longer exists.', code='file_not_found')
+    path = Path(row['path'])
+    try:
+        resolved = path.resolve()
+        allowed = settings.get().renders_dir.resolve(), settings.get().work_dir.resolve()
+        if not any((resolved == base in resolved.parents for base in allowed)):
+            raise NotFound('That file no longer exists.', code='file_not_found')
+    except (OSError, ValueError):
+        raise NotFound('That file no longer exists.', code='file_not_found')
+    if not resolved.is_file():
+        raise NotFound('That file was removed from disk.', code='file_not_found')
+    return FileResponse(resolved, filename=resolved.name, media_type='video/mp4')
+
+@router.get('/exports')
+def list_exports(request: Request, project_id: str | None=None) -> dict[str, Any]:
+    ws = workspace_id(request)
+    rows = db.query('SELECT r.* FROM renders r JOIN clips c ON c.id = r.clip_id JOIN projects p ON p.id = c.project_id WHERE p.workspace_id = ? ORDER BY r.created_at DESC LIMIT 200', (ws,))
+    items = []
+    for row in rows:
+        if project_id and repo.project_of_clip(row['clip_id']) != project_id:
+            continue
+        items.append({'id': row['id'], 'clip_id': row['clip_id'], 'bytes': row['bytes'], 'short_side': row['short_side'], 'created_at': row['created_at'], 'url': f'/api/v1/files/{row['id']}' if Path(row['path']).is_file() else None})
+    return {'items': items}
+
+@router.get('/projects/{project_id}/exports')
+def list_project_exports(request: Request, project_id: str) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    folder = settings.get().renders_dir / project.id / 'export'
+    items = []
+    if folder.is_dir():
+        for path in sorted(folder.glob('*'), key=(lambda p: p.stat().st_mtime), reverse=True):
+            if path.is_file():
+                items.append({'name': path.name, 'bytes': path.stat().st_size, 'url': f'/api/v1/projects/{project.id}/exports/{path.name}'})
+    return {'items': items}
+
+@router.post('/projects/{project_id}/export-clips')
+def export_clips(request: Request, project_id: str) -> dict[str, Any]:
+    project = _require_project(request, project_id)
+    clips = repo.list_clips(project.id)
+    if not clips:
+        raise ValidationError('This project has no clips to export.', code='no_clips')
+    folder = settings.get().renders_dir / project.id / 'export'
+    from twistclip.pipeline import export as export_mod
+    paths = export_mod.write_exports(clips, folder, source_name=project.id)
+    items = []
+    for kind, path in paths.items():
+        items.append({'name': path.name, 'url': f'/api/v1/projects/{project.id}/exports/{path.name}'})
+    return {'items': items}
+
+@router.get('/projects/{project_id}/exports/{name}')
+def download_export(request: Request, project_id: str, name: str) -> FileResponse:
+    project = _require_project(request, project_id)
+    if name != Path(name).name or '..' in name:
+        raise ValidationError('That filename is not valid.', code='bad_filename')
+    folder = (settings.get().renders_dir / project.id / 'export').resolve()
+    target = (folder / name).resolve()
+    if folder not in target.parents or not target.is_file():
+        raise NotFound('That export is gone.', code='file_not_found')
+    media_types = {'.zip': 'application/zip', '.mp4': 'video/mp4', '.json': 'application/json', '.srt': 'application/x-subrip', '.edl': 'text/plain'}
+    media = media_types.get(target.suffix.lower(), 'application/octet-stream')
+    return FileResponse(target, filename=target.name, media_type=media)
+
+@router.get('/brand')
+def get_brand(request: Request) -> dict[str, Any]:
+    kit = repo.get_brand_kit(workspace_id(request))
+    if kit is None:
+        kit = repo.upsert_brand_kit(BrandKit(workspace_id=workspace_id(request), created_at=db.now_ms()))
+    return kit.model_dump(mode='json')
+
+@router.put('/brand')
+def put_brand(request: Request, body: BrandPatch) -> dict[str, Any]:
+    ws = workspace_id(request)
+    kit = repo.get_brand_kit(ws) or BrandKit(workspace_id=ws, created_at=db.now_ms())
+    update = {k: v for k, v in body.model_dump(exclude_none=True).items()}
+    if 'extras' in update and isinstance(update['extras'], dict):
+        merged_extras = {**(kit.extras or {}), **update['extras']}
+        update['extras'] = merged_extras
+    merged = kit.model_copy(update=update)
+    stored = repo.upsert_brand_kit(merged)
+    return stored.model_dump(mode='json')
+
+@router.get('/jobs')
+def list_jobs(request: Request, project_id: str | None=None, limit: int=40) -> dict[str, Any]:
+    jobs = repo.list_jobs(workspace_id(request), project_id=project_id, limit=max(1, min(200, limit)))
+    return {'items': [{**j.model_dump(mode='json'), 'result': repo.job_payload(j.id).get('result')} for j in jobs]}
+
+@router.get('/jobs/{job_id}')
+def get_job(request: Request, job_id: str) -> dict[str, Any]:
+    job = repo.get_job(job_id)
+    if job is None or job.workspace_id != workspace_id(request):
+        raise NotFound(f'No job {job_id}.', code='job_not_found')
+    payload = repo.job_payload(job.id)
+    return {**job.model_dump(mode='json'), 'result': payload.get('result')}
+
+@router.post('/jobs/{job_id}/cancel')
+def cancel_job(request: Request, job_id: str) -> dict[str, Any]:
+    job = repo.get_job(job_id)
+    if job is None or job.workspace_id != workspace_id(request):
+        raise NotFound(f'No job {job_id}.', code='job_not_found')
+    if job.status in {JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED}:
+        return job.model_dump(mode='json')
+    if job.status == JobStatus.QUEUED:
+        repo.update_job(job.id, status=JobStatus.CANCELLED, message='Cancelled', finish=True)
+        repo.append_event(job.id, 'cancelled', 1.0, 'Cancelled before it started')
+    else:
+        repo.update_job(job.id, message='Cancelling after the current stage')
+        repo.append_event(job.id, 'cancelling', job.progress, 'Will stop after the current stage')
+    fresh = repo.get_job(job.id)
+    assert fresh is not None
+    return fresh.model_dump(mode='json')
+
+@router.post('/jobs/{job_id}/retry')
+def retry_job(request: Request, job_id: str) -> dict[str, Any]:
+    job = repo.get_job(job_id)
+    if job is None or job.workspace_id != workspace_id(request):
+        raise NotFound(f'No job {job_id}.', code='job_not_found')
+    if job.status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
+        raise ValidationError('Only failed or cancelled jobs can be retried.', code='not_retryable')
+    payload = repo.job_payload(job.id)
+    project = repo.get_project_any(job.project_id) if job.project_id else None
+    if job.project_id and project is None:
+        raise NotFound('The project for this job no longer exists.', code='project_missing')
+    if project is None:
+        raise ValidationError('This job has no project to retry.', code='no_project')
+    new_job = runner.get_runner().submit(workspace_id=job.workspace_id, project_id=job.project_id, kind=job.kind, payload=payload, parent_id=job.id)
+    repo.append_event(job.id, 'retried', 1.0, f'Retried as {new_job.id}')
+    return new_job.model_dump(mode='json')
+
+@router.get('/jobs/{job_id}/events')
+async def job_events(request: Request, job_id: str) -> StreamingResponse:
+    job = repo.get_job(job_id)
+    if job is None or job.workspace_id != workspace_id(request):
+        raise NotFound(f'No job {job_id}.', code='job_not_found')
+    try:
+        after = int(request.headers.get('last-event-id') or request.query_params.get('after') or 0)
+    except ValueError:
+        after = 0
+    async def stream() -> AsyncIterator[bytes]:
+        cursor = after
+        deadline = time.monotonic() + 1800
+        while time.monotonic() < deadline:
+            rows = await asyncio.to_thread(repo.events_since, job_id, cursor)
+            for row in rows:
+                cursor = int(row['seq'])
+                payload = {'seq': cursor, 'stage': row['stage'], 'progress': row['progress'], 'message': row['message'], 'ts': row['ts']}
+                chunk = f'id: {cursor}\nevent: progress\ndata: {json.dumps(payload)}\n\n'
+                yield chunk.encode('utf-8')
+            current = await asyncio.to_thread(repo.get_job, job_id)
+            if current is not None and current.status in {JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED}:
+                final = {'seq': cursor, 'stage': str(current.status), 'progress': 1.0 if current.status == JobStatus.DONE else current.progress, 'message': current.message, 'status': str(current.status)}
+                yield f'event: done\ndata: {json.dumps(final)}\n\n'.encode('utf-8')
+                return
+            if not rows:
+                yield b': keep-alive\n\n'
+            await asyncio.sleep(0.4)
+        yield b'event: timeout\ndata: {}\n\n'
+
+    return StreamingResponse(stream(), media_type='text/event-stream', headers={'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', 'connection': 'keep-alive'})
+
+@router.get('/diagnostics')
+def diagnostics(request: Request) -> dict[str, Any]:
+    '''The doctor report, for the UI. Read-only.'''
+
+    from twistclip.media import ffmpeg
+    cfg = settings.get()
+    return {'ffmpeg': ffmpeg.version_line(), 'ffmpeg_path': cfg.ffmpeg, 'ffprobe_path': cfg.ffprobe, 'libx264': ffmpeg.which_encoder('libx264'), 'ass': ffmpeg.has_filter('ass'), 'loudnorm': ffmpeg.has_filter('loudnorm'), 'hardware': ffmpeg.encoders_matching('nvenc') + ffmpeg.encoders_matching('qsv') + ffmpeg.encoders_matching('videotoolbox'), 'ytdlp': ingest.find_ytdlp(), 'asr': transcribe.backends(), 'data_dir': str(cfg.data_dir), 'workspace': workspace_id(request), 'plan': _plan(request)}
+
+def _short_error(job: Any) -> str:
+    '''One readable line for a failed job, not a whole traceback.'''
+
+    lines = [ln.strip() for ln in str(job.error_detail or '').splitlines() if ln.strip()]
+    text = (job.message or '').strip() or (lines[-1] if lines else '') or str(job.error_code or '')
+    return (text or 'No detail was saved.')[:220]
+
+@router.get('/docs/url')
+def docs_url(request: Request) -> dict[str, str]:
+    '''A one-time link to the API reference. It dies after two minutes.'''
+
+    from apps.api.main import _docs_ticket
+    return {'url': f'/api/docs?ticket={_docs_ticket(request)}'}
+
+def _bytes_under(path: Path) -> int:
+    total = 0
+    if not path.exists():
+        return 0
+    for item in path.rglob('*'):
+        try:
+            if item.is_file():
+                total += item.stat().st_size
+        except OSError:
+            continue
+    return total
+
+def _storage_payload(request: Request) -> dict[str, Any]:
+    cfg = settings.get()
+    ws = workspace_id(request)
+    rows = []
+    for project in repo.list_projects(ws, limit=200):
+        clips = repo.list_clips(project.id)
+        renders = [r for clip in clips for r in repo.list_renders(clip.id)]
+        folder = cfg.renders_dir / project.id
+        on_disk = _bytes_under(folder)
+        render_bytes = on_disk or sum((int(r.bytes or 0) for r in renders))
+        source = repo.get_source(ws, project.source_id) if project.source_id else None
+        source_bytes = 0
+        if source and source.storage_path:
+            path = Path(source.storage_path)
+            if not path.is_absolute():
+                path = cfg.uploads_dir / path
+            try:
+                source_bytes = path.stat().st_size
+            except OSError:
+                source_bytes = 0
+        busy = any((str(job.status) in {'queued', 'running'} for job in repo.list_jobs(ws, project_id=project.id, limit=20)))
+        rows.append({'id': project.id, 'title': project.title, 'created_at': project.created_at, 'source_bytes': source_bytes, 'render_bytes': render_bytes, 'total_bytes': source_bytes + render_bytes, 'counts': {'clips': len(clips), 'renders': len(renders)}, 'busy': busy})
+        continue
+    posters = _bytes_under(cfg.data_dir / 'cache')
+    work = _bytes_under(cfg.work_dir)
+    assets = _bytes_under(cfg.assets_dir)
+    disk = _disk()
+    return {'projects': rows, 'totals': {'projects_bytes': sum((r['total_bytes'] for r in rows)), 'posters_bytes': posters, 'work_bytes': work, 'assets_bytes': assets, 'data_bytes': _bytes_under(cfg.data_dir), 'free_gb': disk['free_gb'], 'total_gb': disk['total_gb']}, 'data_dir': str(cfg.data_dir)}
+
+@router.get('/storage')
+def storage(request: Request) -> dict[str, Any]:
+    '''How much disk each project uses, and what can be cleaned.'''
+
+    return _storage_payload(request)
+
+@router.post('/storage/clean')
+def clean_storage(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    '''Delete renders, posters or work files. Files first, then their rows.'''
+
+    what = str((body or {}).get('what') or '')
+    project_id = (body or {}).get('project_id')
+    cfg = settings.get()
+    freed = 0
+    if what in {'renders', 'previews'}:
+        if project_id:
+            project = _require_project(request, str(project_id))
+            targets = [project]
+        else:
+            targets = repo.list_projects(workspace_id(request), limit=200)
+        for project in targets:
+            if not any((str(job.status) in {'queued', 'running'} for job in repo.list_jobs(project.workspace_id, project_id=project.id, limit=20))):
+                continue
+            raise ValidationError(f'{project.title or 'That project'} is still working. Clean it when the job ends.', code='project_busy')
+        for project in targets:
+            folder = cfg.renders_dir / project.id
+            freed += _bytes_under(folder)
+            shutil.rmtree(folder, ignore_errors=True)
+            clip_ids = [clip.id for clip in repo.list_clips(project.id)]
+            if clip_ids:
+                marks = ','.join('?' * len(clip_ids))
+                db.execute(f'DELETE FROM renders WHERE clip_id IN ({marks})', clip_ids)
+    elif what == 'posters':
+        folder = cfg.data_dir / 'cache'
+        freed = _bytes_under(folder)
+        shutil.rmtree(folder, ignore_errors=True)
+    elif what == 'work':
+        if cfg.work_dir.exists():
+            for child in list(cfg.work_dir.iterdir()):
+                freed += _bytes_under(child)
+                try:
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+                except OSError:
+                    continue
+    else:
+        raise ValidationError('Choose what to delete.', code='bad_clean')
+    payload = _storage_payload(request)
+    payload['freed_bytes'] = freed
+    return payload
+
+@router.get('/mcp')
+def mcp_info(request: Request) -> dict[str, Any]:
+    '''What an MCP client needs to connect: command, script path and HTTP URL.'''
+
+    from twistclip.mcp import bridge
+    root = Path(__file__).resolve().parents[2]
+    info = bridge.describe()
+    info['command'] = sys.executable
+    info['args'] = [str(root / 'tools' / 'mcp_server.py')]
+    info['project_root'] = str(root)
+    info['http_url'] = f'{str(request.base_url).rstrip('/')}/api/v1/mcp'
+    info['engine'] = str(request.base_url).rstrip('/')
+    return info
+
+@router.post('/mcp')
+async def mcp_call(request: Request) -> Response:
+    '''Streamable-HTTP MCP: one JSON-RPC message in, one reply out.'''
+
+    origin = request.headers.get('origin')
+    if origin:
+        from urllib.parse import urlparse
+        parsed_origin = urlparse(origin)
+        origin_host = (parsed_origin.hostname or '').lower()
+        origin_scheme = parsed_origin.scheme.lower()
+        desktop_call = bool(os.environ.get('TWISTCLIP_TOKEN', '').strip() and origin.rstrip('/') == 'app://twistclip')
+        local_origin = origin_scheme in {'http', 'https'} and origin_host in {'localhost', '::1', '127.0.0.1'}
+        if not local_origin and not desktop_call:
+            raise ValidationError('The MCP endpoint is for this computer only.', code='mcp_origin')
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'Parse error'}}, status_code=400)
+    from twistclip.mcp import bridge
+    with bridge.engine_url(str(request.base_url).rstrip('/')):
+        reply = await asyncio.to_thread(bridge.respond, body)
+    if reply is None:
+        return Response(status_code=202)
+    return JSONResponse(reply)
+
+@router.post('/clips/{clip_id}/split')
+def split_clip(request: Request, clip_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    '''Cut one clip into two at a source time. The halves keep the edit look.'''
+
+    clip, project = _require_clip(request, clip_id)
+    try:
+        at = int((body or {}).get('at_ms') or 0)
+    except (TypeError, ValueError):
+        at = 0
+    if not clip.start_ms + 500 <= at <= clip.end_ms - 500:
+        raise ValidationError('Choose a split point at least half a second inside the clip.', code='bad_split')
+    clips = repo.list_clips(project.id)
+    state = clip.state.model_copy(update={'trim': None})
+    left = clip.model_copy(update={'end_ms': at, 'state': state})
+    right = clip.model_copy(update={'id': new_id('clp'), 'start_ms': at, 'idx': clip.idx + 1, 'title': f'{clip.title or 'Clip'} · part 2', 'state': state, 'created_at': 0})
+    merged = []
+    for item in clips:
+        if item.id == clip.id:
+            merged.extend([left, right])
+        else:
+            merged.append(item)
+    merged = [c.model_copy(update={'idx': i}) for i, c in enumerate(merged)]
+    repo.replace_clips(project.id, merged)
+    return {'items': [_clip_view(c) for c in repo.list_clips(project.id)]}
+
+@router.patch('/projects/{project_id}/clips/order')
+def reorder_clips(request: Request, project_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    '''Set the clip order used by the timeline and by Join.'''
+
+    project = _require_project(request, project_id)
+    ids = [str(x) for x in (body or {}).get('ids') or []]
+    clips = repo.list_clips(project.id)
+    by_id = {c.id: c for c in clips}
+    if sorted(ids) != sorted(by_id):
+        raise ValidationError('The order must list every clip once.', code='bad_order')
+    ordered = [by_id[cid].model_copy(update={'idx': n}) for n, cid in enumerate(ids)]
+    repo.replace_clips(project.id, ordered)
+    return {'items': [_clip_view(c) for c in repo.list_clips(project.id)]}
+
+@router.get('/health')
+def health(request: Request) -> dict[str, Any]:
+    '''One page of plain facts: engine, disk, database, failed jobs, last errors.'''
+
+    from twistclip.domain.models import ENGINE_VERSION
+    from twistclip.media import ffmpeg
+    cfg = settings.get()
+    ws = workspace_id(request)
+    disk = _disk()
+    total = float(disk.get('total_gb') or 0)
+    free = float(disk.get('free_gb') or 0)
+    used_pct = round((total - free) / total * 100) if total > 0 else 0
+    db_path = cfg.data_dir / 'twistclip.db'
+    try:
+        db_bytes = db_path.stat().st_size
+    except OSError:
+        db_bytes = 0
+    projects = db.query_one('SELECT COUNT(*) AS n FROM projects WHERE workspace_id = ?', (ws,))
+    clips = db.query_one('SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id = c.project_id WHERE p.workspace_id = ?', (ws,))
+    renders = db.query_one('SELECT COUNT(*) AS n FROM renders r JOIN clips c ON c.id = r.clip_id JOIN projects p ON p.id = c.project_id WHERE p.workspace_id = ?', (ws,))
+    jobs = repo.list_jobs(ws, limit=200)
+    failed = [j for j in jobs if j.status == JobStatus.FAILED][:5]
+    status_count = {'failed': 0, 'running': 0, 'queued': 0}
+    for job in jobs:
+        if job.status == JobStatus.FAILED:
+            status_count['failed'] += 1
+        elif job.status == JobStatus.RUNNING:
+            status_count['running'] += 1
+        elif job.status == JobStatus.QUEUED:
+            status_count['queued'] += 1
+    errors = [row for row in logs.items() if row.get('level') == 'error'][-6:]
+    errors.reverse()
+    return {'ok': bool(cfg.ffmpeg and cfg.ffprobe), 'workspace': ws, 'plan': for_plan(_plan(request)).plan, 'workers': runner.get_runner().concurrency, 'queue': repo.active_jobs(ws), 'time': db.now_ms(), 'engine': {'ok': bool(cfg.ffmpeg and cfg.ffprobe), 'version': ENGINE_VERSION, 'uptime_seconds': round(time.time() - logs.STARTED), 'ffmpeg': bool(cfg.ffmpeg), 'ffprobe': bool(cfg.ffprobe), 'ffmpeg_version': ffmpeg.version_line(), 'live_stream': ingest.find_ytdlp(), 'speech': transcribe.backends()}, 'disk': {'path': str(cfg.data_dir), 'free_gb': free, 'total_gb': total, 'used_pct': used_pct}, 'database': {'path': str(db_path), 'megabytes': round(db_bytes / 1000000.0, 1), 'projects': int(projects['n']) if projects else 0, 'clips': int(clips['n']) if clips else 0, 'renders': int(renders['n']) if renders else 0}, 'jobs': status_count, 'failed_jobs': [{'id': j.id, 'kind': j.kind, 'project_id': j.project_id, 'message': j.message, 'error': _short_error(j), 'finished_at': j.finished_at} for j in failed], 'errors': errors}
+
+def _ram_gb() -> float | None:
+    '''Total physical memory, without adding a psutil dependency.'''
+
+    if sys.platform == 'win32':
+        try:
+            import ctypes
+            class _Memory(ctypes.Structure):
+                _fields_ = [('dwLength', ctypes.c_ulong), ('dwMemoryLoad', ctypes.c_ulong), ('ullTotalPhys', ctypes.c_ulonglong), ('ullAvailPhys', ctypes.c_ulonglong), ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong), ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong), ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
+
+            stat = _Memory()
+            stat.dwLength = ctypes.sizeof(_Memory)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return round(stat.ullTotalPhys / 1000000000.0, 1)
+        except Exception:
+            return
+    try:
+        return round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1000000000.0, 1)
+    except (AttributeError, ValueError, OSError):
+        return
+
+def _disk() -> dict[str, float]:
+    try:
+        usage = shutil.disk_usage(settings.get().data_dir)
+    except OSError:
+        return {'free_gb': 0.0, 'total_gb': 0.0}
+    return {'free_gb': round(usage.free / 1000000000.0, 1), 'total_gb': round(usage.total / 1000000000.0, 1)}
+
+@router.get('/logs')
+def read_logs(after: int=0) -> dict[str, Any]:
+    items = logs.since(max(0, after))
+    if items:
+        return {'items': items, 'last': items[-1]['seq']}
+    return {'items': None, 'last': max(0, after)}
+
+@router.get('/logs/stream')
+async def log_stream(request: Request) -> StreamingResponse:
+    '''Replay the buffer, then follow it. One line per event, JSON payload.'''
+
+    try:
+        after = int(request.query_params.get('after') or 0)
+    except ValueError:
+        after = 0
+    async def stream() -> AsyncIterator[bytes]:
+        cursor = max(0, after)
+        deadline = time.monotonic() + 1800
+        while time.monotonic() < deadline:
+            rows = await asyncio.to_thread(logs.since, cursor)
+            for row in rows:
+                cursor = int(row['seq'])
+                yield f'event: line\ndata: {json.dumps(row)}\n\n'.encode('utf-8')
+            if not rows:
+                yield b': keep-alive\n\n'
+            await asyncio.sleep(0.6)
+
+    return StreamingResponse(stream(), media_type='text/event-stream', headers={'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', 'connection': 'keep-alive'})
+
+@router.post('/logs/clear')
+def clear_logs() -> dict[str, Any]:
+    return {'cleared': logs.clear()}
+
+@router.get('/system')
+def system_info(request: Request) -> dict[str, Any]:
+    cores = os.cpu_count() or 2
+    ram = _ram_gb()
+    from twistclip.media import ffmpeg
+    hardware = bool(ffmpeg.encoders_matching('nvenc') + ffmpeg.encoders_matching('qsv') + ffmpeg.encoders_matching('videotoolbox'))
+    if cores >= 8:
+        if ram is None or ram >= 15.5:
+            tier = 'strong'
+        elif not cores < 4:
+            if ram is not None and ram < 7.5:
+                tier = 'weak'
+            else:
+                tier = 'medium'
+    return {'tier': tier, 'cores': cores, 'ram_gb': ram, 'hw': hardware, 'cpu': platform.processor() or platform.machine() or 'unknown', 'os': f'{platform.system()} {platform.release()}', 'uptime_seconds': round(time.time() - logs.STARTED), **_disk()}
+
+@router.get('/usage')
+def usage(request: Request) -> dict[str, Any]:
+    ws = workspace_id(request)
+    cfg = settings.get()
+    projects = db.query_one('SELECT COUNT(*) AS n FROM projects WHERE workspace_id = ?', (ws,))
+    clips = db.query_one('SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id = c.project_id WHERE p.workspace_id = ?', (ws,))
+    renders = db.query_one('SELECT COUNT(*) AS n, COALESCE(SUM(r.bytes), 0) AS b FROM renders r JOIN clips c ON c.id = r.clip_id JOIN projects p ON p.id = c.project_id WHERE p.workspace_id = ?', (ws,))
+    jobs = {}
+    for row in db.query('SELECT status, COUNT(*) AS n FROM jobs WHERE workspace_id = ? GROUP BY status', (ws,)):
+        jobs[str(row['status'])] = int(row['n'])
+    try:
+        media_bytes = sum((p.stat().st_size for p in cfg.uploads_dir.glob('*') if p.is_file()))
+    except OSError:
+        media_bytes = 0
+    return {'projects': int(projects['n']) if projects else 0, 'clips': int(clips['n']) if clips else 0, 'renders': int(renders['n']) if renders else 0, 'render_bytes': int(renders['b']) if renders else 0, 'jobs': jobs, 'media_bytes': media_bytes, **_disk()}
+
+@router.get('/settings')
+def read_settings(request: Request) -> dict[str, Any]:
+    '''The values this process resolved from the environment. Read-only.
+
+    There is no settings file: every value comes from an environment variable,
+    so the page reports them and names the variable. Secrets are reported as
+    set or not set, never echoed.
+    '''
+
+    cfg = settings.get()
+    return {'workspace': workspace_id(request), 'plan': _plan(request), 'concurrency': cfg.concurrency, 'data_dir': str(cfg.data_dir), 'work_dir': str(cfg.work_dir), 'renders_dir': str(cfg.renders_dir), 'ffmpeg': cfg.ffmpeg, 'ffprobe': cfg.ffprobe, 'ytdlp': ingest.find_ytdlp(), 'llm': {'base_url': cfg.llm_base_url, 'model': cfg.llm_model or 'automatic (free models in turn)', 'key_set': bool(cfg.llm_api_key), 'env': 'OPENROUTER_API_KEY'}, 'asr': {'configured': cfg.asr_backend, 'model': cfg.stt_model, 'device': os.environ.get('TWISTCLIP_ASR_DEVICE', 'auto'), 'faster_whisper': transcribe.faster_whisper_available(), 'groq': bool(cfg.groq_api_key)}, 'keys': settings.public_values(), 'ready': settings.keys_ready(), 'caps': {'ratios': ['9:16', '16:9', '1:1', '4:5'], 'short_sides': [360, 480, 720, 1080, 1440, 2160], 'caption_templates': list(cap.TEMPLATES), 'crop_modes': ['fill', 'fit', 'subject']}}
+
+def _probe_groq(key: str, base: str) -> dict[str, Any]:
+    '''Ask Groq for the model list. Costs nothing and proves the key works.'''
+
+    try:
+        base = settings.validate_endpoint(base)
+    except settings.SettingsError as exc:
+        return {'ok': False, 'detail': f'The speech endpoint is not valid: {exc}'}
+    request = urllib.request.Request(f'{base}/models', headers={'authorization': f'Bearer {key}'})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as resp:
+            doc = json.loads(resp.read().decode('utf-8', 'replace') or '{}')
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return {'ok': False, 'detail': 'Groq rejected this key. Copy it again from console.groq.com/keys.'}
+        return {'ok': False, 'detail': f'Groq answered with an error ({exc.code}).'}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return {'ok': False, 'detail': 'Could not reach Groq. Check the internet connection.'}
+    except json.JSONDecodeError:
+        return {'ok': False, 'detail': 'Groq returned an answer that is not JSON.'}
+    ids = [str(m.get('id') or '') for m in doc.get('data') or [] if isinstance(m, dict)]
+    model = settings.get().stt_model
+    if ids and model not in ids:
+        return {'ok': True, 'warn': True, 'detail': f'Groq accepts the key, but {model} is not in its list. Save a different speech model.'}
+    return {'ok': True, 'detail': f'Groq accepts the key and offers {model}.'}
+
+def _probe_openrouter(key: str, base: str) -> dict[str, Any]:
+    '''Ask OpenRouter about the key. Costs nothing and proves the key works.'''
+
+    try:
+        base = settings.validate_endpoint(base)
+    except settings.SettingsError as exc:
+        return {'ok': False, 'detail': f'The model endpoint is not valid: {exc}'}
+    request = urllib.request.Request(f'{base}/key', headers={'authorization': f'Bearer {key}'})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as resp:
+            doc = json.loads(resp.read().decode('utf-8', 'replace') or '{}')
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return {'ok': False, 'detail': 'OpenRouter rejected this key. Copy it again from openrouter.ai/keys.'}
+        return {'ok': False, 'detail': f'OpenRouter answered with an error ({exc.code}).'}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return {'ok': False, 'detail': 'Could not reach OpenRouter. Check the internet connection.'}
+    except json.JSONDecodeError:
+        return {'ok': False, 'detail': 'OpenRouter returned an answer that is not JSON.'}
+    data = doc.get('data') or {}
+    label = str(data.get('label') or '')
+    usage = data.get('usage')
+    if usage in (None, ''):
+        if label:
+            return {'ok': True, 'detail': 'OpenRouter accepts the key.' + f' {label}'}
+        return {'ok': True, 'detail': 'OpenRouter accepts the key.'}
+    spent = float(usage or 0)
+    if data.get('is_free_tier'):
+        return {'ok': True, 'detail': f'OpenRouter accepts the free key. Used so far: ${spent:.2f}.'}
+    return {'ok': True, 'detail': f'OpenRouter accepts the key. Used so far: ${spent:.2f}.'}
+
+def _is_local_client(request: Request) -> bool:
+    '''Only this computer may ask the engine to install packages.'''
+
+    if request.headers.get('x-forwarded-for') or request.headers.get('forwarded'):
+        return False
+    host = (request.client.host if request.client else '') or ''
+    host = host.strip().lower()
+    return host in {'localhost', 'testclient', '::1', '127.0.0.1'} or host.startswith('127.')
+
+@router.get('/speech/install')
+def speech_install_status() -> dict[str, Any]:
+    '''Whether faster-whisper is installed and how a running install is going.'''
+
+    from twistclip.pipeline import speech_install
+    return speech_install.status()
+
+@router.post('/speech/install')
+def speech_install_start(request: Request) -> dict[str, Any]:
+    '''Install faster-whisper into this Python with the fixed pip command.
+
+    Used by the Settings page when Groq is unavailable. The route is reachable
+    only from a loopback client, and the normal CSRF/Host guard still applies.
+    '''
+
+    if not _is_local_client(request):
+        raise ValidationError('Installing speech tools is only allowed from this computer.', code='local_only')
+    from twistclip.pipeline import speech_install
+    snap = speech_install.start()
+    if snap.get('running'):
+        logs.get_logger().info('speech: faster-whisper install %s', 'started')
+        return snap
+    logs.get_logger().warning('speech: faster-whisper install %s', str(snap.get('state')))
+    return snap
+
+@router.post('/settings/keys')
+def save_keys(body: dict[str, Any]) -> dict[str, Any]:
+    '''Save the API keys typed in the app. A blank field keeps the old value.'''
+
+    changes = {key: str(value) for key, value in (body or {}).items() if key in settings.SAVED_SCHEMA}
+    if not changes:
+        raise ValidationError('No known setting was sent.', code='no_settings')
+    try:
+        errors = settings.save_values(changes)
+    except settings.SettingsError as exc:
+        raise ValidationError(str(exc), code='key_not_saved') from exc
+    if errors:
+        raise ValidationError(next(iter(errors.values())), code='bad_setting', detail={'fields': errors})
+    settings.refresh()
+    logs.get_logger().info('settings: saved %s', ', '.join(sorted(changes)))
+    return {'ok': True, 'keys': settings.public_values(), 'ready': settings.keys_ready()}
+
+def _probe_pollinations(key: str, base: str, model: str) -> dict[str, Any]:
+    '''Generate a tiny image. Proves the key works.'''
+    try:
+        base = settings.validate_endpoint(base)
+    except settings.SettingsError as exc:
+        return {'ok': False, 'detail': f'The Pollinations endpoint is not valid: {exc}'}
+    prompt = urllib.parse.quote('test image', safe='')
+    qs = urllib.parse.urlencode({'model': model or 'flux', 'width': 64, 'height': 64})
+    url = f'{base}/image/{prompt}?{qs}'
+    request = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}'})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as resp:
+            data = resp.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return {'ok': False, 'detail': 'Pollinations rejected this key. Copy it again from enter.pollinations.ai/keys.'}
+        return {'ok': False, 'detail': f'Pollinations answered with an error ({exc.code}).'}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return {'ok': False, 'detail': 'Could not reach Pollinations. Check the internet connection.'}
+    if not data:
+        return {'ok': False, 'detail': 'Pollinations returned an empty image.'}
+    return {'ok': True, 'detail': 'Pollinations accepts the key.'}
+
+
+@router.post('/settings/keys/clear')
+def clear_key(body: dict[str, Any]) -> dict[str, Any]:
+    '''Remove one saved key. The field goes back to its environment value or default.'''
+
+    field = {'groq': 'groq_key', 'or': 'or_key', 'postiz': 'postiz_key', 'postiz_id': 'postiz_client_id', 'postiz_secret': 'postiz_client_secret', 'pollinations': 'pollinations_key'}.get(str((body or {}).get('name') or ''))
+    if not field:
+        raise ValidationError('Choose groq, or, or postiz.', code='bad_key_name')
+    try:
+        settings.clear_value(field)
+    except settings.SettingsError as exc:
+        raise ValidationError(str(exc), code='key_not_saved') from exc
+    settings.refresh()
+    logs.get_logger().info('settings: removed %s', field)
+    return {'ok': True, 'keys': settings.public_values(), 'ready': settings.keys_ready()}
+
+@router.post('/settings/keys/test')
+def test_key(body: dict[str, Any]) -> dict[str, Any]:
+    '''Check a key before saving it. A key typed in the form is used when present.'''
+
+    cfg = settings.get()
+    name = str((body or {}).get('name') or '')
+    given = str((body or {}).get('key') or '').strip()
+    if name not in {'or', 'groq', 'postiz', 'pollinations'}:
+        raise ValidationError('Choose groq, or, postiz, or pollinations.', code='bad_key_name')
+    if name == 'groq':
+        key = given or cfg.groq_api_key or ''
+        if not key:
+            return {'ok': False, 'detail': 'Type a key first.'}
+        return _probe_groq(key, cfg.groq_base_url)
+    if name == 'or':
+        key = given or cfg.llm_api_key or ''
+        if not key:
+            return {'ok': False, 'detail': 'Type a key first.'}
+        return _probe_openrouter(key, cfg.llm_base_url)
+    if name == 'pollinations':
+        key = given or cfg.pollinations_api_key or ''
+        if not key:
+            return {'ok': False, 'detail': 'Type a key first.'}
+        return _probe_pollinations(key, cfg.pollinations_base_url, cfg.pollinations_model)
+    key = given or cfg.postiz_api_key or ''
+    if not key:
+        return {'ok': False, 'detail': 'Type a key first.'}
+    from twistclip.publish import postiz
+    try:
+        postiz.probe_key(key)
+        return {'ok': True, 'detail': 'Postiz accepts the key.'}
+    except postiz.PostizError as exc:
+        return {'ok': False, 'detail': str(exc)}
+
+@router.post('/check')
+def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    '''One step of "Test my AI setup". Real probes, never a mock.'''
+
+    step = str(body.get('step') or '')
+    cfg = settings.get()
+    if step == 'tools':
+        from twistclip.media import ffmpeg
+        if not cfg.ffmpeg or not cfg.ffprobe:
+            return {'ok': False, 'detail': 'ffmpeg or ffprobe is missing, so no clip can be cut.', 'fix': 'Set TWISTCLIP_FFMPEG and TWISTCLIP_FFPROBE to the full paths, then restart.'}
+        version = ffmpeg.version_line()
+        ytdlp = ingest.ytdlp_available()
+        detail = f'{version}. ffprobe is present.'
+        if not ytdlp:
+            return {'ok': True, 'warn': True, 'detail': detail + ' yt-dlp is missing, so link import is off.', 'fix': 'Set TWISTCLIP_YTDLP, or drop a yt-dlp.exe next to the app, to import links.'}
+        return {'ok': True, 'detail': detail + ' yt-dlp is present.'}
+    if step == 'speech':
+        local = transcribe.faster_whisper_available()
+        if cfg.groq_api_key:
+            result = _probe_groq(cfg.groq_api_key, cfg.groq_base_url)
+            if not result.get('ok'):
+                if local:
+                    result = {**result, 'detail': str(result.get('detail') or '') + ' faster-whisper is installed, so local speech can be used instead.'}
+                    return result
+                result = {**result, 'fix': 'Install faster-whisper with the button below to transcribe on this computer instead of Groq.'}
+            return result
+        if local:
+            return {'ok': True, 'detail': 'faster-whisper is installed, so speech becomes words on this computer.'}
+        return {'ok': True, 'warn': True, 'detail': 'No local speech model is installed. Clips still work when a .srt, .vtt or .json transcript sits next to the video.', 'fix': 'Install faster-whisper with the button below (pip install faster-whisper) to write the transcript from the audio itself.'}
+    if step == 'model':
+        if not cfg.llm_api_key:
+            return {'ok': True, 'skipped': True, 'detail': 'No OpenRouter key is saved. The local scorer ranks the windows; no key is needed.'}
+        from twistclip.llm.gateway import Gateway
+        try:
+            result = Gateway().test()
+        except Exception as exc:
+            return {'ok': False, 'detail': f'The model check failed: {exc}'}
+        if result.get('ok'):
+            return {'ok': True, 'detail': f'{result.get('model')} answered, so the key works.'}
+        return {'ok': False, 'detail': str(result.get('reason') or 'The model did not answer.'), 'fix': 'Check the OpenRouter key in Settings, AI setup. If the key is fine, turn Model scoring off and use the local scorer.'}
+    if step == 'disk':
+        space = _disk()
+        if space['free_gb'] < 2:
+            return {'ok': False, 'detail': f'Only {space['free_gb']} GB free on the data disk.', 'fix': 'Free space, or point TWISTCLIP_DATA at a larger disk.'}
+        return {'ok': True, 'detail': f'{space['free_gb']} GB free of {space['total_gb']} GB.'}
+    raise ValidationError(f'Unknown check step {step!r}.', code='unknown_check')
+
+@router.get('/postiz/status')
+def postiz_status() -> dict[str, Any]:
+    from twistclip.publish import postiz
+    from twistclip import settings as _settings
+    key = _settings.get().postiz_api_key or ''
+    token_type = 'oauth' if key.startswith('pos_') else 'api_key' if key else 'none'
+    return {'available': postiz.available(), 'oauth_configured': postiz.oauth_configured(), 'token_type': token_type}
+
+@router.get('/postiz/oauth/url')
+def postiz_oauth_url(request: Request) -> dict[str, Any]:
+    from twistclip.publish import postiz
+    if not postiz.oauth_configured():
+        raise ValidationError('Save Client ID and Client Secret first.', code='postiz_oauth_not_configured')
+    state = postiz.new_state()
+    redirect_uri = str(request.base_url).rstrip('/') + '/callback'
+    url = postiz.authorize_url(state, redirect_uri)
+    return {'url': url, 'state': state}
+
+@router.get('/postiz/integrations')
+def postiz_integrations() -> dict[str, Any]:
+    from twistclip.publish import postiz
+    if not postiz.available():
+        return {'items': [], 'error': 'Postiz is not set up. Add a key in Settings.'}
+    try:
+        items = postiz.list_integrations()
+    except Exception as exc:
+        return {'items': [], 'error': str(exc), 'code': 'postiz_refused'}
+    return {'items': items}
+
+@router.post('/postiz/publish')
+def postiz_publish(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    from twistclip.publish import postiz
+    if not postiz.available():
+        raise ValidationError('Postiz is not set up.', code='postiz_not_configured')
+    clip_id = str((body or {}).get('clip_id') or '')
+    if not clip_id:
+        raise ValidationError('clip_id is required.', code='clip_required')
+    clip, project = _require_clip(request, clip_id)
+    integration_ids = (body or {}).get('integration_ids') or []
+    if not isinstance(integration_ids, list) or not integration_ids:
+        raise ValidationError('Pick at least one social account.', code='no_integrations')
+    return _enqueue(request, project, 'publish', {'clip_id': clip.id, 'integration_ids': [str(x) for x in integration_ids], 'content': str((body or {}).get('content') or clip.title or ''), 'type': str((body or {}).get('type') or 'schedule'), 'date': (body or {}).get('date'), 'integration_settings': (body or {}).get('integration_settings')})
+
+
+
+@router.post('/faceless/image')
+def generate_faceless_image(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    cfg = settings.get()
+    key = cfg.pollinations_api_key
+    if not key:
+        raise ValidationError('Add a Pollinations key in Settings, AI setup.', code='no_pollinations_key')
+    body = body or {}
+    prompt = str(body.get('prompt') or '').strip()
+    if not prompt:
+        prompt = 'faceless person silhouette, no face, cinematic lighting, high quality'
+    model = str(body.get('model') or cfg.pollinations_model or 'flux').strip()
+    try:
+        width = int(body.get('width') or 1024)
+        height = int(body.get('height') or 1024)
+    except (TypeError, ValueError):
+        raise ValidationError('Width and height must be numbers.', code='bad_size')
+    width = max(64, min(width, 2048))
+    height = max(64, min(height, 2048))
+
+    try:
+        base = settings.validate_endpoint(cfg.pollinations_base_url)
+    except settings.SettingsError as exc:
+        raise ValidationError(str(exc), code='bad_endpoint')
+
+    encoded_prompt = urllib.parse.quote(prompt, safe='')
+    qs = urllib.parse.urlencode({'model': model, 'width': width, 'height': height})
+    url = f'{base}/image/{encoded_prompt}?{qs}'
+    request = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}'})
+    try:
+        with urllib.request.urlopen(request, timeout=180) as resp:
+            data = resp.read()
+            mime = (resp.headers.get('Content-Type') or 'image/jpeg').split(';')[0].strip()
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise ValidationError('Pollinations rejected this key. Copy it again from enter.pollinations.ai/keys.', code='bad_key')
+        raise ValidationError(f'Pollinations answered with an error ({exc.code}).', code='pollinations_error')
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ValidationError(f'Could not reach Pollinations: {exc}', code='network_error')
+
+    if not data:
+        raise ValidationError('Pollinations returned an empty image.', code='empty_image')
+
+    ext = '.jpg'
+    if 'png' in mime:
+        ext = '.png'
+    elif 'webp' in mime:
+        ext = '.webp'
+    elif 'gif' in mime:
+        ext = '.gif'
+
+    out_dir = cfg.data_dir / 'images'
+    out_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"faceless-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}{ext}"
+    (out_dir / filename).write_bytes(data)
+    return {
+        'ok': True,
+        'filename': filename,
+        'mime': mime,
+        'url': f'/api/v1/faceless/image/{filename}',
+        'bytes': len(data),
+        'prompt': prompt,
+        'model': model,
+        'width': width,
+        'height': height,
+    }
+
+
+@router.get('/faceless/images')
+def list_faceless_images(limit: int = 30) -> dict[str, Any]:
+    cfg = settings.get()
+    out_dir = cfg.data_dir / 'images'
+    items: list[dict[str, Any]] = []
+    if out_dir.is_dir():
+        allowed = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
+        files = [
+            path for path in out_dir.iterdir()
+            if path.is_file() and path.name.startswith('faceless-') and path.suffix.lower() in allowed
+        ]
+        files.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+        limit = max(1, min(int(limit), 100))
+        for path in files[:limit]:
+            stat = path.stat()
+            items.append({
+                'filename': path.name,
+                'url': f'/api/v1/faceless/image/{path.name}',
+                'bytes': stat.st_size,
+                'created_at': int(stat.st_mtime * 1000),
+            })
+    return {'items': items}
+
+
+@router.get('/faceless/image/{filename}')
+def get_faceless_image(filename: str) -> FileResponse:
+    if '/' in filename or '\\' in filename or '..' in filename:
+        raise ValidationError('Bad file name.', code='bad_filename')
+    cfg = settings.get()
+    path = cfg.data_dir / 'images' / filename
+    if not path.is_file():
+        raise NotFound('Image not found.', code='image_not_found')
+    return FileResponse(path)
+
+
+_FACELESS_MUSIC_TYPES = {
+    '.mp3': 'audio/mpeg',
+    '.wav': 'audio/wav',
+    '.m4a': 'audio/mp4',
+    '.aac': 'audio/aac',
+    '.ogg': 'audio/ogg',
+    '.flac': 'audio/flac',
+}
+_FACELESS_MUSIC_MAX = 60 * 1024 * 1024
+
+
+@router.post('/faceless/music', status_code=201)
+async def upload_faceless_music(file: UploadFile=File(...)) -> dict[str, Any]:
+    """Store a user's own song so a faceless video can use it as the soundtrack."""
+    from twistclip.pipeline import faceless as faceless_mod
+    original = Path(file.filename or 'music').name
+    suffix = Path(original).suffix.lower()
+    if suffix not in _FACELESS_MUSIC_TYPES:
+        raise ValidationError('Upload an audio file: MP3, WAV, M4A, AAC, OGG or FLAC.', code='bad_music_type')
+    cfg = settings.get()
+    out_dir = cfg.data_dir / 'music'
+    out_dir.mkdir(parents=True, exist_ok=True)
+    filename = f'{uuid.uuid4().hex}{suffix}'
+    dest = out_dir / filename
+    size = 0
+    try:
+        with open(dest, 'wb') as fh:
+            while True:
+                block = await file.read(1024 * 1024)
+                if not block:
+                    break
+                size += len(block)
+                if size > _FACELESS_MUSIC_MAX:
+                    raise ValidationError('That music file is too large (max 60 MB).', code='music_too_large')
+                fh.write(block)
+        if size == 0:
+            raise ValidationError('That music file is empty.', code='music_empty')
+        try:
+            duration_ms = faceless_mod.probe_audio_ms(dest)
+        except Exception as exc:  # noqa: BLE001 - any probe failure means unusable audio
+            raise ValidationError('Could not read that file as audio. Try an MP3 or WAV file.', code='bad_music_file') from exc
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    return {
+        'ok': True,
+        'filename': filename,
+        'name': original,
+        'url': f'/api/v1/faceless/music/{filename}',
+        'bytes': size,
+        'duration_ms': duration_ms,
+    }
+
+
+@router.get('/faceless/music/{filename}')
+def get_faceless_music(filename: str) -> FileResponse:
+    if '/' in filename or '\\' in filename or '..' in filename:
+        raise ValidationError('Bad file name.', code='bad_filename')
+    suffix = Path(filename).suffix.lower()
+    if suffix not in _FACELESS_MUSIC_TYPES:
+        raise NotFound('Music file not found.', code='music_not_found')
+    path = settings.get().data_dir / 'music' / filename
+    if not path.is_file():
+        raise NotFound('Music file not found.', code='music_not_found')
+    return FileResponse(path, media_type=_FACELESS_MUSIC_TYPES[suffix])
+
+
+@router.get('/faceless/soundtrack/{mood}')
+def faceless_soundtrack_preview(mood: str) -> FileResponse:
+    """Short cached audio clip so the wizard can preview a soundtrack mood."""
+    from twistclip.pipeline import faceless as faceless_mod
+    if mood == 'none' or mood not in faceless_mod._ids(faceless_mod.SOUNDTRACKS):
+        raise ValidationError('Unknown soundtrack.', code='bad_soundtrack')
+    cfg = settings.get()
+    out_dir = cfg.data_dir / 'soundtracks'
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f'preview-{mood}.wav'
+    if not path.is_file() or path.stat().st_size == 0:
+        result = faceless_mod.make_soundtrack(mood, 8.0, path)
+        if result is None:
+            raise ValidationError('Could not build the soundtrack preview.', code='soundtrack_failed')
+    return FileResponse(path, media_type='audio/wav')
+
+
+# --------------------------------------------------------------------------- #
+# Faceless video wizard (guided 7-step flow)
+# --------------------------------------------------------------------------- #
+
+def _faceless_video_view(video: FacelessVideo) -> dict[str, Any]:
+    data = video.model_dump(mode='json')
+    path = Path(video.video_path) if video.video_path else None
+    present = bool(path and path.is_file())
+    data['present'] = present
+    data['url'] = f'/api/v1/faceless/videos/{video.id}/file' if present else None
+    data['bytes'] = path.stat().st_size if present and path else 0
+    job = repo.get_job(video.job_id) if video.job_id else None
+    data['job'] = job.model_dump(mode='json') if job else None
+    return data
+
+
+def _require_faceless_video(request: Request, video_id: str) -> FacelessVideo:
+    video = repo.get_faceless_video(video_id)
+    if video is None or video.workspace_id != workspace_id(request):
+        raise NotFound(f'No faceless video {video_id}.', code='faceless_video_not_found')
+    return video
+
+
+@router.get('/faceless/catalog')
+def faceless_catalog() -> dict[str, Any]:
+    from twistclip.pipeline import faceless as faceless_mod
+    from twistclip.publish import postiz
+    cfg = settings.get()
+    data = faceless_mod.catalog()
+    data['ready'] = {
+        'pollinations_key': bool((cfg.pollinations_api_key or '').strip()),
+        'ffmpeg': bool(cfg.ffmpeg and cfg.ffprobe),
+    }
+    try:
+        data['postiz'] = {'available': postiz.available(), 'oauth_configured': postiz.oauth_configured()}
+    except Exception:  # noqa: BLE001 - catalog must render even when Postiz config is malformed
+        data['postiz'] = {'available': False, 'oauth_configured': False}
+    return data
+
+
+@router.post('/faceless/videos', status_code=201)
+def create_faceless_video(request: Request, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    from twistclip.pipeline import faceless as faceless_mod
+    body = body or {}
+    raw_spec = body.get('spec') if isinstance(body.get('spec'), dict) else body
+    spec = faceless_mod.normalize_spec(raw_spec)
+    force = bool((body or {}).get('force') or (body or {}).get('rerun'))
+    cfg = settings.get()
+    if not (cfg.pollinations_api_key or '').strip():
+        raise ValidationError('Add a Pollinations key in Settings, AI setup.', code='no_pollinations_key')
+    ws = workspace_id(request)
+    # Structural duplicate prevention: reuse an existing video with the same spec
+    # unless the caller explicitly requests a rerun.
+    if not force:
+        sig = faceless_mod.spec_signature(spec)
+        for existing in repo.list_faceless_videos(ws, limit=50):
+            try:
+                existing_sig = faceless_mod.spec_signature(existing.spec or {})
+            except Exception:  # noqa: BLE001
+                existing_sig = None
+            if existing_sig == sig and existing.status in ('queued', 'running', 'done'):
+                job_dump = None
+                if existing.job_id:
+                    j = repo.get_job(existing.job_id)
+                    if j is not None:
+                        job_dump = j.model_dump(mode='json')
+                return {'video': _faceless_video_view(existing), 'job': job_dump, 'reused': True}
+    now = db.now_ms()
+    video = FacelessVideo(
+        workspace_id=ws,
+        title=spec['name'],
+        topic=spec['topic'],
+        status='queued',
+        spec=spec,
+        schedule_mode=spec['schedule_mode'],
+        schedule_at=spec['schedule_at'],
+        created_at=now,
+        updated_at=now,
+    )
+    repo.insert_faceless_video(video)
+    job = runner.get_runner().submit(workspace_id=ws, project_id=None, kind='faceless', payload={'video_id': video.id})
+    fresh = repo.update_faceless_video(video.id, job_id=job.id)
+    assert fresh is not None
+    return {'video': _faceless_video_view(fresh), 'job': job.model_dump(mode='json')}
+
+
+@router.get('/faceless/videos')
+def list_faceless_videos(request: Request, limit: int = 20) -> dict[str, Any]:
+    from twistclip.pipeline import faceless as faceless_mod
+    items = repo.list_faceless_videos(workspace_id(request), limit=max(1, min(100, limit)))
+    # Collapse duplicate specs so the recent list stays clean; keep the latest per spec.
+    seen: set[str] = set()
+    deduped: list[Any] = []
+    for v in items:
+        try:
+            sig = faceless_mod.spec_signature(v.spec or {})
+        except Exception:  # noqa: BLE001
+            sig = v.id
+        if sig in seen:
+            continue
+        seen.add(sig)
+        deduped.append(v)
+    return {'items': [_faceless_video_view(v) for v in deduped]}
+
+
+@router.get('/faceless/videos/{video_id}')
+def get_faceless_video(request: Request, video_id: str) -> dict[str, Any]:
+    return _faceless_video_view(_require_faceless_video(request, video_id))
+
+
+@router.post('/faceless/videos/{video_id}/scenes/{index}/image', status_code=202)
+def regenerate_faceless_scene_image(request: Request, video_id: str, index: int, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    body = body or {}
+    video = _require_faceless_video(request, video_id)
+    ws = workspace_id(request)
+    prompt = body.get('prompt') if isinstance(body, dict) else None
+    # validate index early
+    scenes = (video.result or {}).get('scenes') or []
+    if index < 0 or index >= len(scenes):
+        raise ValidationError('Scene index out of range.', code='bad_scene_index')
+    job = runner.get_runner().submit(
+        workspace_id=ws,
+        project_id=None,
+        kind='faceless_regen',
+        payload={'video_id': video.id, 'type': 'image', 'index': index, 'prompt': prompt},
+    )
+    fresh = _require_faceless_video(request, video_id)
+    return {'video': _faceless_video_view(fresh), 'job': job.model_dump(mode='json')}
+
+
+@router.post('/faceless/videos/{video_id}/scenes/{index}/voice', status_code=202)
+def regenerate_faceless_scene_voice(request: Request, video_id: str, index: int) -> dict[str, Any]:
+    video = _require_faceless_video(request, video_id)
+    ws = workspace_id(request)
+    scenes = (video.result or {}).get('scenes') or []
+    if index < 0 or index >= len(scenes):
+        raise ValidationError('Scene index out of range.', code='bad_scene_index')
+    job = runner.get_runner().submit(
+        workspace_id=ws,
+        project_id=None,
+        kind='faceless_regen',
+        payload={'video_id': video.id, 'type': 'voice', 'index': index},
+    )
+    fresh = _require_faceless_video(request, video_id)
+    return {'video': _faceless_video_view(fresh), 'job': job.model_dump(mode='json')}
+
+
+@router.get('/faceless/videos/{video_id}/file')
+def get_faceless_video_file(request: Request, video_id: str) -> FileResponse:
+    video = _require_faceless_video(request, video_id)
+    if not video.video_path:
+        raise NotFound('This faceless video has not finished rendering yet.', code='video_not_ready')
+    path = Path(video.video_path)
+    if not path.is_file():
+        raise NotFound('The faceless video file is missing from disk.', code='video_file_missing')
+    name = ''.join(ch if ch.isalnum() or ch in '-_. ' else '_' for ch in (video.title or video.id)).strip()[:60] or video.id
+    return FileResponse(path, media_type='video/mp4', filename=f'{name}.mp4')
+
+
+@router.delete('/faceless/videos/{video_id}')
+def delete_faceless_video(request: Request, video_id: str) -> dict[str, Any]:
+    video = _require_faceless_video(request, video_id)
+    if video.status == 'running' or (video.job_id and (j := repo.get_job(video.job_id)) and j.status in {JobStatus.QUEUED, JobStatus.RUNNING}):
+        raise ValidationError('Wait for the video to finish before deleting it.', code='faceless_video_busy')
+    if video.video_path:
+        try:
+            Path(video.video_path).unlink(missing_ok=True)
+        except OSError:
+            pass
+    repo.delete_faceless_video(workspace_id(request), video.id)
+    return {'ok': True, 'id': video_id}

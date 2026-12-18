@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=70", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "twistclip"
+version = "0.1.0"
+description = "TWISTCLIP — long video to captioned short clips, with owned analysis and a reproducible render plan"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.6",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+# Heavy analysis stack. Not installed by default: the product runs without it
+# using the deterministic heuristic scorer and SRT/manual transcripts.
+analysis = [
+  "faster-whisper>=1.0",
+  "av>=11,<19",
+  "pyannote.audio>=3.1",
+  "insightface>=0.7",
+  "onnxruntime>=1.18",
+]
+clipsai = [
+  "clipsai>=0.2",
+]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "pillow>=10", "httpx2>=2"]
+
+[project.scripts]
+twistclip = "twistclip.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["twistclip*", "apps*"]
+
+[tool.setuptools.package-data]
+"twistclip" = ["assets/*.png"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+# Explicit loop scope silences pytest-asyncio's "default fixture loop scope
+# unset" deprecation, which otherwise prints on every run and makes a green
+# suite look like a failure in shells that read the exit code.
+asyncio_default_fixture_loop_scope = "function"

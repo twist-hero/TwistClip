@@ -1,0 +1,188 @@
+# TWISTCLIP
+
+Long video → captioned short clips. Owned analysis, reproducible renders, no rented-inference ceiling.
+
+This repository is the implementation of `research/oclip/twistclip-technical-blueprint.md`, built against
+the behavioural model of the reference application documented in `research/oclip/`.
+
+---
+
+## What works right now
+
+Run it and you get a working product:
+
+```powershell
+python -m pip install -e .
+python -m twistclip.cli serve
+# open http://localhost:8080
+```
+
+No API keys required. The heuristic scorer produces clips, transcripts come from a sidecar SRT or a
+local ASR engine when one is installed, and renders run through ffmpeg. Adding a model key upgrades
+the selection quality; it does not gate the product. That is a deliberate inversion of the reference,
+which refuses to create a project until two provider keys are configured.
+
+The same two free keys the reference asks for also work here, and you can paste them in the app:
+**Settings → AI setup**. Groq writes the speech with word timestamps, OpenRouter picks the moments.
+They are saved in `<data dir>/settings.json`, which only your user account can read, and the browser
+ever gets the value back, only a mask. A saved key wins over `GROQ_API_KEY` /
+`OPENROUTER_API_KEY` in the environment. Remove a key in the same page and the app falls back to
+the local scorer and any sidecar transcript.
+
+**Requirements:** Python 3.11+, an `ffmpeg`/`ffprobe` binary. On Windows without ffmpeg on PATH set:
+
+```powershell
+$env:TWISTCLIP_FFMPEG = "C:\path\to\ffmpeg.exe"
+$env:TWISTCLIP_FFPROBE = "C:\path\to\ffprobe.exe"
+```
+
+Link import needs `yt-dlp` on PATH or pointed at directly:
+
+```powershell
+$env:TWISTCLIP_YTDLP = "C:\path\to\yt-dlp.exe"
+```
+
+---
+
+## Layout
+
+```
+twistclip/
+├── domain/          pydantic models: Word, Transcript, Clip, ClipState, RenderPlan, Entitlements
+├── media/           ffprobe wrapper, render-plan compiler, ASS caption builder, audio analysis
+├── pipeline/        ingest, transcribe, score, render, package, job runner
+├── store/           SQLite persistence (schema mirrors the Postgres target)
+├── llm/             model gateway with prompt cache; heuristic fallback
+apps/
+├── api/             FastAPI service: REST v1 + SSE job events + the app shell
+└── web/             Next.js client (production front end)
+tests/               golden-file renders, plan-compiler units, scoring, tenancy
+infra/               Dockerfiles and compose
+```
+
+`twistclip/domain` and `twistclip/media` are the blueprint's `packages/domain` and `packages/media`,
+merged into one distributable because they always deploy together. The import boundary is enforced by
+tests, not by packaging.
+
+---
+
+## The one idea worth understanding
+
+A render is a pure function of its inputs:
+
+```
+render = f(source_sha256, analysis_version, clip_state, brand_kit_version, output_profile)
+```
+
+`ClipState` (what the user edited) compiles to a `RenderPlan` (an explicit, versioned document —
+canvas, crop keyframes, caption track, audio chain, output codec). The plan is hashed. Identical plan
+hash returns the existing file. That single decision gives:
+
+- re-export for free,
+- undo as a stack of plan diffs,
+- a support ticket that reproduces bytes,
+- `plan` as the only contract between the editor, the API and the renderer.
+
+The reference compiles its edits into ffmpeg argv inside a 75 KB module, so none of the above is
+possible there.
+
+---
+
+## Commands
+
+```powershell
+python -m twistclip.cli serve                  # API + app on :8080
+python -m twistclip.cli doctor                 # check ffmpeg, ffprobe, fonts, db, storage
+python -m twistclip.cli probe <file>           # media metadata
+python -m twistclip.cli plan <file>            # compile a plan and print the ffmpeg argv
+python -m twistclip.cli clips <file>           # run analysis only, print clip candidates
+python -m twistclip.cli run <file>             # full pipeline: ingest → score → render
+python -m twistclip.cli demo                   # synthesise a test video and run the whole pipeline
+pytest -q                                      # 40+ tests, no network, no keys
+```
+
+`demo` is the fastest proof: it generates a 40-second test clip with ffmpeg, runs analysis and render,
+and prints the output path. It needs nothing but ffmpeg.
+
+---
+
+## MCP bridge (AI agents)
+
+`tools/mcp_server.py` is an MCP server with two transports: stdio and HTTP. It exposes
+projects, clips, renders, auto-edit, packaging, jobs and a status check as 16 tools.
+Start TWISTCLIP first. The **Agents** page in the app shows a ready-made config for every
+client below, with a Copy button.
+
+HTTP (Streamable): `http://127.0.0.1:8080/api/v1/mcp` - `POST` one JSON-RPC message.
+No Python path needed. Clients: Freebuff, OpenCode, Cursor, and any other HTTP client.
+
+stdio (a child process):
+
+```json
+{
+  "mcpServers": {
+    "twistclip": {
+      "command": "C:\\Users\\APC\\AppData\\Local\\Programs\\Python\\Python314\\python.exe",
+      "args": ["C:\\Users\\APC\\OneDrive\\Desktop\\TWISTCLIP\\tools\\mcp_server.py"],
+      "env": { "TWISTCLIP_URL": "http://127.0.0.1:8080" }
+    }
+  }
+}
+```
+
+- **Freebuff:** `.agents/mcp.json`, or Settings -> MCP -> Add server.
+- **OpenCode:** the `mcp` block in `opencode.json` (`"type": "local"`).
+- **Claude Code:** `claude mcp add twistclip -- "<python>" "<server>"`.
+- **Codex CLI:** `[mcp_servers.twistclip]` in `~/.codex/config.toml`.
+
+Claude Desktop, edit `%APPDATA%\Claude\claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "twistclip": {
+      "command": "C:\\Users\\APC\\AppData\\Local\\Programs\\Python\\Python314\\python.exe",
+      "args": ["C:\\Users\\APC\\OneDrive\\Desktop\\TWISTCLIP\\tools\\mcp_server.py"],
+      "env": { "TWISTCLIP_URL": "http://127.0.0.1:8080" }
+    }
+  }
+}
+```
+
+Cursor, create or edit `.cursor/mcp.json` in the project with the same `mcpServers` block.
+Restart the client after saving.
+
+Verify a tool call from a shell (TWISTCLIP must be running):
+
+```powershell
+printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_projects","arguments":{"limit":5}}}\n' | python tools/mcp_server.py
+```
+
+The second line should return `isError: false` with the project list.
+
+## Design decisions that differ from the reference
+
+| Decision | Reference | Here |
+|---|---|---|
+| Inference | rented; product refuses to run without keys | heuristic scorer ships; model is an upgrade |
+| Job durability | dies on restart, work discarded | job rows persist, artifacts resume |
+| Render identity | argv built inline | hashed `RenderPlan` |
+| Audio | unnormalised | `loudnorm` + high-pass + de-ess + ducking |
+| Captions | ASS styles only | ASS fast path + safe-area reflow per destination |
+| Tenancy | one local user | `workspace_id` on every row, enforced in the store layer |
+| Secrets | plaintext JSON | env/secret store, never in the DB |
+| Ceiling | 1 hour, quota-driven | entitlement value, technical not commercial |
+
+---
+
+## Status
+
+Phase 0, the Phase 1 parity core, and durable resume (the first Phase 2 item) of
+`research/oclip/implementation-roadmap.md` are implemented: ingest, probe, transcript ingestion,
+layered selection, plan compilation, render, packaging, job durability, and the API.
+
+The loudness envelope and the face track are stored per source in `artifacts`, tagged with a
+version. A retried job, a second analysis, or a second project on the same file reuses them and
+recomputes only the stages that are missing. Analysis backends that need large wheels (`faster-whisper`, `pyannote`,
+`insightface`) are behind the `analysis` extra and load lazily — the pipeline degrades to the
+heuristic path rather than failing when they are absent.
