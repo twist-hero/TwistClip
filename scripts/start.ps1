@@ -489,17 +489,14 @@ function Get-RemoteShaViaApi([string]$RepoUrl, [string]$Branch) {
 function Get-RemoteSha {
   param([hashtable]$Source)
   $gitExe = Get-GitPath
-  $hasRepo = Test-Path -LiteralPath (Join-Path $Root '.git')
-  if ($hasRepo -and $gitExe) {
+  if ($gitExe) {
+    # git ls-remote works for public repos without a login and is fresher than the
+    # GitHub API cache right after a push.
     $sha = Get-RemoteShaViaGit $gitExe $Source.Repo $Source.Branch
     if ($sha) { return $sha }
   }
   $sha = Get-RemoteShaViaApi $Source.Repo $Source.Branch
   if ($sha) { return $sha }
-  if (-not ($hasRepo -and $gitExe) -and $gitExe) {
-    $sha = Get-RemoteShaViaGit $gitExe $Source.Repo $Source.Branch
-    if ($sha) { return $sha }
-  }
   return $null
 }
 
