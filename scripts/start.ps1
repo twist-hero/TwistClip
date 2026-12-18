@@ -222,7 +222,7 @@ function Find-SystemPython {
   $found = New-Object System.Collections.Generic.List[string]
   $py = Get-Command 'py.exe' -ErrorAction SilentlyContinue
   if ($py -and $py.Source) {
-    foreach ($tag in @('-3.12', '-3.13', '-3.11', '-3.14', '-3')) {
+    foreach ($tag in @('-3.12', '-3.11', '-3.13', '-3.14', '-3')) {
       try {
         $out = & $py.Source $tag -c "import sys; print(sys.executable)" 2>$null
         if ($LASTEXITCODE -eq 0 -and $out) {
@@ -239,7 +239,7 @@ function Find-SystemPython {
     }
   }
   if ($env:LOCALAPPDATA) {
-    foreach ($ver in @('Python313', 'Python312', 'Python311', 'Python314')) {
+    foreach ($ver in @('Python312', 'Python311', 'Python313', 'Python314')) {
       $p = Join-Path $env:LOCALAPPDATA "Programs\Python\$ver\python.exe"
       if (Test-Path -LiteralPath $p -PathType Leaf) { $found.Add($p) }
     }
@@ -1045,15 +1045,18 @@ function Invoke-Main {
     $oldPref3 = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $clipsaiCode = 1
-    try {
-      & $venvPy -m pip install --disable-pip-version-check --no-input "clipsai>=0.2" *> $clipsaiLog
-      $clipsaiCode = $LASTEXITCODE
-    } catch {
-      $clipsaiCode = 1
-      try { Add-Content -LiteralPath $clipsaiLog -Value $_.Exception.Message } catch {}
-    } finally {
-      $ErrorActionPreference = $oldPref3
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+      try {
+        & $venvPy -m pip install --disable-pip-version-check --no-input --timeout 300 --retries 5 "clipsai>=0.2" *> $clipsaiLog
+        $clipsaiCode = $LASTEXITCODE
+      } catch {
+        $clipsaiCode = 1
+        try { Add-Content -LiteralPath $clipsaiLog -Value $_.Exception.Message } catch {}
+      }
+      if ($clipsaiCode -eq 0) { break }
+      if ($attempt -lt 2) { Start-Sleep -Seconds 5 }
     }
+    $ErrorActionPreference = $oldPref3
     if ($clipsaiCode -eq 0) {
       Ok "ClipsAI installed"
     } else {
