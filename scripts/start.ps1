@@ -1017,6 +1017,7 @@ function Invoke-Main {
       Fatal "Could not install the Python packages. Check the internet connection and run the launcher again."
     }
     Remove-Item -LiteralPath $pipLog -Force -ErrorAction SilentlyContinue
+
     if ($pyHash) {
       Set-Content -LiteralPath $marker -Value $pyHash -Encoding ASCII
     } else {
@@ -1030,6 +1031,40 @@ function Invoke-Main {
     }
     $packagesLabel = 'ready'
     Ok "Python packages are ready"
+  }
+
+  # ---- 4b. ClipsAI (optional scorer) -------------------------------------- #
+  $clipsaiOk = $false
+  try {
+    & $venvPy -c "import clipsai" 2>$null
+    if ($LASTEXITCODE -eq 0) { $clipsaiOk = $true }
+  } catch {}
+  if (-not $clipsaiOk) {
+    Step "Installing ClipsAI (optional, may take a few minutes)"
+    $clipsaiLog = Join-Path $env:TEMP ("twistclip-clipsai-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + ".log")
+    $oldPref3 = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $clipsaiCode = 1
+    try {
+      & $venvPy -m pip install --disable-pip-version-check --no-input "clipsai>=0.2" *> $clipsaiLog
+      $clipsaiCode = $LASTEXITCODE
+    } catch {
+      $clipsaiCode = 1
+      try { Add-Content -LiteralPath $clipsaiLog -Value $_.Exception.Message } catch {}
+    } finally {
+      $ErrorActionPreference = $oldPref3
+    }
+    if ($clipsaiCode -eq 0) {
+      Ok "ClipsAI installed"
+    } else {
+      Warn "ClipsAI could not be installed; the heuristic scorer will be used."
+      if (Test-Path -LiteralPath $clipsaiLog) {
+        Get-Content -LiteralPath $clipsaiLog -Tail 6 -ErrorAction SilentlyContinue | ForEach-Object { Say "    $_" 'DarkGray' }
+      }
+    }
+    Remove-Item -LiteralPath $clipsaiLog -Force -ErrorAction SilentlyContinue
+  } else {
+    Ok "ClipsAI is ready"
   }
 
   # ---- 5. ffmpeg / ffprobe ------------------------------------------------ #
