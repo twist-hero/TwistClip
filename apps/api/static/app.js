@@ -40,6 +40,14 @@ const state = {
 
   agentExample: "",
 
+  apiBase: "",
+
+  mcpInfo: null,
+
+  mcpSnippets: [],
+
+  mcpClientIdx: 0,
+
   tourOpen: false,
 
   tourIndex: 0,
@@ -8372,234 +8380,314 @@ async function loadSocialAccounts() {
 }
 
 
-function mcpSnippets(info) {
-
-  const py = info.command;
-
-  const script = info.args[0];
-
-  const engine = info.engine;
-
-  const stdio = { mcpServers: { twistclip: { command: py, args: [script], env: { TWISTCLIP_URL: engine } } } };
-
-  return [
-
-    {
-
-      name: "Freebuff",
-
-      how: "Put this in .agents/mcp.json, or paste it in Settings → MCP → Add server.",
-
-      code: JSON.stringify(stdio, null, 2),
-
-    },
-
-    {
-
-      name: "OpenCode",
-
-      how: "Add this block to opencode.json.",
-
-      code: JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { twistclip: { type: "local", command: [py, script], enabled: true, environment: { TWISTCLIP_URL: engine } } } }, null, 2),
-
-    },
-
-    {
-
-      name: "Claude Code",
-
-      how: "Run this in a terminal.",
-
-      code: `claude mcp add twistclip -- "${py}" "${script}"`,
-
-    },
-
-    {
-
-      name: "Codex CLI",
-
-      how: "Add this to ~/.codex/config.toml.",
-
-      code: `[mcp_servers.twistclip]\ncommand = ${JSON.stringify(py)}\nargs = [${JSON.stringify(script)}]`,
-
-    },
-
-    {
-
-      name: "Cursor · Claude Desktop",
-
-      how: "Same JSON shape. Cursor: .cursor/mcp.json. Claude Desktop: claude_desktop_config.json.",
-
-      code: JSON.stringify(stdio, null, 2),
-
-    },
-
-    {
-
-      name: "Any HTTP client",
-
-      how: "For clients that take a remote server. No Python path needed. Keep TWISTCLIP open.",
-
-      code: info.http_url,
-
-    },
-
-  ];
-
+function flashCopy(btn) {
+  if (!btn) return;
+  if (!btn.dataset.copyLabel) btn.dataset.copyLabel = btn.innerHTML;
+  btn.innerHTML = `${ic("check", 13)}<span>Copied</span>`;
+  btn.classList.add("copied");
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => {
+    btn.innerHTML = btn.dataset.copyLabel;
+    btn.classList.remove("copied");
+  }, 1500);
 }
 
+function mcpSnippets(info) {
+  const py = info.command;
+  const script = info.args[0];
+  const engine = info.engine;
+  const stdio = { mcpServers: { twistclip: { command: py, args: [script], env: { TWISTCLIP_URL: engine } } } };
+  return [
+    {
+      tag: "FB",
+      name: "Freebuff",
+      how: "Put this in .agents/mcp.json, or paste it in Settings \u2192 MCP \u2192 Add server.",
+      code: JSON.stringify(stdio, null, 2),
+    },
+    {
+      tag: "OC",
+      name: "OpenCode",
+      how: "Add this block to opencode.json.",
+      code: JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { twistclip: { type: "local", command: [py, script], enabled: true, environment: { TWISTCLIP_URL: engine } } } }, null, 2),
+    },
+    {
+      tag: "CC",
+      name: "Claude Code",
+      how: "Run this in a terminal.",
+      code: `claude mcp add twistclip -- "${py}" "${script}"`,
+    },
+    {
+      tag: "CX",
+      name: "Codex CLI",
+      how: "Add this to ~/.codex/config.toml.",
+      code: `[mcp_servers.twistclip]\ncommand = ${JSON.stringify(py)}\nargs = [${JSON.stringify(script)}]`,
+    },
+    {
+      tag: "CU",
+      name: "Cursor \u00b7 Claude Desktop",
+      how: "Same JSON shape. Cursor: .cursor/mcp.json. Claude Desktop: claude_desktop_config.json.",
+      code: JSON.stringify(stdio, null, 2),
+    },
+    {
+      tag: "HTTP",
+      name: "Any HTTP client",
+      how: "For clients that take a remote server. No Python path needed. Keep TWISTCLIP open.",
+      code: info.http_url,
+    },
+  ];
+}
+
+function mcpLoadingMarkup() {
+  return `<div class="ag-loading" role="status" aria-live="polite">
+    <div class="loadrow"><span class="spinner"></span><span class="shimmer-text">Reading MCP server details</span></div>
+    <div class="skel" style="width:52%;height:12px"></div>
+    <div class="skel" style="width:100%;height:86px;border-radius:10px"></div>
+  </div>`;
+}
+
+function mcpToolsLoadingMarkup() {
+  const chips = Array.from({ length: 8 }, (_, i) => `<span class="skel" style="width:${64 + (i % 4) * 14}px;height:22px"></span>`).join("");
+  return `<span class="ag-label">Available tools</span><div class="ag-tool-skels">${chips}</div>`;
+}
+
+function loadMcp() {
+  state.mcpSnippets = [];
+  state.mcpInfo = null;
+  const status = document.getElementById("mcp-state");
+  if (status) {
+    status.className = "pill ag-status is-loading";
+    status.innerHTML = `<span class="spinner sm"></span>checking`;
+  }
+  const tools = document.getElementById("mcp-tools");
+  if (tools) tools.innerHTML = mcpToolsLoadingMarkup();
+  const clients = document.getElementById("mcp-clients");
+  if (clients) clients.innerHTML = mcpLoadingMarkup();
+  api("/mcp").then(paintMcp).catch(paintMcpError);
+}
 
 function paintMcp(info) {
-
   const card = document.getElementById("mcp-card");
-
   if (!card) return;
-
-  const state = document.getElementById("mcp-state");
-
-  if (state) { state.textContent = "ready"; state.className = "pill ok"; }
-
-  const proto = document.getElementById("mcp-proto");
-
-  if (proto) proto.textContent = info.protocol;
-
-  const count = document.getElementById("mcp-count");
-
-  if (count) count.textContent = `${info.tools.length} · projects, clips, renders, jobs`;
-
+  state.mcpInfo = info;
   state.mcpSnippets = mcpSnippets(info);
-
-  card.insertAdjacentHTML("beforeend", `
-
-    <div class="mcplist" style="margin-top:14px">${state.mcpSnippets.map((c, i) => `
-
-      <div style="border-top:1px solid var(--line);padding:12px 0">
-
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-
-          <b style="font-size:12.5px">${esc(c.name)}</b>
-
-          <button class="btn small ghost" style="margin-left:auto" type="button" data-action="copy-mcp" data-idx="${i}">Copy</button>
-
-        </div>
-
-        <div class="hint" style="margin-bottom:6px">${esc(c.how)}</div>
-
-        <pre class="code" style="max-height:132px;overflow:auto;margin:0;font-size:11px">${esc(c.code)}</pre>
-
-      </div>`).join("")}</div>
-
-    <div class="hint" style="margin-top:10px">Start TWISTCLIP before you connect. Tools return plain JSON; errors say what went wrong.</div>`);
-
+  const status = document.getElementById("mcp-state");
+  if (status) {
+    status.textContent = "ready";
+    status.className = "pill ok ag-status";
+  }
+  const proto = document.getElementById("mcp-proto");
+  if (proto) proto.textContent = info.protocol;
+  const count = document.getElementById("mcp-count");
+  if (count) count.textContent = `${info.tools.length} available`;
+  const total = document.getElementById("ag-mcp-total");
+  if (total) total.textContent = `${info.tools.length} MCP tools`;
+  const tools = document.getElementById("mcp-tools");
+  if (tools) {
+    tools.innerHTML = `<span class="ag-label">Available tools <em>${info.tools.length}</em></span>
+      <div class="ag-toolchips">${info.tools.map((name) => `<code class="ag-tool">${esc(name)}</code>`).join("")}</div>`;
+  }
+  paintMcpClients();
 }
 
+function paintMcpClients() {
+  const box = document.getElementById("mcp-clients");
+  if (!box) return;
+  const snippets = state.mcpSnippets || [];
+  if (!snippets.length) return;
+  const idx = Math.min(Math.max(0, Number(state.mcpClientIdx) || 0), snippets.length - 1);
+  state.mcpClientIdx = idx;
+  const active = snippets[idx];
+  box.innerHTML = `
+    <div class="ag-tabs" role="tablist" aria-label="MCP clients">
+      ${snippets.map((c, i) => `<button class="ag-tab${i === idx ? " on" : ""}" type="button" role="tab" aria-selected="${i === idx}" data-action="mcp-tab" data-idx="${i}"><span class="ag-tab-tag">${esc(c.tag)}</span>${esc(c.name)}</button>`).join("")}
+    </div>
+    <div class="ag-client" role="tabpanel">
+      <div class="ag-client-head">
+        <div class="ag-client-copy">
+          <b>${esc(active.name)}</b>
+          <span>${esc(active.how)}</span>
+        </div>
+        <button class="btn small ag-copybtn" type="button" data-action="copy-mcp" data-idx="${idx}">${ic("copy", 13)}<span>Copy snippet</span></button>
+      </div>
+      <pre class="code ag-snippet">${esc(active.code)}</pre>
+    </div>`;
+}
+
+function paintMcpError(err) {
+  const status = document.getElementById("mcp-state");
+  if (status) {
+    status.textContent = "offline";
+    status.className = "pill bad ag-status";
+  }
+  const proto = document.getElementById("mcp-proto");
+  if (proto) proto.textContent = "\u2014";
+  const count = document.getElementById("mcp-count");
+  if (count) count.textContent = "\u2014";
+  const total = document.getElementById("ag-mcp-total");
+  if (total) total.textContent = "MCP tools";
+  const tools = document.getElementById("mcp-tools");
+  if (tools) tools.innerHTML = "";
+  const box = document.getElementById("mcp-clients");
+  if (!box) return;
+  box.innerHTML = `<div class="ag-empty">
+    <span class="ag-empty-ic">${ic("plug", 16)}</span>
+    <div class="ag-empty-copy">
+      <b>Could not read the MCP server</b>
+      <span>${esc(err?.message || "The engine did not answer.")}</span>
+    </div>
+    <button class="btn small" type="button" data-action="mcp-reload">${ic("refresh", 13)}Retry</button>
+  </div>`;
+}
 
 function renderAgents() {
-
   api("/docs/url").then((r) => { state.docsUrl = r.url; }).catch(() => {});
-
-  api("/mcp").then(paintMcp).catch(() => {});
-
   const base = `${location.origin}${API}`;
-
-  const example = `# list projects
-
-curl -s ${base}/projects -H "x-twistclip: 1"
-
-
-
-# make a project from a file on this computer
-
-curl -s -X POST ${base}/projects \\
-
-  -H "content-type: application/json" -H "x-twistclip: 1" \\
-
-  -d '{"title":"Agent clip","path":"C:/videos/talk.mp4","options":{"clip_count":3}}'`;
-
+  state.apiBase = base;
+  const example = [
+    "# list projects",
+    `curl -s ${base}/projects -H "x-twistclip: 1"`,
+    "",
+    "# make a project from a file on this computer",
+    `curl -s -X POST ${base}/projects \\`,
+    '  -H "content-type: application/json" -H "x-twistclip: 1" \\',
+    "  -d '{\"title\":\"Agent clip\",\"path\":\"C:/videos/talk.mp4\",\"options\":{\"clip_count\":3}}'",
+  ].join("\n");
   state.agentExample = `TWISTCLIP local API: ${base}\nHeader for writes: x-twistclip: 1\nSchema: open TWISTCLIP > Agents > Open API docs (private link)\n\n${example}`;
-
+  const caps = [
+    ["GET", "/projects", "List projects with clip counts and a poster."],
+    ["POST", "/projects", "Start an analysis from a path or a link."],
+    ["GET", "/projects/{id}", "Read clips, scores and exports."],
+    ["PATCH", "/clips/{id}", "Change the title, headline or edit state."],
+    ["POST", "/projects/{id}/render", "Export the clips to MP4."],
+    ["GET", "/jobs/{id}/events", "Follow a job as it runs."],
+  ];
+  state.mcpClientIdx = 0;
   view().innerHTML = `
-
-    <div class="page">
-
-      <div class="page-head">
-
-        <div>
-
-          <h1 style="font-size:26px">Connect AI agents</h1>
-
-          <div class="sub">Let an assistant or a script start projects, read clips and export them on this computer.</div>
-
+    <div class="page agents-page">
+      <section class="ag-hero">
+        <div class="ag-hero-main">
+          <span class="kicker ag-kicker"><i class="ag-pulse"></i>Agents &amp; local automation</span>
+          <h1>Connect <span>AI agents</span></h1>
+          <p class="ag-lead">Let an assistant or a script start projects, read clips and export them on this computer.</p>
+          <div class="ag-hero-actions">
+            <button class="btn primary" type="button" data-action="copy-agent">${ic("copy", 15)}<span>Copy the example</span></button>
+            <button class="btn" type="button" data-action="open-docs">${ic("list", 15)}<span>Open API docs</span></button>
+          </div>
         </div>
+        <div class="ag-hub" aria-hidden="true">
+          <div class="ag-hub-ring r1"></div>
+          <div class="ag-hub-ring r2"></div>
+          <span class="ag-hub-node n1">${ic("bolt", 12)}</span>
+          <span class="ag-hub-node n2">${ic("sparkles", 12)}</span>
+          <span class="ag-hub-node n3">${ic("list", 12)}</span>
+          <span class="ag-hub-core">${ic("plug", 20)}</span>
+          <span class="ag-hub-cap">stdio + HTTP</span>
+        </div>
+      </section>
 
-        <div class="page-actions"><button class="btn" data-action="copy-agent">${ic("copy", 15)}Copy the example</button></div>
+      <ol class="ag-steps">
+        <li class="done">
+          <span class="ag-step-no">01</span>
+          <div><b>TWISTCLIP is ready</b><small>The engine is running on this computer.</small></div>
+        </li>
+        <li>
+          <span class="ag-step-no">02</span>
+          <div><b>Pick a connection</b><small>Call the local API directly or plug in the MCP server.</small></div>
+        </li>
+        <li>
+          <span class="ag-step-no">03</span>
+          <div><b>Prompt your agent</b><small>Copy a snippet, restart the client and start clipping.</small></div>
+        </li>
+      </ol>
 
+      <div class="ag-grid">
+        <section class="ag-card ag-api">
+          <div class="ag-card-head">
+            <span class="ag-ico">${ic("bolt", 17)}</span>
+            <div class="ag-card-title">
+              <span class="ag-kicker">Direct HTTP</span>
+              <h2>Local API</h2>
+            </div>
+            <span class="pill ok ag-status"><i class="ag-dot"></i>ready</span>
+          </div>
+          <p class="ag-sub">Every screen in this app calls the same API. Point an agent or a script at this address on your computer.</p>
+          <div class="ag-field">
+            <span class="ag-label">Base URL</span>
+            <div class="ag-copyline">
+              <code class="ag-mono">${esc(base)}</code>
+              <button class="btn small ag-copybtn" type="button" data-action="copy-api-url">${ic("copy", 13)}<span>Copy</span></button>
+            </div>
+          </div>
+          <div class="ag-field">
+            <span class="ag-label">Header for writes</span>
+            <div class="ag-copyline">
+              <code class="ag-mono">x-twistclip: 1</code>
+              <button class="btn small ag-copybtn" type="button" data-action="copy-header">${ic("copy", 13)}<span>Copy</span></button>
+            </div>
+          </div>
+          <div class="ag-docs-row">
+            <span class="ag-docs-ico">${ic("list", 16)}</span>
+            <div class="ag-docs-copy">
+              <b>Private API reference</b>
+              <span>Interactive OpenAPI schema. The one-time link expires after 2 minutes.</span>
+            </div>
+            <button class="btn small" type="button" data-action="open-docs">Open docs ${ic("right", 13)}</button>
+          </div>
+          <div class="ag-codehead">
+            <span class="ag-label">Quick example \u00b7 curl</span>
+            <button class="btn small ghost ag-copybtn" type="button" data-action="copy-agent">${ic("copy", 13)}<span>Copy</span></button>
+          </div>
+          <pre class="code ag-code">${esc(example)}</pre>
+        </section>
+
+        <section class="ag-card ag-mcp" id="mcp-card">
+          <div class="ag-card-head">
+            <span class="ag-ico">${ic("sparkles", 17)}</span>
+            <div class="ag-card-title">
+              <span class="ag-kicker">Model Context Protocol</span>
+              <h2>MCP server</h2>
+            </div>
+            <span class="pill ag-status is-loading" id="mcp-state"><span class="spinner sm"></span>checking</span>
+          </div>
+          <p class="ag-sub">One server, two ways in. Point any MCP client at the bundled server file or connect over HTTP.</p>
+          <div class="ag-stats">
+            <div class="ag-stat"><span>Protocol</span><b id="mcp-proto">\u2026</b></div>
+            <div class="ag-stat"><span>Transports</span><b>stdio \u00b7 HTTP</b></div>
+            <div class="ag-stat"><span>Tools</span><b id="mcp-count">\u2026</b></div>
+          </div>
+          <div id="mcp-tools" class="ag-tools-wrap"></div>
+          <div class="ag-subhead">
+            <span class="ag-label">Connect your client</span>
+            <span class="hint">Pick your assistant and copy the snippet.</span>
+          </div>
+          <div id="mcp-clients" class="ag-clients"></div>
+          <div class="ag-footnote">Start TWISTCLIP before you connect. Tools return plain JSON; errors say what went wrong.</div>
+        </section>
       </div>
 
-      <div class="agentgrid">
-
-        <div class="card">
-
-          <div class="rowline"><h2>Local API</h2><span class="pill ok">ready</span></div>
-
-          <p class="sub">Every screen in this app calls the same API. Point an agent at this address:</p>
-
-          <pre class="code">${esc(base)}</pre>
-
-          <p class="sub">Writes need the header <code>x-twistclip: 1</code>. The full schema is private. Open it with the button below.</p>
-
-          <div class="rowtog" style="margin:0 0 12px"><button class="btn ghost" data-action="open-docs">Open API docs</button></div>
-
-          <pre class="code">${esc(example)}</pre>
-
+      <section class="ag-caps-card">
+        <div class="ag-sec-head">
+          <div>
+            <span class="kicker">REST API</span>
+            <h2>What an agent can do</h2>
+          </div>
+          <span class="pill"><i class="ag-dot"></i>Live now</span>
         </div>
-
-        <div class="card" id="mcp-card">
-
-          <div class="rowline"><h2>MCP server</h2><span class="pill" id="mcp-state">checking…</span></div>
-
-          <p class="sub">One server, two ways in. Point any MCP client at this file, or use the HTTP URL.</p>
-
-          <dl class="kv">
-
-            <dt>Protocol</dt><dd id="mcp-proto">…</dd>
-
-            <dt>Transports</dt><dd>stdio · HTTP</dd>
-
-            <dt>Tools</dt><dd id="mcp-count">…</dd>
-
-          </dl>
-
+        <div class="ag-caps">
+          ${caps.map(([method, path, desc]) => `
+            <div class="ag-cap">
+              <span class="ag-method ${method.toLowerCase()}">${method}</span>
+              <code class="ag-path">${esc(path)}</code>
+              <span class="ag-desc">${esc(desc)}</span>
+            </div>`).join("")}
         </div>
-
-      </div>
-
-      <div class="card" style="margin-top:16px">
-
-        <h2>What an agent can do</h2>
-
-        <p class="sub">These calls are live now.</p>
-
-        <dl class="kv">
-
-          <dt>GET /projects</dt><dd>List projects with clip counts and a poster.</dd>
-
-          <dt>POST /projects</dt><dd>Start an analysis from a path or a link.</dd>
-
-          <dt>GET /projects/{id}</dt><dd>Read clips, scores and exports.</dd>
-
-          <dt>PATCH /clips/{id}</dt><dd>Change the title, headline or edit state.</dd>
-
-          <dt>POST /projects/{id}/render</dt><dd>Export the clips to MP4.</dd>
-
-          <dt>GET /jobs/{id}/events</dt><dd>Follow a job as it runs.</dd>
-
-        </dl>
-
-      </div>
-
+        <div class="ag-caps-foot">
+          <span><b id="ag-mcp-total">MCP tools</b> also cover projects, clips, renders and jobs.</span>
+          <span>Local only \u00b7 plain JSON \u00b7 no cloud relay</span>
+        </div>
+      </section>
     </div>`;
-
+  loadMcp();
 }
 
 
@@ -8724,8 +8812,6 @@ document.addEventListener("click", async (event) => {
 
       case "open-docs": {
 
-        if (state.docsUrl) { window.open(state.docsUrl, "_blank", "noopener"); return; }
-
         try {
 
           const r = await api("/docs/url");
@@ -8748,7 +8834,27 @@ document.addEventListener("click", async (event) => {
 
       case "tools": openTools(target); return;
 
-      case "copy-agent": copyText(state.agentExample || ""); return;
+      case "copy-agent": {
+        await copyText(state.agentExample || "");
+        flashCopy(target);
+        return;
+      }
+      case "copy-api-url": {
+        await copyText(state.apiBase || `${location.origin}${API}`);
+        flashCopy(target);
+        return;
+      }
+      case "copy-header": {
+        await copyText("x-twistclip: 1");
+        flashCopy(target);
+        return;
+      }
+      case "mcp-tab": {
+        state.mcpClientIdx = Number(target.dataset.idx) || 0;
+        paintMcpClients();
+        return;
+      }
+      case "mcp-reload": loadMcp(); return;
 
       case "refresh-settings": paintSettingsTab(); return;
 
@@ -9435,13 +9541,12 @@ document.addEventListener("click", async (event) => {
       case "timeline": openTimeline(); return;
 
       case "copy-mcp": {
-
         const snippet = (state.mcpSnippets || [])[Number(target.dataset.idx)];
-
-        if (snippet) { copyText(snippet.code); toast("Copied."); }
-
+        if (snippet) {
+          await copyText(snippet.code);
+          flashCopy(target);
+        }
         return;
-
       }
 
       case "tl-split": {
