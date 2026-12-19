@@ -54,6 +54,8 @@ const state = {
 
   groqTestError: "",
 
+  keyChecks: {},
+
   faceless: null,
 
 };
@@ -161,6 +163,118 @@ function toast(message, bad = false) {
   document.getElementById("toasts").appendChild(node);
 
   setTimeout(() => node.remove(), bad ? 8000 : 4000);
+
+}
+
+// --------------------------------------------------------------------------
+
+// loading UI helpers (spinners, elapsed timers, skeletons)
+
+// --------------------------------------------------------------------------
+
+let elapsedTicker = null;
+
+
+
+function paintElapsed() {
+
+  const now = Date.now();
+
+  document.querySelectorAll("[data-elapsed-start]").forEach((node) => {
+
+    const start = Number(node.dataset.elapsedStart) || now;
+
+    if (node.dataset.elapsedFmt === "tenths") {
+
+      node.textContent = `${Math.max(0, (now - start) / 1000).toFixed(1)}s`;
+
+      return;
+
+    }
+
+    const secs = Math.max(0, Math.floor((now - start) / 1000));
+
+    const m = Math.floor(secs / 60);
+
+    node.textContent = m ? `${m}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
+
+  });
+
+}
+
+
+
+function ensureElapsedTicker() {
+
+  if (elapsedTicker) return;
+
+  elapsedTicker = setInterval(() => {
+
+    if (!document.querySelector("[data-elapsed-start]")) {
+
+      clearInterval(elapsedTicker);
+
+      elapsedTicker = null;
+
+      return;
+
+    }
+
+    paintElapsed();
+
+  }, 250);
+
+  paintElapsed();
+
+}
+
+
+
+function settingsLoader(label = "Loading...") {
+
+  return `<div class="card loadbox" role="status" aria-live="polite">
+
+    <div class="loadrow"><span class="spinner"></span><span class="shimmer-text">${esc(label)}</span></div>
+
+    <div class="skel" style="width:34%;height:16px"></div>
+
+    <div class="skel" style="width:100%"></div>
+
+    <div class="skel" style="width:68%"></div>
+
+  </div>`;
+
+}
+
+
+
+function busyButton(btn, label) {
+
+  if (!btn || btn.classList.contains("is-busy")) return null;
+
+  const old = btn.innerHTML;
+
+  btn.disabled = true;
+
+  btn.classList.add("is-busy");
+
+  btn.innerHTML = `<span class="spinner"></span> ${esc(label)}`;
+
+  return old;
+
+}
+
+
+
+function restoreButton(btn, oldHtml) {
+
+  if (!btn || !btn.isConnected || oldHtml === null || oldHtml === undefined) return;
+
+  btn.disabled = false;
+
+  btn.classList.remove("is-busy");
+
+  btn.innerHTML = oldHtml;
 
 }
 
@@ -6266,7 +6380,7 @@ function renderSettings(tab) {
 
       <div class="tabs2">${SETTINGS_TABS.map(([id, label]) => `<button class="${settingsTab === id ? "on" : ""}" data-stab="${id}">${esc(label)}</button>`).join("")}</div>
 
-      <div id="stab"><div class="card hint">Loading…</div></div>
+      <div id="stab">${settingsLoader("Loading settings...")}</div>
 
     </div>`;
 
@@ -6298,7 +6412,7 @@ async function paintSettingsTab() {
 
   if (!box) return;
 
-  box.innerHTML = `<div class="card hint">Loading…</div>`;
+  box.innerHTML = settingsLoader(settingsTab === "ai" ? "Loading AI setup..." : "Loading settings...");
 
   try {
 
@@ -6392,6 +6506,11 @@ async function tabAi(box) {
 
   const keys = s.keys || {};
 
+  state.keyChecks = state.keyChecks || {};
+
+  if (state.groqTestError && !state.keyChecks.groq) state.keyChecks.groq = { ok: false, text: state.groqTestError };
+
+
   const localSpeech = Boolean(s.asr.faster_whisper || (inst && inst.installed));
 
   const groq = keys.groq_key || { set: false };
@@ -6441,7 +6560,7 @@ async function tabAi(box) {
 
         </div>
 
-        <div class="hint" id="groq-key-status" style="margin-top:8px;color:var(--danger);${state.groqTestError ? "" : "display:none"}">${esc(state.groqTestError || "")}</div>
+        <div class="key-status hint${state.keyChecks.groq ? "" : " hidden"}" id="groq-key-status" data-key-status="groq">${keyStatusMarkup("groq")}</div>
 
         ${localSpeech
           ? `<div class="hint" style="margin-top:8px"><b>Local speech installed.</b> faster-whisper transcribes on this computer when Groq is not used.</div>`
@@ -6488,6 +6607,8 @@ async function tabAi(box) {
 
         </div>
 
+        <div class="key-status hint${state.keyChecks.or ? "" : " hidden"}" data-key-status="or">${keyStatusMarkup("or")}</div>
+
         <div class="hint">Endpoint: <code>${esc(s.llm.base_url)}</code>${openrouter.from_env ? ` · key from the ${esc(openrouter.env)} variable` : ""}</div>
 
       </div>
@@ -6523,6 +6644,8 @@ async function tabAi(box) {
           <a class="btn ghost" href="https://docs.postiz.com" target="_blank" rel="noopener">Docs</a>
         </div>
 
+        <div class="key-status hint${state.keyChecks.postiz ? "" : " hidden"}" data-key-status="postiz">${keyStatusMarkup("postiz")}</div>
+
         <div class="hint">${postiz.from_env ? `key from the ${esc(postiz.env)} variable` : ""}</div>
 
       </div>
@@ -6535,7 +6658,7 @@ async function tabAi(box) {
 
       <p class="sub">Postiz owns the platform logins (TikTok, YouTube, Instagram, Twitch and others). TWISTCLIP reads the list and publishes through them. Connect or disconnect accounts in Postiz, then refresh here.</p>
 
-      <div id="postiz-accounts-list" class="hint">Loading…</div>
+      <div id="postiz-accounts-list" class="hint"><span class="inline-load"><span class="spinner sm"></span><span class="shimmer-text">Loading accounts...</span></span></div>
 
       <div class="keyrow" style="margin-top:10px">
         <button class="btn ghost" type="button" data-action="postiz-connect">Connect in Postiz</button>
@@ -6581,6 +6704,8 @@ async function tabAi(box) {
         <a class="btn ghost" href="https://enter.pollinations.ai/keys" target="_blank" rel="noopener">Get a key</a>
 
       </div>
+
+      <div class="key-status hint${state.keyChecks.pollinations ? "" : " hidden"}" data-key-status="pollinations">${keyStatusMarkup("pollinations")}</div>
 
       <div style="margin-top:12px">
 
@@ -6660,31 +6785,103 @@ async function tabAi(box) {
 
 }
 
-async function loadPostizAccounts() {
-  const box = document.getElementById("postiz-accounts-list");
-  if (!box) return;
-  if (!state.postizKeySet) {
-    box.innerHTML = `<span class="hint">No Postiz key saved. Add one above to list accounts.</span>`;
-    return;
-  }
-  box.textContent = "Loading…";
-  try {
-    const data = await api("/postiz/integrations");
-    if (data.error) {
-      box.innerHTML = `<span class="hint" style="color:var(--danger)">${esc(data.error)}.</span>`;
-      return;
-    }
-    const items = data.items || data || [];
-    if (!Array.isArray(items) || !items.length) {
-      box.innerHTML = `<span class="hint">No accounts connected yet. Connect them in Postiz, then refresh.</span>`;
-      return;
-    }
-    box.innerHTML = items.map((i) => `<div style="padding:6px 0;border-bottom:1px solid var(--border)">${esc(i.name || i.id)} <span class="pill ok" style="margin-left:8px">${esc(i.type || "account")}</span></div>`).join("");
-  } catch (err) {
-    box.innerHTML = `<span class="hint" style="color:var(--danger)">${esc(err.message)}</span>`;
-  }
+function keyStatusMarkup(kind) {
+
+  const check = state.keyChecks?.[kind];
+
+  if (!check) return "";
+
+  if (check.busy) return `<span class="spinner sm"></span><span>Checking key...</span>`;
+
+  return `${ic(check.ok ? "check" : "close", 14)}<span>${esc(check.text || (check.ok ? "The key works." : "The key did not work."))}</span>`;
+
 }
 
+
+
+function paintKeyStatus(kind) {
+
+  const check = state.keyChecks?.[kind];
+
+  const tone = !check ? " hidden" : check.busy ? " busy" : check.ok ? " ok" : " bad";
+
+  document.querySelectorAll(`[data-key-status="${kind}"]`).forEach((node) => {
+
+    node.className = `key-status hint${tone}`;
+
+    node.innerHTML = keyStatusMarkup(kind);
+
+  });
+
+}
+
+
+
+let postizAccountsReq = 0;
+
+
+
+async function loadPostizAccounts() {
+
+  const box = document.getElementById("postiz-accounts-list");
+
+  if (!box) return;
+
+  if (!state.postizKeySet) {
+
+    box.innerHTML = `<span class="hint">No Postiz key saved. Add one above to list accounts.</span>`;
+
+    return;
+
+  }
+
+  const req = ++postizAccountsReq;
+
+  const btns = Array.from(document.querySelectorAll('[data-action="postiz-accounts-refresh"]'));
+
+  const olds = btns.map((b) => busyButton(b, "Refreshing..."));
+
+  box.innerHTML = `<div class="loadrow" role="status" aria-live="polite"><span class="spinner"></span><span class="shimmer-text">Loading accounts from Postiz...</span></div>`;
+
+  try {
+
+    const data = await api("/postiz/integrations");
+
+    if (req !== postizAccountsReq || !box.isConnected) return;
+
+    if (data.error) {
+
+      box.innerHTML = `<div class="key-status hint bad">${ic("close", 14)}<span>${esc(data.error)}</span></div>`;
+
+      return;
+
+    }
+
+    const items = data.items || data || [];
+
+    if (!Array.isArray(items) || !items.length) {
+
+      box.innerHTML = `<span class="hint">No accounts connected yet. Connect them in Postiz, then refresh.</span>`;
+
+      return;
+
+    }
+
+    box.innerHTML = `<div class="acct-list">${items.map((i) => `<div class="acct-row"><b>${esc(i.name || i.id)}</b><span class="pill ok">${esc(i.type || "account")}</span></div>`).join("")}</div>`;
+
+  } catch (err) {
+
+    if (req !== postizAccountsReq || !box.isConnected) return;
+
+    box.innerHTML = `<div class="key-status hint bad">${ic("close", 14)}<span>${esc(err.message)}</span></div>`;
+
+  } finally {
+
+    btns.forEach((b, i) => restoreButton(b, olds[i]));
+
+  }
+
+}
 
 
 
@@ -6712,15 +6909,37 @@ async function saveKey(kind) {
 
   if (!Object.keys(body).length) return toast("Type a key first.", true);
 
+  const btns = Array.from(document.querySelectorAll(`[data-key-save="${kind}"]`));
+
+  if (btns.some((b) => b.classList.contains("is-busy"))) return;
+
+  const olds = btns.map((b) => busyButton(b, "Saving..."));
+
   try {
 
     await api("/settings/keys", { method: "POST", body });
 
     state.me = await api("/me");
 
-    toast(kind === "groq" ? "Groq key saved. New jobs write the speech." : kind === "postiz" ? "Postiz key saved." : "OpenRouter key saved. New jobs use the AI to pick moments.");
+    const message = kind === "groq"
+
+      ? "Groq key saved. New jobs write the speech."
+
+      : kind === "postiz"
+
+        ? "Postiz key saved."
+
+        : kind === "pollinations"
+
+          ? "Pollinations key saved. Faceless images can be generated."
+
+          : "OpenRouter key saved. New jobs use the AI to pick moments.";
+
+    toast(message);
 
     if (kind === "groq") state.groqTestError = "";
+
+    state.keyChecks[kind] = { ok: true, text: "Saved on this computer." };
 
     paintSettingsTab();
 
@@ -6730,43 +6949,67 @@ async function saveKey(kind) {
 
     toast(err.message, true);
 
+    btns.forEach((b, i) => restoreButton(b, olds[i]));
+
   }
 
 }
 
 
 
+const keyTestBusy = {};
+
+
+
 async function testKey(kind) {
+
+  if (keyTestBusy[kind]) return;
+
+  keyTestBusy[kind] = true;
 
   const body = keyFields(kind);
 
   body.name = kind;
 
+  const btns = Array.from(document.querySelectorAll(`[data-key-test="${kind}"]`));
+
+  const olds = btns.map((b) => busyButton(b, "Checking..."));
+
+  state.keyChecks[kind] = { busy: true };
+
+  paintKeyStatus(kind);
+
   try {
 
     const result = await api("/settings/keys/test", { method: "POST", body });
 
-    if (kind === "groq") {
+    const ok = Boolean(result.ok);
 
-      state.groqTestError = result.ok ? "" : (result.detail || "Groq check failed.");
+    const detail = result.detail || (ok ? "The key works." : "The key did not work.");
 
-      const status = document.getElementById("groq-key-status");
+    state.keyChecks[kind] = { ok, text: detail };
 
-      if (status) {
+    if (kind === "groq") state.groqTestError = ok ? "" : (result.detail || "Groq check failed.");
 
-        status.textContent = state.groqTestError;
+    paintKeyStatus(kind);
 
-        status.style.display = state.groqTestError ? "" : "none";
-
-      }
-
-    }
-
-    toast(result.detail || (result.ok ? "The key works." : "The key did not work."), !result.ok);
+    toast(detail, !ok);
 
   } catch (err) {
 
+    state.keyChecks[kind] = { ok: false, text: err.message };
+
+    if (kind === "groq") state.groqTestError = err.message;
+
+    paintKeyStatus(kind);
+
     toast(err.message, true);
+
+  } finally {
+
+    keyTestBusy[kind] = false;
+
+    btns.forEach((b, i) => restoreButton(b, olds[i]));
 
   }
 
@@ -6775,6 +7018,12 @@ async function testKey(kind) {
 
 
 async function clearKey(kind) {
+
+  const btns = Array.from(document.querySelectorAll(`[data-key-clear="${kind}"]`));
+
+  if (btns.some((b) => b.classList.contains("is-busy"))) return;
+
+  const olds = btns.map((b) => busyButton(b, "Removing..."));
 
   try {
 
@@ -6786,6 +7035,8 @@ async function clearKey(kind) {
 
     if (kind === "groq") state.groqTestError = "";
 
+    delete state.keyChecks[kind];
+
     paintSettingsTab();
 
     if (kind === "postiz") loadPostizAccounts();
@@ -6794,11 +7045,11 @@ async function clearKey(kind) {
 
     toast(err.message, true);
 
+    btns.forEach((b, i) => restoreButton(b, olds[i]));
+
   }
 
 }
-
-
 
 // ----- local speech install (faster-whisper) -----
 
@@ -6820,25 +7071,95 @@ function stopSpeechPoll() {
 
 
 
+function speechLogTail(st) {
+
+  const lines = (st.log || []).filter((line) => String(line || "").trim().length);
+
+  return lines.slice(-8);
+
+}
+
+
+
 function paintSpeechInstall(st) {
 
   const box = document.getElementById("speech-install-status");
 
-  const btn = document.getElementById("speech-install-btn");
-
   if (!box) return;
 
-  const lines = (st.log || []).slice(-8);
+  const buttons = Array.from(document.querySelectorAll('[data-action="speech-install"]'));
 
-  const logHtml = lines.length
-    ? `<pre class="code" style="max-height:150px;overflow:auto;margin-top:8px;white-space:pre-wrap">${esc(lines.join("\n"))}</pre>`
-    : "";
+  buttons.forEach((b) => b.classList.remove("is-busy"));
+
+  const lines = speechLogTail(st);
+
+  const logText = lines.join("\n");
 
   if (st.running) {
 
-    if (btn) { btn.disabled = true; btn.textContent = "Installing…"; }
+    buttons.forEach((b) => {
 
-    box.innerHTML = `<div class="hint">Installing faster-whisper… This can take a few minutes. You can keep using the app.</div>${logHtml}`;
+      b.disabled = true;
+
+      if (b.dataset.speechPhase !== "running") {
+
+        b.innerHTML = `<span class="spinner"></span> Installing faster-whisper...`;
+
+        b.dataset.speechPhase = "running";
+
+      }
+
+    });
+
+    const startedAt = st.started_at || Date.now();
+
+    let stage = box.querySelector(".ai-install-stage");
+
+    if (!stage) {
+
+      box.innerHTML = `<div class="ai-install-stage" role="status" aria-live="polite">
+
+        <div class="ai-install-top">
+
+          <span class="spinner"></span>
+
+          <div class="g">
+
+            <b class="shimmer-text">Installing faster-whisper...</b>
+
+            <span class="hint">This can take a few minutes. You can keep using the app. <span class="elapsed" data-elapsed-start="${startedAt}">0s</span></span>
+
+          </div>
+
+        </div>
+
+        <div class="ai-progress indet"><i></i></div>
+
+        <div class="ai-log" style="display:none"></div>
+
+      </div>`;
+
+      stage = box.querySelector(".ai-install-stage");
+
+    }
+
+    const elapsedNode = stage?.querySelector("[data-elapsed-start]");
+
+    if (elapsedNode) elapsedNode.dataset.elapsedStart = String(startedAt);
+
+    const logNode = stage?.querySelector(".ai-log");
+
+    if (logNode) {
+
+      if (logNode.textContent !== logText) logNode.textContent = logText;
+
+      logNode.style.display = logText ? "" : "none";
+
+      logNode.scrollTop = logNode.scrollHeight;
+
+    }
+
+    ensureElapsedTicker();
 
     return;
 
@@ -6846,9 +7167,21 @@ function paintSpeechInstall(st) {
 
   if (st.installed) {
 
-    if (btn) { btn.disabled = true; btn.textContent = "faster-whisper installed"; }
+    buttons.forEach((b) => {
 
-    box.innerHTML = `<div class="hint" style="color:var(--accent)">${esc(st.detail || "faster-whisper is installed.")}</div>`;
+      b.disabled = true;
+
+      if (b.dataset.speechPhase !== "installed") {
+
+        b.innerHTML = `${ic("check", 14)} faster-whisper installed`;
+
+        b.dataset.speechPhase = "installed";
+
+      }
+
+    });
+
+    box.innerHTML = `<div class="key-status hint ok">${ic("check", 14)}<span>${esc(st.detail || "faster-whisper is installed.")}</span></div>`;
 
     return;
 
@@ -6856,13 +7189,39 @@ function paintSpeechInstall(st) {
 
   if (st.state === "failed") {
 
-    if (btn) { btn.disabled = false; btn.textContent = "Retry faster-whisper install"; }
+    buttons.forEach((b) => {
 
-    box.innerHTML = `<div class="alert" style="margin-top:8px">${esc(st.detail || "Installing faster-whisper failed.")}${logHtml}</div>`;
+      b.disabled = false;
+
+      if (b.dataset.speechPhase !== "failed") {
+
+        b.innerHTML = `${ic("refresh", 14)} Retry faster-whisper install`;
+
+        b.dataset.speechPhase = "failed";
+
+      }
+
+    });
+
+    box.innerHTML = `<div class="alert ai-fail">${ic("close", 14)}<div><b>${esc(st.detail || "Installing faster-whisper failed.")}</b>${logText ? `<pre class="ai-log">${esc(logText)}</pre>` : ""}</div></div>`;
 
     return;
 
   }
+
+  buttons.forEach((b) => {
+
+    b.disabled = false;
+
+    if (b.dataset.speechPhase !== "idle") {
+
+      b.innerHTML = `${ic("download", 14)} Install local speech (faster-whisper)`;
+
+      b.dataset.speechPhase = "idle";
+
+    }
+
+  });
 
   box.innerHTML = "";
 
@@ -6888,7 +7247,7 @@ function startSpeechPoll() {
 
     paintSpeechInstall(st);
 
-    if (st.running) { speechPollTimer = setTimeout(tick, 1500); return; }
+    if (st.running) { speechPollTimer = setTimeout(tick, 1000); return; }
 
     stopSpeechPoll();
 
@@ -6897,6 +7256,8 @@ function startSpeechPoll() {
       toast("faster-whisper installed. Local speech is ready.");
 
       state.groqTestError = "";
+
+      delete state.keyChecks.groq;
 
       paintSettingsTab();
 
@@ -6916,13 +7277,11 @@ function startSpeechPoll() {
 
 async function installSpeech() {
 
-  document.querySelectorAll('[data-action="speech-install"]').forEach((b) => {
+  const buttons = Array.from(document.querySelectorAll('[data-action="speech-install"]'));
 
-    b.disabled = true;
+  if (buttons.some((b) => b.classList.contains("is-busy"))) return;
 
-    b.textContent = "Starting…";
-
-  });
+  const olds = buttons.map((b) => busyButton(b, "Starting install..."));
 
   try {
 
@@ -6932,7 +7291,7 @@ async function installSpeech() {
 
     if (snap.running) {
 
-      toast("Installing faster-whisper…");
+      toast("Installing faster-whisper...");
 
       startSpeechPoll();
 
@@ -6948,21 +7307,13 @@ async function installSpeech() {
 
   } catch (err) {
 
-    document.querySelectorAll('[data-action="speech-install"]').forEach((b) => {
-
-      b.disabled = false;
-
-      b.textContent = "Install local speech (faster-whisper)";
-
-    });
+    buttons.forEach((b, i) => restoreButton(b, olds[i]));
 
     toast(err.message, true);
 
   }
 
 }
-
-
 
 async function tabUsage(box) {
 
@@ -7404,29 +7755,97 @@ const CHECK_STEPS = [
 
 
 
+let checkModalSeq = 0;
+
+
+
 function openCheck() {
 
   const root = document.getElementById("modal-root");
+
+  if (!root) return;
+
+  const modalKey = String(++checkModalSeq);
 
   const results = {};
 
   let running = false;
 
+  let activeId = null;
+
+  let activeLabel = "";
+
+  let startedAt = 0;
+
+  let finishedAt = 0;
+
+  let ticker = null;
 
 
-  const row = (step, r) => {
 
-    const state = !r ? "run" : r.ok ? (r.warn ? "warn" : "ok") : "bad";
+  const isOpen = () => Boolean(root.querySelector(`[data-check-modal="${modalKey}"]`));
 
-    const mark = state === "ok" ? "✓" : state === "bad" ? "✕" : state === "warn" ? "!" : "";
+  const doneCount = () => CHECK_STEPS.filter((step) => results[step.id]).length;
 
-    return `<div class="it"><span class="mk ${state}">${mark}</span><div class="g"><b>${esc(step.label)}</b>
+  const stepState = (step) => {
 
-      <div class="d">${r ? esc(r.detail || "") : esc(step.hint)}</div>
+    const r = results[step.id];
 
-      ${r && r.fix ? `<div class="fix"><b>What to do:</b> ${esc(r.fix)}</div>` : ""}
+    if (r) return r.skipped ? "skip" : r.ok ? (r.warn ? "warn" : "ok") : "bad";
 
-      ${step.id === "speech" && r && (r.warn || !r.ok) ? `<div style="margin-top:8px"><button class="btn small" type="button" id="speech-install-btn" data-action="speech-install">Install local speech (faster-whisper)</button><div id="speech-install-status" class="hint" style="margin-top:6px"></div></div>` : ""}</div></div>`;
+    return activeId === step.id ? "run" : "pending";
+
+  };
+
+  const stateMark = (stateId) => stateId === "ok" ? "✓" : stateId === "bad" ? "✕" : stateId === "warn" ? "!" : stateId === "skip" ? "–" : "";
+
+
+
+  const paintClock = () => {
+
+    const node = document.getElementById("aq-elapsed");
+
+    if (!node) return;
+
+    const end = running ? Date.now() : (finishedAt || Date.now());
+
+    const seconds = Math.max(0, (end - (startedAt || end)) / 1000);
+
+    node.textContent = `${seconds.toFixed(1)}s`;
+
+  };
+
+
+
+  const row = (step) => {
+
+    const r = results[step.id];
+
+    const st = stepState(step);
+
+    const cls = st === "run" ? " active" : st === "pending" ? " pending" : "";
+
+    const tag = st === "run" ? `<span class="chk-tag">checking</span>` : st === "skip" ? `<span class="chk-tag">skipped</span>` : "";
+
+    return `<div class="it${cls}">
+
+      <span class="mk ${st}">${stateMark(st)}</span>
+
+      <div class="g">
+
+        <b>${esc(step.label)}${tag}</b>
+
+        <div class="d">${r ? esc(r.detail || "") : st === "run" ? "Checking now..." : esc(step.hint)}</div>
+
+        ${st === "run" ? `<div class="runbar"><i></i></div>` : ""}
+
+        ${r && r.fix ? `<div class="fix"><b>What to do:</b> ${esc(r.fix)}</div>` : ""}
+
+        ${step.id === "speech" && r && (r.warn || !r.ok) ? `<div style="margin-top:10px"><button class="btn small" type="button" id="speech-install-btn" data-action="speech-install">Install local speech (faster-whisper)</button><div id="speech-install-status" class="hint" style="margin-top:6px"></div></div>` : ""}
+
+      </div>
+
+    </div>`;
 
   };
 
@@ -7436,13 +7855,43 @@ function openCheck() {
 
     const bad = Object.values(results).filter((r) => !r.ok && !r.skipped).length;
 
-    root.innerHTML = `<div class="modal-back"><div class="modal chk">
+    const total = CHECK_STEPS.length;
+
+    const doneN = doneCount();
+
+    const pct = done ? 100 : Math.min(99, Math.round(((doneN + (activeId ? 0.35 : 0)) / total) * 100));
+
+    const statusText = done
+
+      ? "Check complete"
+
+      : activeLabel
+
+        ? `Checking <b>${esc(activeLabel)}</b> <span class="chk-count">${Math.min(doneN + 1, total)}/${total}</span>`
+
+        : "Starting checks...";
+
+    root.innerHTML = `<div class="modal-back"><div class="modal chk" data-check-modal="${modalKey}" role="dialog" aria-modal="true" aria-label="Test my AI setup">
 
       <h2>Test my AI setup</h2>
 
       <div class="sub">Checks everything a clip needs on this computer. It takes a few seconds.</div>
 
-      ${CHECK_STEPS.map((s) => row(s, results[s.id])).join("")}
+      <div class="chk-progress">
+
+        <div class="chk-progress-head">
+
+          <span id="aq-statusline">${statusText}</span>
+
+          <span class="elapsed" id="aq-elapsed">0.0s</span>
+
+        </div>
+
+        <div class="ai-progress${done ? "" : " running"}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i id="aq-bar" style="width:${pct}%"></i></div>
+
+      </div>
+
+      <div class="chk-list">${CHECK_STEPS.map(row).join("")}</div>
 
       ${done ? `<div class="sumh ${bad ? "bad" : "ok"}">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to fix. Follow the "What to do" lines.` : "Everything works. You are ready to make clips."}</div>` : ""}
 
@@ -7452,7 +7901,7 @@ function openCheck() {
 
         <a class="btn" href="#/settings/ai">Open AI setup</a>
 
-        <button class="btn primary" id="aq-again" ${done ? "" : "disabled"}>Test again</button>
+        <button class="btn primary" id="aq-again" ${done ? "" : "disabled"}>${done ? "Test again" : `<span class="spinner sm"></span> Testing...`}</button>
 
       </div>
 
@@ -7461,6 +7910,8 @@ function openCheck() {
     const again = document.getElementById("aq-again");
 
     if (again) again.addEventListener("click", run);
+
+    paintClock();
 
   };
 
@@ -7474,9 +7925,35 @@ function openCheck() {
 
     Object.keys(results).forEach((k) => delete results[k]);
 
+    startedAt = Date.now();
+
+    finishedAt = 0;
+
+    activeId = null;
+
+    activeLabel = "";
+
     paint(false);
 
+    if (ticker) clearInterval(ticker);
+
+    ticker = setInterval(() => {
+
+      if (!isOpen()) { clearInterval(ticker); ticker = null; return; }
+
+      if (running) paintClock();
+
+    }, 100);
+
     for (const step of CHECK_STEPS) {
+
+      if (!isOpen()) { running = false; if (ticker) { clearInterval(ticker); ticker = null; } return; }
+
+      activeId = step.id;
+
+      activeLabel = step.label;
+
+      paint(false);
 
       let r;
 
@@ -7486,11 +7963,19 @@ function openCheck() {
 
       results[step.id] = r;
 
-      if (document.getElementById("modal-root").firstChild) paint(false);
+      if (!isOpen()) { running = false; if (ticker) { clearInterval(ticker); ticker = null; } return; }
 
     }
 
+    activeId = null;
+
+    activeLabel = "";
+
     running = false;
+
+    finishedAt = Date.now();
+
+    if (ticker) { clearInterval(ticker); ticker = null; }
 
     paint(true);
 
@@ -7501,8 +7986,6 @@ function openCheck() {
   run();
 
 }
-
-
 
 // --------------------------------------------------------------------------
 
@@ -8533,21 +9016,48 @@ document.addEventListener("click", async (event) => {
         return;
       }
       case "faceless-generate": {
+
+        if (target.classList.contains("is-busy")) return;
+
         const prompt = (document.getElementById("faceless-prompt")?.value || "").trim();
+
         const preview = document.getElementById("faceless-preview");
-        if (preview) preview.innerHTML = `<span class="hint">Generating…</span>`;
+
+        const old = busyButton(target, "Generating image...");
+
+        if (preview) preview.innerHTML = `<div class="faceless-loading ai-gen-loading" role="status" aria-live="polite"><span class="spinner"></span><div><b class="shimmer-text">Generating faceless image...</b><span class="hint">This can take up to a minute.</span></div></div>`;
+
         try {
+
           const res = await api("/faceless/image", { method: "POST", body: { prompt } });
-          if (preview) preview.innerHTML = `<img src="${esc(res.url)}" alt="Generated faceless image" style="max-width:100%;border-radius:8px"><div class="hint" style="margin-top:6px">${esc(res.filename)} · ${esc(res.width)}×${esc(res.height)}</div>`;
+
+          if (preview) preview.innerHTML = `<div class="ai-gen-result"><img src="${esc(res.url)}" alt="Generated faceless image"><div class="hint">${esc(res.filename)} · ${esc(res.width)}×${esc(res.height)}</div></div>`;
+
           toast("Image generated.");
+
         } catch (err) {
-          if (preview) preview.innerHTML = `<span class="hint" style="color:var(--danger)">${esc(err.message)}</span>`;
+
+          if (preview) preview.innerHTML = `<div class="key-status hint bad">${ic("close", 14)}<span>${esc(err.message)}</span></div>`;
+
           toast(err.message, true);
+
+        } finally {
+
+          restoreButton(target, old);
+
         }
+
         return;
+
       }
 
+
+
       case "postiz-connect": {
+
+        if (target.classList.contains("is-busy")) return;
+
+        const old = busyButton(target, "Opening Postiz...");
 
         try {
 
@@ -8557,7 +9067,15 @@ document.addEventListener("click", async (event) => {
 
           toast("Complete the connection in the opened tab.");
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) {
+
+          toast(err.message, true);
+
+        } finally {
+
+          restoreButton(target, old);
+
+        }
 
         return;
 
