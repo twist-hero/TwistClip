@@ -27,6 +27,7 @@ LOG_LIMIT = 400
 LOG_TAIL = 60
 
 _lock = threading.Lock()
+_import_lock = threading.Lock()
 _proc: subprocess.Popen[str] | None = None
 _state: dict[str, Any] = {
     "state": "idle",
@@ -43,10 +44,13 @@ def _now_ms() -> int:
 
 
 def _installed() -> bool:
-    importlib.invalidate_caches()
-    from twistclip.pipeline import transcribe
+    # importlib.invalidate_caches() mutates a shared cache and is not safe to
+    # call concurrently from the API thread pool (two polls can raise KeyError).
+    with _import_lock:
+        importlib.invalidate_caches()
+        from twistclip.pipeline import transcribe
 
-    return transcribe.faster_whisper_available()
+        return transcribe.faster_whisper_available()
 
 
 def _snapshot_locked(installed: bool | None = None) -> dict[str, Any]:

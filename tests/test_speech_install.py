@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -199,3 +200,38 @@ def test_av_19_is_treated_as_incompatible(monkeypatch):
     assert transcribe._av_compatible() is True
     monkeypatch.setattr(transcribe, "_av_version", lambda: "")
     assert transcribe._av_compatible() is False
+
+
+def test_concurrent_installed_checks_serialize(monkeypatch):
+    from twistclip.pipeline import transcribe
+
+    monkeypatch.setattr(transcribe, "faster_whisper_available", lambda: True)
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+    both = threading.Barrier(2)
+
+    def fake_invalidate():
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with guard:
+            active -= 1
+
+    monkeypatch.setattr(speech_install.importlib, "invalidate_caches", fake_invalidate)
+    results: list[bool] = []
+
+    def worker():
+        both.wait()
+        results.append(speech_install._installed())
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert results == [True, True]
+    assert peak == 1
