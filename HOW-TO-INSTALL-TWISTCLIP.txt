@@ -28,7 +28,9 @@ WINDOWS
 
    Wait for the TWISTCLIP PRO startup banner, then the app opens in your
    browser at http://localhost:8080 (or the next free port, for example
-   8090, if 8080 is already busy).
+   8090, if 8080 is already busy). A live loading spinner and progress bar
+   show while Python, the packages and ffmpeg are being downloaded or
+   installed, so you can see it is still working.
 
    Keep the Command Prompt window open while you use TWISTCLIP. Closing it
    stops the app. The first run can take a few minutes because it downloads

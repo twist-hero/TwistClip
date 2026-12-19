@@ -131,12 +131,19 @@ function Write-UiSpinner([string]$Frame, [string]$Message) {
     if ($w -gt 24) { $max = $w - 3 }
   } catch {}
   $line = "  " + $Frame + " " + $Message
-  if ($line.Length -gt $max) { $line = $line.Substring(0, [Math]::Max(1, $max - 3)) + '...' }
+  if ($line.Length -gt $max) {
+    $over = $line.Length - $max
+    $keep = [Math]::Max(0, $Message.Length - $over - 3)
+    $Message = $Message.Substring(0, $keep) + '...'
+    $line = "  " + $Frame + " " + $Message
+  }
   $pad = [Math]::Max(0, [int]$script:UiSpinnerLen - $line.Length)
   try {
-    Write-Host ("`r" + $line + (' ' * $pad)) -NoNewline -ForegroundColor Gray
+    Write-Host -NoNewline "`r  "
+    Write-Host -NoNewline $Frame -ForegroundColor Cyan
+    Write-Host -NoNewline (" " + $Message + (' ' * $pad)) -ForegroundColor Gray
   } catch {}
-  $script:UiSpinnerLen = $line.Length
+  $script:UiSpinnerLen = $line.Length + $pad
   $script:UiSpinnerActive = $true
 }
 
@@ -403,6 +410,40 @@ function Show-UpgradeHeader([string]$RemoteSha, [string]$Branch) {
   Write-Host ''
 }
 
+function Get-UiRemoteSize([string]$Url) {
+  $total = [long]0
+  if (-not $script:UiCanAnimate -or -not $Url) { return $total }
+  try {
+    $head = Invoke-WebRequest -Uri $Url -Method Head -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
+    $lenHeader = [string]$head.Headers['Content-Length']
+    if ($lenHeader) { [void][long]::TryParse($lenHeader, [ref]$total) }
+  } catch {}
+  return $total
+}
+
+function Invoke-UiDownload {
+  param(
+    [string]$Url,
+    [string]$OutFile,
+    [string]$Label = 'Downloading',
+    [int]$TimeoutSec = 0,
+    [long]$MinBytes = 0
+  )
+  $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+  if (-not $curl -or -not $curl.Source) { return $false }
+  try {
+    if (Test-Path -LiteralPath $OutFile) { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue }
+  } catch {}
+  $total = Get-UiRemoteSize $Url
+  $curlArgs = @('-L', '--fail', '--retry', '2', '--silent', '--show-error')
+  if ($TimeoutSec -gt 0) { $curlArgs += @('--max-time', "$TimeoutSec") }
+  $curlArgs += @('-o', $OutFile, $Url)
+  $res = Invoke-UiProcess -FilePath $curl.Source -Arguments (Join-Args $curlArgs) -WorkingDirectory $Root -Label $Label -DetailMode 'size' -SizeFile $OutFile -TotalBytes $total
+  if ($res.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $OutFile -PathType Leaf)) { return $false }
+  if ($MinBytes -gt 0 -and (Get-Item -LiteralPath $OutFile).Length -lt $MinBytes) { return $false }
+  return $true
+}
+
 function Get-PythonVersion([string]$Exe) {
   if (-not $Exe -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return '' }
   try {
@@ -575,14 +616,11 @@ function Install-Python {
   $dest = Join-Path $env:TEMP "twistclip-$name"
 
   Step "Installing Python $ver (one time, no admin needed)"
-  Say "    Downloading $url"
   $downloaded = $false
-  $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
-  if ($curl -and $curl.Source) {
-    & curl.exe -L --fail --retry 2 --silent --show-error -o $dest $url
-    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $dest -PathType Leaf)) { $downloaded = $true }
-  }
+  $downloaded = Invoke-UiDownload -Url $url -OutFile $dest -Label "Downloading Python $ver (one time)" -TimeoutSec 900
   if (-not $downloaded) {
+    try { Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue } catch {}
+    Say "    Downloading $url"
     try {
       Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 900
       $downloaded = (Test-Path -LiteralPath $dest -PathType Leaf)
@@ -594,6 +632,7 @@ function Install-Python {
     Fail "Could not download Python. Check the internet connection, then run the launcher again."
     return $false
   }
+  Ok ("Downloaded Python installer ({0})" -f (Format-UiSize (Get-Item -LiteralPath $dest).Length))
 
   try {
     $sig = Get-AuthenticodeSignature -LiteralPath $dest
@@ -606,18 +645,19 @@ function Install-Python {
     Warn "Could not check the Python installer signature; continuing."
   }
 
-  Say "    Running the Python installer (silent, this can take a minute)..."
   $arguments = '/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0 Include_doc=0 Shortcuts=0'
+  $installCode = -1
   try {
-    $proc = Start-Process -FilePath $dest -ArgumentList $arguments -Wait -PassThru
+    $res = Invoke-UiProcess -FilePath $dest -Arguments $arguments -WorkingDirectory $Root -Label 'Running the Python installer (silent, one time)'
+    $installCode = [int]$res.ExitCode
   } catch {
     Fail "The Python installer could not start: $($_.Exception.Message)"
     return $false
   } finally {
     Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
   }
-  if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
-    Fail "The Python installer exited with code $($proc.ExitCode)."
+  if ($installCode -ne 0 -and $installCode -ne 3010) {
+    Fail "The Python installer exited with code $installCode."
     return $false
   }
   Ok "Python $ver installed"
@@ -693,16 +733,18 @@ function Install-Ffmpeg {
   Step "Installing ffmpeg (one time, about 120 MB download)"
   $downloaded = $false
   $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+  $mirror = 0
   foreach ($url in $urls) {
-    Say "    Downloading $url"
+    $mirror++
     try {
       if ($curl -and $curl.Source) {
-        & curl.exe -L --fail --retry 2 --silent --show-error --max-time 900 -o $zip $url
-        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $zip -PathType Leaf) -and ((Get-Item -LiteralPath $zip).Length -gt 5000000)) {
+        if (Invoke-UiDownload -Url $url -OutFile $zip -Label "Downloading ffmpeg (mirror $mirror of $($urls.Count))" -TimeoutSec 900 -MinBytes 5000000) {
           $downloaded = $true
           break
         }
+        Warn "Download failed from this mirror."
       } else {
+        Say "    Downloading $url"
         Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 900
         if ((Test-Path -LiteralPath $zip -PathType Leaf) -and ((Get-Item -LiteralPath $zip).Length -gt 5000000)) {
           $downloaded = $true
@@ -719,6 +761,7 @@ function Install-Ffmpeg {
     Fail "Could not download ffmpeg. Check the internet connection, then run the launcher again."
     return $null
   }
+  Ok ("Downloaded ffmpeg ({0})" -f (Format-UiSize (Get-Item -LiteralPath $zip).Length))
 
   Say "    Unpacking ffmpeg..."
   $extract = Join-Path $tmp 'extract'
@@ -863,9 +906,10 @@ function Get-GitHubRepoInfo([string]$RepoUrl) {
 
 function Get-RemoteShaViaGit([string]$GitExe, [string]$RepoUrl, [string]$Branch) {
   $line = Join-Args @('ls-remote', '--heads', $RepoUrl, "refs/heads/$Branch")
-  $r = Invoke-CaptureProcess -FilePath $GitExe -Arguments $line -TimeoutMs 15000
+  $r = Invoke-UiProcess -FilePath $GitExe -Arguments $line -Label 'Checking GitHub for updates' -TimeoutSec 15
   if ($r.ExitCode -eq 0) {
-    $m = [regex]::Match($r.StdOut, '(?m)^([0-9a-f]{40})\s+refs/heads/')
+    $text = [string]($r.StdOut -join "`n")
+    $m = [regex]::Match($text, '(?m)^([0-9a-f]{40})\s+refs/heads/')
     if ($m.Success) { return $m.Groups[1].Value }
   }
   return $null
@@ -986,21 +1030,8 @@ function Update-TwistClipViaZip {
     } else {
       $url = "https://codeload.github.com/$($info.Owner)/$($info.Name)/zip/refs/heads/$($Source.Branch)"
     }
-    $totalBytes = [long]0
-    if ($script:UiCanAnimate) {
-      try {
-        $head = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
-        $lenHeader = [string]$head.Headers['Content-Length']
-        if ($lenHeader) { [void][long]::TryParse($lenHeader, [ref]$totalBytes) }
-      } catch {}
-    }
     $downloaded = $false
-    $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
-    if ($curl -and $curl.Source) {
-      $curlArgs = Join-Args @('-L', '--fail', '--retry', '2', '--silent', '--show-error', '--max-time', '180', '-o', $zipFile, $url)
-      $dl = Invoke-UiProcess -FilePath $curl.Source -Arguments $curlArgs -WorkingDirectory $Root -Label $downloadLabel -DetailMode 'size' -SizeFile $zipFile -TotalBytes $totalBytes
-      if ($dl.ExitCode -eq 0 -and (Test-Path -LiteralPath $zipFile -PathType Leaf)) { $downloaded = $true }
-    }
+    $downloaded = Invoke-UiDownload -Url $url -OutFile $zipFile -Label $downloadLabel -TimeoutSec 180
     if (-not $downloaded) {
       try {
         Step "Downloading update with Windows fallback"
@@ -1268,7 +1299,10 @@ function Invoke-Main {
     $basePy = Find-SystemPython
     if (-not $basePy) {
       if (-not (Install-Python)) { return 1 }
-      $basePy = Find-SystemPython
+      for ($i = 0; $i -lt 8 -and -not $basePy; $i++) {
+        $basePy = Find-SystemPython
+        if (-not $basePy) { Start-Sleep -Seconds 2 }
+      }
     }
     if (-not $basePy) {
       Fatal "Python was installed but could not be found. Install Python 3.12 from python.org and run the launcher again."
@@ -1283,9 +1317,12 @@ function Invoke-Main {
         Fatal "Could not rebuild .venv. Close other TwistClip windows and run the launcher again."
       }
     }
-    Step "Creating the Python environment (.venv)"
-    & $basePy -m venv $venvDir
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $venvPy -PathType Leaf)) {
+    # Run python -m venv <dir> (arguments quoted for paths with spaces).
+    $venvArgs = Join-Args @('-m', 'venv', $venvDir)
+    $venvRes = Invoke-UiProcess -FilePath $basePy -Arguments $venvArgs -WorkingDirectory $Root -Label 'Creating the Python environment (.venv)' -TimeoutSec 600
+    if ($venvRes.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $venvPy -PathType Leaf)) {
+      $detail = Get-UiLastLine -StdErr $venvRes.StdErr -StdOut $venvRes.StdOut
+      if ($detail) { Say "    $detail" 'DarkGray' }
       Fatal "Could not create the Python environment. Make sure Python's venv module is installed."
     }
     $venvVer = Get-PythonVersion $venvPy
@@ -1322,29 +1359,21 @@ function Invoke-Main {
   }
   $packagesLabel = ''
   if ($needInstall) {
-    Step "Installing Python packages (first run only, this can take a minute)"
-    $pipLog = Join-Path $env:TEMP ("twistclip-pip-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + ".log")
-    $oldPref = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $pipCode = 1
-    try {
-      & $venvPy -m pip install --disable-pip-version-check --no-input -e $Root *> $pipLog
-      $pipCode = $LASTEXITCODE
-    } catch {
-      $pipCode = 1
-      try { Add-Content -LiteralPath $pipLog -Value $_.Exception.Message } catch {}
-    } finally {
-      $ErrorActionPreference = $oldPref
-    }
+    # Equivalent of: pip install --disable-pip-version-check --no-input -e <project>
+    $pipArgs = Join-Args @('-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '-e', $Root)
+    $pipRes = Invoke-UiProcess -FilePath $venvPy -Arguments $pipArgs -WorkingDirectory $Root -Label 'Installing Python packages (first run, can take a minute)'
+    $pipCode = [int]$pipRes.ExitCode
     if ($pipCode -ne 0) {
-      if (Test-Path -LiteralPath $pipLog) {
+      $pipDiag = @()
+      if ($pipRes.StdErr) { $pipDiag += @($pipRes.StdErr) }
+      if ($pipRes.StdOut) { $pipDiag += @($pipRes.StdOut) }
+      $pipTail = @($pipDiag | Where-Object { ([string]$_).Trim().Length -gt 0 } | Select-Object -Last 12)
+      if ($pipTail.Count -gt 0) {
         Say "    pip said:" 'DarkGray'
-        Get-Content -LiteralPath $pipLog -Tail 12 -ErrorAction SilentlyContinue | ForEach-Object { Say "    $_" 'Red' }
-        Remove-Item -LiteralPath $pipLog -Force -ErrorAction SilentlyContinue
+        foreach ($line in $pipTail) { Say ("    " + [string]$line) 'Red' }
       }
       Fatal "Could not install the Python packages. Check the internet connection and run the launcher again."
     }
-    Remove-Item -LiteralPath $pipLog -Force -ErrorAction SilentlyContinue
 
     if ($pyHash) {
       Set-Content -LiteralPath $marker -Value $pyHash -Encoding ASCII
