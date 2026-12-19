@@ -22,7 +22,8 @@ python -m twistclip.cli serve
 Double-click **`Make-Share-Zip.bat`**. It builds a clean zip in `dist\` (for example
 `dist\TwistClip-share-20261218-1530.zip`) with everything needed to run the web app, leaving out `.git`,
 `.venv`, logs, tests and developer notes. Send that zip to your friend. They unzip it and double-click
-**`Start-TwistClip.bat`**. A Command Prompt window opens, and the launcher:
+**`Start-TwistClip.bat`** (a plain-text walkthrough for friends is included in
+**`HOW-TO-INSTALL-TWISTCLIP.txt`**). A Command Prompt window opens, and the launcher:
 
 1. Reuses TwistClip if it is already running on this PC (just opens the browser), otherwise picks a free port
    starting at `8080`.

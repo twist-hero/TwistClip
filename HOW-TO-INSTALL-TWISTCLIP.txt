@@ -1,0 +1,94 @@
+HOW TO INSTALL TWISTCLIP
+========================
+
+TWISTCLIP turns long videos into captioned short clips, and can also make
+faceless videos from a topic. This guide walks you through installing it on
+Windows and adding your free AI keys.
+
+WINDOWS
+-------
+
+1. Find the file
+   Unzip the TwistClip folder somewhere you want to keep it (for example
+   Desktop or Documents). Open the folder and find Start-TwistClip.bat in
+   the main TwistClip folder.
+
+2. Install
+   Double-click Start-TwistClip.bat.
+   If Windows says "Windows protected your PC": click More info, then
+   Run anyway.
+
+   A Command Prompt window opens and sets everything up for you on the first
+   run (no administrator password needed):
+   - Python 3.12, only if no Python 3.11+ is found on the PC
+   - TWISTCLIP's Python packages inside a local .venv folder
+   - ffmpeg and ffprobe, downloaded automatically if they are missing
+
+   Wait for the TWISTCLIP PRO startup banner, then the app opens in your
+   browser at http://localhost:8080 (or the next free port, for example
+   8090, if 8080 is already busy).
+
+   Keep the Command Prompt window open while you use TWISTCLIP. Closing it
+   stops the app. The first run can take a few minutes because it downloads
+   the packages and ffmpeg. Later runs skip the installs and start in a few
+   seconds.
+
+3. Get your two free API keys
+   - Groq (speech to text): https://console.groq.com/keys
+   - OpenRouter (finds the best moments): https://openrouter.ai/keys
+   - Pollinations (generate faceless video): https://enter.pollinations.ai/keys
+   - Postiz (connect TikTok, YouTube and more, then publish on a schedule):
+     https://docs.postiz.com
+
+   Sign in on each site, click Create key, and copy it.
+   Groq and OpenRouter are the two keys the first-run pop-up asks for.
+   Pollinations is optional and only needed for Faceless videos.
+   Postiz is optional and only needed for publishing to social accounts.
+
+4. Add the keys
+   TWISTCLIP opens in your browser. A pop-up asks for the keys: click
+   Open Settings (later, open Settings -> AI setup from the top bar, or the
+   lightning icon in the left bar).
+
+   - Groq API key: paste under "Groq - speech to text", then click Save key.
+   - OpenRouter API key: paste under "OpenRouter - best moments", then click
+     Save key.
+   - Pollinations API key: paste under "Pollinations - faceless images",
+     then click Save key.
+   - Postiz API key: paste under "Postiz - social scheduling", then click
+     Save.
+
+   Click "Check key" next to any key to test it, or "Test my AI setup" to
+   check everything. Keys are saved only on this computer in
+   %LOCALAPPDATA%\TWISTCLIP and are never shared.
+
+5. Start clipping
+   Paste a video link (for example a YouTube link) or click Upload to pick a
+   video file, choose your options, then click "Get clips in 1 click". Your
+   clips appear when the job finishes, ready to play, download or publish.
+
+   To make a faceless video: open Faceless videos in the left bar, answer the
+   7 steps (topic and length, voice and language, soundtrack, visual look,
+   caption style, extras, review), then click Generate faceless video.
+
+6. Updates
+   Close TWISTCLIP's Command Prompt window and run Start-TwistClip.bat again.
+   The launcher checks GitHub for a newer version and installs it
+   automatically before starting. Your projects, settings and keys live in
+   %LOCALAPPDATA%\TWISTCLIP and are not touched by updates.
+
+TROUBLESHOOTING
+---------------
+- Browser did not open? Copy the http://localhost:... address printed in the
+  Command Prompt window into your browser.
+- Port already in use? TWISTCLIP picks the next free port automatically
+  (8080, 8081, and so on).
+- "Windows protected your PC"? Click More info, then Run anyway.
+- App not working right? Open Health in the top bar to see what is missing
+  (Python, ffmpeg, keys).
+- Sharing with a friend? Send the whole unzipped TwistClip folder, or the
+  zip built by Make-Share-Zip.bat. Do not send only the .bat file.
+
+credit:TWIST
+contact:whatsapp@twist0x
+for help

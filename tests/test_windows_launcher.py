@@ -338,6 +338,7 @@ def test_make_share_zip_builds_clean_zip(tmp_path):
         assert all(name.startswith("TwistClip/") for name in names)
         for needed in (
             "TwistClip/Start-TwistClip.bat",
+            "TwistClip/HOW-TO-INSTALL-TWISTCLIP.txt",
             "TwistClip/Make-Share-Zip.bat",
             "TwistClip/scripts/start.ps1",
             "TwistClip/scripts/make-share-zip.ps1",

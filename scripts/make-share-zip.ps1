@@ -165,6 +165,7 @@ try {
   # ---- sanity check ------------------------------------------------------ #
   foreach ($req in @(
     'Start-TwistClip.bat',
+    'HOW-TO-INSTALL-TWISTCLIP.txt',
     'scripts\start.ps1',
     'scripts\update-source.json',
     'pyproject.toml',
