@@ -245,6 +245,37 @@ def test_launcher_powershell_syntax():
         assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
+def test_launcher_ui_process_run_and_cancel(tmp_path):
+    powershell = _powershell()
+    if os.name != "nt" or not powershell:
+        pytest.skip("needs Windows PowerShell")
+
+    ps1 = ROOT / "scripts" / "start.ps1"
+    helper = tmp_path / "ui_helper.ps1"
+    helper.write_text(
+        "$env:TWISTCLIP_LAUNCHER_LIB_ONLY = '1'\n"
+        f". '{str(ps1).replace(chr(39), chr(39) * 2)}'\n"
+        "$ok = Invoke-UiProcess -FilePath $env:ComSpec -Arguments '/c \"echo one & echo two & exit /b 3\"' -Label 'Capture check'\n"
+        "Write-Output ('CAPTURE_EXIT=' + $ok.ExitCode + ' OUT=' + (($ok.StdOut | ForEach-Object { $_.Trim() }) -join '|'))\n"
+        "function Test-UiCancelKey { return $true }\n"
+        "$script:UiCanAnimate = $true\n"
+        "$sw = [System.Diagnostics.Stopwatch]::StartNew()\n"
+        "$c = Invoke-UiProcess -FilePath $env:ComSpec -Arguments '/c \"ping -n 15 127.0.0.1 >nul\"' -Label 'Cancel check' -AllowCancel\n"
+        "$sw.Stop()\n"
+        "Write-Output ('CANCEL_RESULT=' + $c.Cancelled + ' EXIT=' + $c.ExitCode + ' FAST=' + ($sw.Elapsed.TotalSeconds -lt 10))\n",
+        encoding="ascii",
+    )
+    proc = subprocess.run(
+        [powershell, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert "CAPTURE_EXIT=3 OUT=one|two" in proc.stdout
+    assert "CANCEL_RESULT=True EXIT=-1 FAST=True" in proc.stdout
+
+
 def test_make_share_zip_and_update_source_files():
     bat = ROOT / "Make-Share-Zip.bat"
     ps1 = ROOT / "scripts" / "make-share-zip.ps1"
@@ -441,6 +472,7 @@ def test_launcher_prompts_before_installing_update(tmp_path):
     )
     assert accepted.returncode == 0, accepted.stderr or accepted.stdout
     assert "UPDATE AVAILABLE" in accepted.stdout
+    assert "UPGRADING TWISTCLIP" in accepted.stdout
     assert "Updated TwistClip" in accepted.stdout
     assert _git(["rev-parse", "HEAD"], work) == second
     assert (work / "apps" / "api" / "main.py").read_text(encoding="utf-8").strip() == "v2"
@@ -497,6 +529,8 @@ def test_launcher_zip_copy_updates_from_archive(tmp_path):
 
     assert proc.returncode == 0, proc.stderr or proc.stdout
     assert "updated twistclip" in proc.stdout.lower()
+    assert "Downloaded update archive" in proc.stdout
+    assert "Update package verified" in proc.stdout
     assert (work / "apps" / "api" / "main.py").read_text(encoding="utf-8").strip() == "v2"
     assert (work / "twistclip" / "cli.py").read_text(encoding="utf-8").strip() == "v2"
     assert (work / "pyproject.toml").read_text(encoding="utf-8").strip() == "v2"

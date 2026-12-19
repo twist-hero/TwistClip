@@ -98,6 +98,311 @@ function Write-Rule([string]$Char = '-', [string]$Color = 'DarkGray') {
   Write-Host ("  " + ($Char * 68)) -ForegroundColor $Color
 }
 
+# --------------------------------------------------------------------------- #
+# Console UI helpers (update panels, progress spinner, ClipsAI cancel)
+# --------------------------------------------------------------------------- #
+
+$script:UiCanAnimate = $true
+$script:UiCanReadKeys = $true
+try { $script:UiCanAnimate = -not [Console]::IsOutputRedirected } catch { $script:UiCanAnimate = $false }
+try { $script:UiCanReadKeys = -not [Console]::IsInputRedirected } catch { $script:UiCanReadKeys = $false }
+$script:UiSpinnerActive = $false
+$script:UiSpinnerLen = 0
+
+function Write-UiBoxTop([string]$Color = 'DarkCyan') {
+  Write-Host ('  +' + ('-' * 68) + '+') -ForegroundColor $Color
+}
+
+function Write-UiBoxTitle([string]$Title, [string]$Color = 'Cyan') {
+  $text = [string]$Title
+  if ($text.Length -gt 64) { $text = $text.Substring(0, 64) }
+  Write-Host ('  |  ' + $text.PadRight(64) + '  |') -ForegroundColor $Color
+}
+
+function Write-UiBoxBottom([string]$Color = 'DarkCyan') {
+  Write-Host ('  +' + ('-' * 68) + '+') -ForegroundColor $Color
+}
+
+function Write-UiSpinner([string]$Frame, [string]$Message) {
+  if (-not $script:UiCanAnimate) { return }
+  $max = 100
+  try {
+    $w = [Console]::WindowWidth
+    if ($w -gt 24) { $max = $w - 3 }
+  } catch {}
+  $line = "  " + $Frame + " " + $Message
+  if ($line.Length -gt $max) { $line = $line.Substring(0, [Math]::Max(1, $max - 3)) + '...' }
+  $pad = [Math]::Max(0, [int]$script:UiSpinnerLen - $line.Length)
+  try {
+    Write-Host ("`r" + $line + (' ' * $pad)) -NoNewline -ForegroundColor Gray
+  } catch {}
+  $script:UiSpinnerLen = $line.Length
+  $script:UiSpinnerActive = $true
+}
+
+function Clear-UiSpinner {
+  if ($script:UiSpinnerActive -and $script:UiCanAnimate) {
+    try {
+      $pad = [Math]::Max(0, [int]$script:UiSpinnerLen)
+      Write-Host ("`r" + (' ' * $pad) + "`r") -NoNewline
+    } catch {}
+  }
+  $script:UiSpinnerActive = $false
+  $script:UiSpinnerLen = 0
+}
+
+function Test-UiCancelKey {
+  if (-not $script:UiCanReadKeys) { return $false }
+  try {
+    if (-not [Console]::KeyAvailable) { return $false }
+    $key = [Console]::ReadKey($true)
+    if ($key.Key -eq [ConsoleKey]::C -or $key.Key -eq [ConsoleKey]::Escape) { return $true }
+    if ($key.KeyChar -ceq 'c' -or $key.KeyChar -ceq 'C') { return $true }
+  } catch {}
+  return $false
+}
+
+function Wait-UiCancel([int]$Seconds) {
+  $end = (Get-Date).AddSeconds($Seconds)
+  while ((Get-Date) -lt $end) {
+    if (Test-UiCancelKey) { return $true }
+    Start-Sleep -Milliseconds 100
+  }
+  return $false
+}
+
+function Format-UiSize([long]$Bytes) {
+  if ($Bytes -ge 1073741824) { return ('{0:N1} GB' -f ($Bytes / 1073741824)) }
+  if ($Bytes -ge 1048576) { return ('{0:N1} MB' -f ($Bytes / 1048576)) }
+  if ($Bytes -ge 1024) { return ('{0:N0} KB' -f ($Bytes / 1024)) }
+  return ("$Bytes B")
+}
+
+function Format-UiDetail([string]$Text) {
+  if (-not $Text) { return '' }
+  $s = [string]$Text
+  $esc = [string][char]27
+  try { $s = $s -replace ($esc + '\[[0-9;?]*[A-Za-z]'), '' } catch {}
+  $s = $s -replace '[\x00-\x1f\x7f]', ' '
+  $s = $s -replace '[^\x20-\x7E]', ''
+  $s = $s -replace '\s+', ' '
+  return $s.Trim()
+}
+
+function Stop-ProcessTree([System.Diagnostics.Process]$Process) {
+  if (-not $Process) { return }
+  $processId = 0
+  try { $processId = $Process.Id } catch {}
+  if ($processId -gt 0) {
+    try {
+      $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+      if (-not (Test-Path -LiteralPath $taskkill -PathType Leaf)) { $taskkill = 'taskkill.exe' }
+      $si = New-Object System.Diagnostics.ProcessStartInfo
+      $si.FileName = $taskkill
+      $si.Arguments = "/PID $processId /T /F"
+      $si.UseShellExecute = $false
+      $si.CreateNoWindow = $true
+      $si.RedirectStandardOutput = $true
+      $si.RedirectStandardError = $true
+      $killer = New-Object System.Diagnostics.Process
+      $killer.StartInfo = $si
+      if ($killer.Start()) {
+        try { [void]$killer.StandardOutput.ReadToEndAsync() } catch {}
+        try { [void]$killer.StandardError.ReadToEndAsync() } catch {}
+        [void]$killer.WaitForExit(5000)
+        try { $killer.Dispose() } catch {}
+      }
+    } catch {}
+  }
+  try { if (-not $Process.HasExited) { $Process.Kill() } } catch {}
+  try { [void]$Process.WaitForExit(3000) } catch {}
+}
+
+function Get-UiLastLine([string[]]$StdErr = @(), [string[]]$StdOut = @()) {
+  $all = @()
+  if ($StdErr) { $all += @($StdErr) }
+  if ($StdOut) { $all += @($StdOut) }
+  for ($i = $all.Count - 1; $i -ge 0; $i--) {
+    $t = ([string]$all[$i]).Trim()
+    if ($t) { return $t }
+  }
+  return ''
+}
+
+function Invoke-UiProcess {
+  param(
+    [string]$FilePath,
+    [string]$Arguments = '',
+    [string]$WorkingDirectory = '',
+    [string]$Label = '',
+    [ValidateSet('tail', 'size')]
+    [string]$DetailMode = 'tail',
+    [string]$SizeFile = '',
+    [long]$TotalBytes = 0,
+    [switch]$AllowCancel,
+    [int]$TimeoutSec = 0
+  )
+  $proc = $null
+  $outTask = $null
+  $errTask = $null
+  $outLines = New-Object System.Collections.Generic.List[string]
+  $errLines = New-Object System.Collections.Generic.List[string]
+  $cancelled = $false
+  $timedOut = $false
+  $exitCode = -1
+  try {
+    $si = New-Object System.Diagnostics.ProcessStartInfo
+    $si.FileName = $FilePath
+    $si.Arguments = $Arguments
+    $si.UseShellExecute = $false
+    $si.CreateNoWindow = $true
+    $si.RedirectStandardOutput = $true
+    $si.RedirectStandardError = $true
+    if ($WorkingDirectory) { $si.WorkingDirectory = $WorkingDirectory }
+    try {
+      $si.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+      $si.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
+    } catch {}
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $si
+    if (-not $proc.Start()) {
+      return @{ ExitCode = -1; StdOut = [string[]]@(); StdErr = [string[]]@('could not start process'); Cancelled = $false; TimedOut = $false }
+    }
+    $outTask = $proc.StandardOutput.ReadLineAsync()
+    $errTask = $proc.StandardError.ReadLineAsync()
+
+    if (-not $script:UiCanAnimate -and $Label) {
+      Write-Host ("  > " + $Label) -ForegroundColor Cyan
+    }
+
+    $started = Get-Date
+    $frames = @('|', '/', '-', '\')
+    $tick = 0
+    $exitSeenAt = $null
+    while ($true) {
+      while ($outTask -and $outTask.IsCompleted) {
+        $line = $null
+        try { $line = $outTask.Result } catch { $line = $null }
+        if ($null -eq $line) { $outTask = $null; break }
+        [void]$outLines.Add([string]$line)
+        try { $outTask = $proc.StandardOutput.ReadLineAsync() } catch { $outTask = $null; break }
+      }
+      while ($errTask -and $errTask.IsCompleted) {
+        $line = $null
+        try { $line = $errTask.Result } catch { $line = $null }
+        if ($null -eq $line) { $errTask = $null; break }
+        [void]$errLines.Add([string]$line)
+        try { $errTask = $proc.StandardError.ReadLineAsync() } catch { $errTask = $null; break }
+      }
+
+      $exited = $false
+      try { $proc.Refresh(); $exited = $proc.HasExited } catch { $exited = $true }
+      if ($exited -and (-not $outTask) -and (-not $errTask)) { break }
+      if ($exited) {
+        if (-not $exitSeenAt) { $exitSeenAt = Get-Date }
+        elseif (((Get-Date) - $exitSeenAt).TotalSeconds -gt 3) { break }
+      }
+
+      $elapsed = [int]((Get-Date) - $started).TotalSeconds
+      if ($AllowCancel -and (Test-UiCancelKey)) { $cancelled = $true; break }
+      if ($TimeoutSec -gt 0 -and $elapsed -ge $TimeoutSec) { $timedOut = $true; break }
+
+      if ($script:UiCanAnimate) {
+        $detail = ''
+        if ($DetailMode -eq 'size' -and $SizeFile) {
+          $bytes = 0
+          try {
+            if (Test-Path -LiteralPath $SizeFile -PathType Leaf) { $bytes = (Get-Item -LiteralPath $SizeFile).Length }
+          } catch {}
+          $sizeText = Format-UiSize $bytes
+          if ($TotalBytes -gt 0) {
+            $pct = [int][Math]::Min(100, [Math]::Floor(($bytes * 100) / $TotalBytes))
+            $width = 18
+            $filled = [int][Math]::Round(($pct * $width) / 100)
+            if ($filled -gt $width) { $filled = $width }
+            $bar = ('#' * $filled) + ('.' * ($width - $filled))
+            $detail = "[$bar] $pct%  $sizeText"
+          } else {
+            $detail = $sizeText
+          }
+        } elseif ($outLines.Count -gt 0 -or $errLines.Count -gt 0) {
+          $raw = ''
+          if ($outLines.Count -gt 0) { $raw = $outLines[$outLines.Count - 1] }
+          if (-not $raw -and $errLines.Count -gt 0) { $raw = $errLines[$errLines.Count - 1] }
+          $detail = Format-UiDetail $raw
+        }
+        $msg = $Label
+        if ($elapsed -ge 1) { $msg += "  ($($elapsed)s)" }
+        if ($detail) { $msg += "  -  $detail" }
+        Write-UiSpinner $frames[$tick % 4] $msg
+      }
+      $tick++
+      Start-Sleep -Milliseconds 100
+    }
+
+    if ($cancelled -or $timedOut) {
+      Stop-ProcessTree $proc
+      $drainEnd = (Get-Date).AddSeconds(2)
+      while ((($outTask) -or ($errTask)) -and ((Get-Date) -lt $drainEnd)) {
+        $progressed = $false
+        while ($outTask -and $outTask.IsCompleted) {
+          $line = $null
+          try { $line = $outTask.Result } catch { $line = $null }
+          if ($null -eq $line) { $outTask = $null; break }
+          [void]$outLines.Add([string]$line)
+          try { $outTask = $proc.StandardOutput.ReadLineAsync() } catch { $outTask = $null; break }
+          $progressed = $true
+        }
+        while ($errTask -and $errTask.IsCompleted) {
+          $line = $null
+          try { $line = $errTask.Result } catch { $line = $null }
+          if ($null -eq $line) { $errTask = $null; break }
+          [void]$errLines.Add([string]$line)
+          try { $errTask = $proc.StandardError.ReadLineAsync() } catch { $errTask = $null; break }
+          $progressed = $true
+        }
+        if (-not $progressed) { Start-Sleep -Milliseconds 25 }
+      }
+    } else {
+      try { [void]$proc.WaitForExit(3000) } catch {}
+      try { $proc.Refresh(); $exitCode = [int]$proc.ExitCode } catch { $exitCode = -1 }
+    }
+    Clear-UiSpinner
+    return @{
+      ExitCode = $exitCode
+      StdOut = [string[]]$outLines.ToArray()
+      StdErr = [string[]]$errLines.ToArray()
+      Cancelled = [bool]$cancelled
+      TimedOut = [bool]$timedOut
+    }
+  } catch {
+    Clear-UiSpinner
+    return @{
+      ExitCode = -1
+      StdOut = [string[]]@()
+      StdErr = [string[]]@($_.Exception.Message)
+      Cancelled = $false
+      TimedOut = $false
+    }
+  } finally {
+    Clear-UiSpinner
+    if ($proc) {
+      try { if (-not $proc.HasExited) { Stop-ProcessTree $proc } } catch {}
+      try { $proc.Dispose() } catch {}
+    }
+  }
+}
+
+function Show-UpgradeHeader([string]$RemoteSha, [string]$Branch) {
+  Write-Host ''
+  Write-UiBoxTop
+  Write-UiBoxTitle 'UPGRADING TWISTCLIP' 'Cyan'
+  Write-UiBoxBottom
+  Write-Field 'Target' ("build {0}  ({1})" -f (Get-ShortSha $RemoteSha), $Branch) 'White'
+  Write-Field 'Note' 'keep this window open while it upgrades' 'DarkGray'
+  Write-Host ''
+}
+
 function Get-PythonVersion([string]$Exe) {
   if (-not $Exe -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return '' }
   try {
@@ -674,20 +979,31 @@ function Update-TwistClipViaZip {
   $swapped = $false
   try {
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-    Step "Downloading TwistClip update ($(Get-ShortSha $RemoteSha))"
+    $shortSha = Get-ShortSha $RemoteSha
+    $downloadLabel = "Downloading update (build $shortSha)"
     if ($archiveUrl) {
       $url = $archiveUrl
     } else {
       $url = "https://codeload.github.com/$($info.Owner)/$($info.Name)/zip/refs/heads/$($Source.Branch)"
     }
+    $totalBytes = [long]0
+    if ($script:UiCanAnimate) {
+      try {
+        $head = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
+        $lenHeader = [string]$head.Headers['Content-Length']
+        if ($lenHeader) { [void][long]::TryParse($lenHeader, [ref]$totalBytes) }
+      } catch {}
+    }
     $downloaded = $false
     $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
     if ($curl -and $curl.Source) {
-      & curl.exe -L --fail --retry 2 --silent --show-error --max-time 180 -o $zipFile $url
-      if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $zipFile -PathType Leaf)) { $downloaded = $true }
+      $curlArgs = Join-Args @('-L', '--fail', '--retry', '2', '--silent', '--show-error', '--max-time', '180', '-o', $zipFile, $url)
+      $dl = Invoke-UiProcess -FilePath $curl.Source -Arguments $curlArgs -WorkingDirectory $Root -Label $downloadLabel -DetailMode 'size' -SizeFile $zipFile -TotalBytes $totalBytes
+      if ($dl.ExitCode -eq 0 -and (Test-Path -LiteralPath $zipFile -PathType Leaf)) { $downloaded = $true }
     }
     if (-not $downloaded) {
       try {
+        Step "Downloading update with Windows fallback"
         Invoke-WebRequest -Uri $url -OutFile $zipFile -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
         $downloaded = (Test-Path -LiteralPath $zipFile -PathType Leaf)
       } catch {}
@@ -696,7 +1012,9 @@ function Update-TwistClipViaZip {
       Warn "Could not download the update (the GitHub repo may be private). Starting the current version."
       return $false
     }
+    Ok ("Downloaded update archive ({0})" -f (Format-UiSize (Get-Item -LiteralPath $zipFile).Length))
 
+    Step "Unpacking update files"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $extract)
     $srcRoot = $null
@@ -712,6 +1030,7 @@ function Update-TwistClipViaZip {
       Warn "The downloaded update did not look like TwistClip. Starting the current version."
       return $false
     }
+    Ok "Update package verified"
 
     # Remove leftovers from an interrupted earlier update.
     foreach ($p in @($newApps, $oldApps, $newPkg, $oldPkg)) {
@@ -727,6 +1046,7 @@ function Update-TwistClipViaZip {
       return $false
     }
 
+    Step "Installing the new version"
     $movedApps = $false
     $movedPkg = $false
     try {
@@ -817,12 +1137,13 @@ function Update-TwistClip {
     $localLabel = 'unknown'
     if ($local) { $localLabel = 'build ' + (Get-ShortSha $local) }
     Write-Host ''
-    Write-Rule '=' 'Yellow'
-    Write-Host '   UPDATE AVAILABLE' -ForegroundColor Yellow
-    Write-Host ''
+    Write-UiBoxTop 'Yellow'
+    Write-UiBoxTitle 'UPDATE AVAILABLE' 'Yellow'
+    Write-UiBoxBottom 'Yellow'
     Write-Field 'Installed' $localLabel 'Gray'
-    Write-Field 'Available' ('build ' + (Get-ShortSha $remote)) 'White'
-    Write-Rule '=' 'Yellow'
+    Write-Field 'Available' ('build ' + (Get-ShortSha $remote) + '  (' + $source.Branch + ')') 'White'
+    Write-Field 'Your data' 'projects, settings and keys stay untouched' 'DarkGray'
+    Write-Host ''
     $answer = ''
     Write-Host -NoNewline '  Install the new version now? [Y/n] '
     try {
@@ -833,10 +1154,13 @@ function Update-TwistClip {
     $choice = ([string]$answer).Trim().ToLowerInvariant()
     if ($choice -and @('y', 'yes') -notcontains $choice) {
       Warn "Update skipped. Starting the current version."
+      Say "    You can install it next time you open TWISTCLIP." 'DarkGray'
       return $false
     }
     Write-Host ''
   }
+
+  Show-UpgradeHeader $remote $source.Branch
 
   $gitExe = Get-GitPath
   if ($gitExe -and (Test-Path -LiteralPath (Join-Path $Root '.git'))) {
@@ -846,11 +1170,11 @@ function Update-TwistClip {
       Warn "This folder has local code changes; skipping the automatic update."
       return $false
     }
-    Step "Updating TwistClip to $(Get-ShortSha $remote)"
     $line = Join-Args @('pull', '--ff-only', 'origin', $source.Branch)
-    $pull = Invoke-CaptureProcess -FilePath $gitExe -Arguments $line -TimeoutMs 180000 -WorkingDirectory $Root
+    $pull = Invoke-UiProcess -FilePath $gitExe -Arguments $line -WorkingDirectory $Root -Label "Pulling the latest changes from origin/$($source.Branch)" -TimeoutSec 180
     if ($pull.ExitCode -ne 0) {
-      $detail = (($pull.StdErr + ' ' + $pull.StdOut).Trim() -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 1)
+      $detail = Get-UiLastLine -StdErr $pull.StdErr -StdOut $pull.StdOut
+      if (-not $detail) { $detail = 'git pull failed' }
       Warn "Automatic update failed: $detail. Starting the current version."
       return $false
     }
@@ -867,7 +1191,11 @@ function Show-UpdateNotice {
     $source = Get-UpdateSource
     $remote = Get-RemoteSha $source
     if ($remote -and (Test-RemoteIsNewer $remote)) {
-      Warn "A newer version of TwistClip is available. Close the running TWISTCLIP window, then double-click Start-TwistClip.bat again to install it."
+      Write-Host ''
+      Write-UiBoxTop 'Yellow'
+      Write-UiBoxTitle 'UPDATE AVAILABLE' 'Yellow'
+      Write-UiBoxBottom 'Yellow'
+      Warn "A newer version of TwistClip is available. Close the running TWISTCLIP window, then double-click Start-TwistClip.bat again to upgrade."
     }
   } catch {}
 }
@@ -1039,35 +1367,57 @@ function Invoke-Main {
     & $venvPy -c "import clipsai" 2>$null
     if ($LASTEXITCODE -eq 0) { $clipsaiOk = $true }
   } catch {}
+  $clipsaiLabel = ''
   if (-not $clipsaiOk) {
-    Step "Installing ClipsAI (optional, may take a few minutes)"
-    $clipsaiLog = Join-Path $env:TEMP ("twistclip-clipsai-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + ".log")
+    Write-Host ''
+    Write-UiBoxTop 'Cyan'
+    Write-UiBoxTitle 'CLIPSAI  -  optional smart clip finder' 'Cyan'
+    Write-UiBoxBottom 'Cyan'
+    Say "    Adds AI topic-shift clip detection. The first install downloads extra packages." 'Gray'
+    Say "    Press C to cancel and install it later - TWISTCLIP still works without it." 'DarkGray'
+    Say ""
+    $clipsaiArgs = Join-Args @('-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--timeout', '300', '--retries', '5', 'clipsai>=0.2')
     $oldPref3 = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $clipsaiCode = 1
+    $clipsaiCancelled = $false
+    $clipsaiStdOut = [string[]]@()
+    $clipsaiStdErr = [string[]]@()
     for ($attempt = 1; $attempt -le 2; $attempt++) {
-      try {
-        & $venvPy -m pip install --disable-pip-version-check --no-input --timeout 300 --retries 5 "clipsai>=0.2" *> $clipsaiLog
-        $clipsaiCode = $LASTEXITCODE
-      } catch {
-        $clipsaiCode = 1
-        try { Add-Content -LiteralPath $clipsaiLog -Value $_.Exception.Message } catch {}
-      }
+      $label = 'Installing ClipsAI... first install can take a few minutes'
+      if ($attempt -gt 1) { $label = 'Retrying ClipsAI install (attempt 2 of 2)...' }
+      $res = Invoke-UiProcess -FilePath $venvPy -Arguments $clipsaiArgs -WorkingDirectory $Root -Label $label -AllowCancel
+      $clipsaiCode = [int]$res.ExitCode
+      $clipsaiStdOut = [string[]]@($res.StdOut)
+      $clipsaiStdErr = [string[]]@($res.StdErr)
+      if ($res.Cancelled) { $clipsaiCancelled = $true; break }
       if ($clipsaiCode -eq 0) { break }
-      if ($attempt -lt 2) { Start-Sleep -Seconds 5 }
+      if ($attempt -lt 2) {
+        Clear-UiSpinner
+        Warn "ClipsAI install attempt $attempt failed. Retrying in 5 seconds... (press C to cancel)"
+        if (Wait-UiCancel 5) { $clipsaiCancelled = $true; break }
+      }
     }
     $ErrorActionPreference = $oldPref3
-    if ($clipsaiCode -eq 0) {
+    if ($clipsaiCancelled) {
+      Clear-UiSpinner
+      Warn "ClipsAI install cancelled. Using the heuristic scorer for now."
+      Say "    Install it later by starting TWISTCLIP again and letting ClipsAI finish." 'DarkGray'
+      $clipsaiLabel = 'skipped - install later'
+    } elseif ($clipsaiCode -eq 0) {
       Ok "ClipsAI installed"
+      $clipsaiLabel = 'installed'
     } else {
       Warn "ClipsAI could not be installed; the heuristic scorer will be used."
-      if (Test-Path -LiteralPath $clipsaiLog) {
-        Get-Content -LiteralPath $clipsaiLog -Tail 6 -ErrorAction SilentlyContinue | ForEach-Object { Say "    $_" 'DarkGray' }
-      }
+      $diag = @()
+      if ($clipsaiStdErr) { $diag += @($clipsaiStdErr | Where-Object { ([string]$_).Trim().Length -gt 0 }) }
+      if ($clipsaiStdOut) { $diag += @($clipsaiStdOut | Where-Object { ([string]$_).Trim().Length -gt 0 }) }
+      foreach ($line in ($diag | Select-Object -Last 6)) { Say ("    " + ([string]$line).TrimEnd()) 'DarkGray' }
+      $clipsaiLabel = 'not installed - heuristic scorer'
     }
-    Remove-Item -LiteralPath $clipsaiLog -Force -ErrorAction SilentlyContinue
   } else {
     Ok "ClipsAI is ready"
+    $clipsaiLabel = 'ready'
   }
 
   # ---- 5. ffmpeg / ffprobe ------------------------------------------------ #
@@ -1104,6 +1454,7 @@ function Invoke-Main {
   Write-Field 'URL' $url 'Cyan'
   if ($pyLabel) { Write-Field 'Python' $pyLabel 'White' }
   if ($packagesLabel) { Write-Field 'Packages' $packagesLabel 'White' }
+  if ($clipsaiLabel) { Write-Field 'ClipsAI' $clipsaiLabel 'White' }
   if ($ffLabel) { Write-Field 'ffmpeg' $ffLabel 'White' }
   Write-Field 'Data' (Get-DataDir) 'Gray'
   Write-Rule '=' 'DarkCyan'
@@ -1123,6 +1474,8 @@ function Invoke-Main {
   }
   return 0
 }
+
+if ($env:TWISTCLIP_LAUNCHER_LIB_ONLY -eq '1') { return }
 
 try {
   $result = Invoke-Main

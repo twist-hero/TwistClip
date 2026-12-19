@@ -36,9 +36,11 @@ Double-click **`Make-Share-Zip.bat`**. It builds a clean zip in `dist\` (for exa
    status, then starts the web app and opens `http://localhost:8080/` in the default browser.
 
 Keep the Command Prompt window open while using the app; press `Ctrl+C` or close it to stop the server.
-Later runs skip the installs and start in a few seconds. Each person still enters their own AI keys (for
-example the Pollinations key for faceless videos) under **Settings → AI setup**; keys are never shared. They
-live in `%LOCALAPPDATA%\TWISTCLIP`, and updates never touch them.
+Later runs skip the installs and start in a few seconds. On first run the launcher also offers the
+optional ClipsAI scorer with a live loading line; press **C** while it installs to cancel and install
+it later. Each person still enters their own AI keys (for example the Pollinations key for faceless
+videos) under **Settings → AI setup**; keys are never shared. They live in `%LOCALAPPDATA%\TWISTCLIP`,
+and updates never touch them.
 
 ### Send updates to friends automatically
 

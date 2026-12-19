@@ -23,6 +23,8 @@ WINDOWS
    - Python 3.12, only if no Python 3.11+ is found on the PC
    - TWISTCLIP's Python packages inside a local .venv folder
    - ffmpeg and ffprobe, downloaded automatically if they are missing
+   - ClipsAI (optional smart clip finder), with a live loading line:
+     press C while it installs to cancel it and let it install next time.
 
    Wait for the TWISTCLIP PRO startup banner, then the app opens in your
    browser at http://localhost:8080 (or the next free port, for example
@@ -73,8 +75,9 @@ WINDOWS
 
 6. Updates
    Close TWISTCLIP's Command Prompt window and run Start-TwistClip.bat again.
-   The launcher checks GitHub for a newer version and installs it
-   automatically before starting. Your projects, settings and keys live in
+   The launcher checks GitHub for a newer version, shows an UPDATE AVAILABLE
+   panel and asks before upgrading. You will see progress while it downloads
+   and installs the new version. Your projects, settings and keys live in
    %LOCALAPPDATA%\TWISTCLIP and are not touched by updates.
 
 TROUBLESHOOTING
