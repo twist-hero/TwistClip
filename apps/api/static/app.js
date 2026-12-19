@@ -7071,11 +7071,87 @@ function stopSpeechPoll() {
 
 
 
-function speechLogTail(st) {
+function speechLogLines(st) {
 
-  const lines = (st.log || []).filter((line) => String(line || "").trim().length);
+  return (st.log || [])
 
-  return lines.slice(-8);
+    .map((line) => String(line || "").replace(/\r/g, " ").trim())
+
+    .filter(Boolean);
+
+}
+
+
+
+function speechInstallPhase(logText) {
+
+  const text = logText.toLowerCase();
+
+  if (/successfully installed/.test(text)) return 3;
+
+  if (/installing collected|building wheel|building wheels|created wheel|preparing metadata|running setup\.py/.test(text)) return 2;
+
+  if (/collecting |downloading|using cached|fetching|looking in indexes/.test(text)) return 1;
+
+  return 0;
+
+}
+
+
+
+function speechInstallerMarkup(startedAt) {
+
+  return `<div class="ai-installer" role="status" aria-live="polite">
+
+    <div class="ai-inst-head">
+
+      <span class="ai-inst-orb">${ic("download", 18)}</span>
+
+      <div class="ai-inst-title">
+
+        <span class="ai-inst-kicker"><i></i>One-time setup</span>
+
+        <b>Setting up local speech</b>
+
+        <span class="ai-inst-sub">Installing faster-whisper on this computer. You can keep using the app.</span>
+
+      </div>
+
+      <div class="ai-inst-clock">
+
+        <span class="elapsed" data-elapsed-start="${startedAt}">0s</span>
+
+        <small>elapsed</small>
+
+      </div>
+
+    </div>
+
+    <div class="ai-inst-progress" role="progressbar" aria-label="Local speech setup progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="14"><i style="width:14%"></i></div>
+
+    <ol class="ai-inst-steps">
+
+      <li data-inst-step="0" data-state="active"><span class="ai-inst-dot"></span>Prepare</li>
+
+      <li data-inst-step="1" data-state="pending"><span class="ai-inst-dot"></span>Download</li>
+
+      <li data-inst-step="2" data-state="pending"><span class="ai-inst-dot"></span>Install</li>
+
+      <li data-inst-step="3" data-state="pending"><span class="ai-inst-dot"></span>Verify</li>
+
+    </ol>
+
+    <div class="ai-inst-now"><span class="ai-inst-now-tag">Now</span><code class="ai-inst-line">Starting installer...</code></div>
+
+    <details class="ai-inst-details">
+
+      <summary><span>Installer output</span><span class="ai-inst-lines">0 lines</span></summary>
+
+      <pre class="ai-inst-log"></pre>
+
+    </details>
+
+  </div>`;
 
 }
 
@@ -7089,11 +7165,23 @@ function paintSpeechInstall(st) {
 
   const buttons = Array.from(document.querySelectorAll('[data-action="speech-install"]'));
 
-  buttons.forEach((b) => b.classList.remove("is-busy"));
+  const rows = Array.from(new Set(buttons.map((b) => b.closest(".keyrow")).filter(Boolean)));
 
-  const lines = speechLogTail(st);
+  box.classList.remove("hint");
 
-  const logText = lines.join("\n");
+  buttons.forEach((b) => {
+
+    b.classList.remove("is-busy");
+
+    b.classList.remove("hidden");
+
+  });
+
+  rows.forEach((row) => row.classList.remove("hidden"));
+
+  const allLines = speechLogLines(st);
+
+  const logText = allLines.slice(-40).join("\n");
 
   if (st.running) {
 
@@ -7101,63 +7189,81 @@ function paintSpeechInstall(st) {
 
       b.disabled = true;
 
-      if (b.dataset.speechPhase !== "running") {
+      b.classList.add("hidden");
 
-        b.innerHTML = `<span class="spinner"></span> Installing faster-whisper...`;
-
-        b.dataset.speechPhase = "running";
-
-      }
+      b.dataset.speechPhase = "running";
 
     });
 
+    rows.forEach((row) => row.classList.add("hidden"));
+
     const startedAt = st.started_at || Date.now();
 
-    let stage = box.querySelector(".ai-install-stage");
+    let stage = box.querySelector(".ai-installer");
 
     if (!stage) {
 
-      box.innerHTML = `<div class="ai-install-stage" role="status" aria-live="polite">
+      box.innerHTML = speechInstallerMarkup(startedAt);
 
-        <div class="ai-install-top">
-
-          <span class="spinner"></span>
-
-          <div class="g">
-
-            <b class="shimmer-text">Installing faster-whisper...</b>
-
-            <span class="hint">This can take a few minutes. You can keep using the app. <span class="elapsed" data-elapsed-start="${startedAt}">0s</span></span>
-
-          </div>
-
-        </div>
-
-        <div class="ai-progress indet"><i></i></div>
-
-        <div class="ai-log" style="display:none"></div>
-
-      </div>`;
-
-      stage = box.querySelector(".ai-install-stage");
+      stage = box.querySelector(".ai-installer");
 
     }
 
-    const elapsedNode = stage?.querySelector("[data-elapsed-start]");
+    const phase = speechInstallPhase(allLines.join("\n"));
+
+    const pct = [14, 38, 68, 92][phase];
+
+    stage.dataset.phase = String(phase);
+
+    const elapsedNode = stage.querySelector("[data-elapsed-start]");
 
     if (elapsedNode) elapsedNode.dataset.elapsedStart = String(startedAt);
 
-    const logNode = stage?.querySelector(".ai-log");
+    const bar = stage.querySelector(".ai-inst-progress");
+
+    if (bar) bar.setAttribute("aria-valuenow", String(pct));
+
+    const fill = stage.querySelector(".ai-inst-progress>i");
+
+    if (fill) fill.style.width = `${pct}%`;
+
+    stage.querySelectorAll("[data-inst-step]").forEach((node) => {
+
+      const idx = Number(node.dataset.instStep);
+
+      node.dataset.state = idx < phase ? "done" : idx === phase ? "active" : "pending";
+
+    });
+
+    const lastLine = allLines.length ? allLines[allLines.length - 1] : "Starting installer...";
+
+    const now = stage.querySelector(".ai-inst-line");
+
+    if (now) {
+
+      if (now.textContent !== lastLine) now.textContent = lastLine;
+
+      now.title = lastLine;
+
+    }
+
+    const logNode = stage.querySelector(".ai-inst-log");
 
     if (logNode) {
 
-      if (logNode.textContent !== logText) logNode.textContent = logText;
+      if (logNode.textContent !== logText) {
 
-      logNode.style.display = logText ? "" : "none";
+        logNode.textContent = logText;
 
-      logNode.scrollTop = logNode.scrollHeight;
+        logNode.scrollTop = logNode.scrollHeight;
+
+      }
 
     }
+
+    const countNode = stage.querySelector(".ai-inst-lines");
+
+    if (countNode) countNode.textContent = `${allLines.length} line${allLines.length === 1 ? "" : "s"}`;
 
     ensureElapsedTicker();
 
@@ -7181,7 +7287,21 @@ function paintSpeechInstall(st) {
 
     });
 
-    box.innerHTML = `<div class="key-status hint ok">${ic("check", 14)}<span>${esc(st.detail || "faster-whisper is installed.")}</span></div>`;
+    const took = st.started_at && st.finished_at ? Math.max(0, Math.round((st.finished_at - st.started_at) / 1000)) : 0;
+
+    box.innerHTML = `<div class="ai-inst-result" role="status" aria-live="polite">
+
+      <span class="ai-inst-result-orb">${ic("check", 16)}</span>
+
+      <div class="ai-inst-result-copy">
+
+        <b>Local speech is ready</b>
+
+        <span class="hint">${esc(st.detail || "faster-whisper is installed on this computer.")}${took ? ` Finished in ${took}s.` : ""}</span>
+
+      </div>
+
+    </div>`;
 
     return;
 
@@ -7203,7 +7323,33 @@ function paintSpeechInstall(st) {
 
     });
 
-    box.innerHTML = `<div class="alert ai-fail">${ic("close", 14)}<div><b>${esc(st.detail || "Installing faster-whisper failed.")}</b>${logText ? `<pre class="ai-log">${esc(logText)}</pre>` : ""}</div></div>`;
+    box.innerHTML = `<div class="ai-installer ai-failed" role="alert">
+
+      <div class="ai-inst-head">
+
+        <span class="ai-inst-orb fail">${ic("close", 17)}</span>
+
+        <div class="ai-inst-title">
+
+          <span class="ai-inst-kicker fail"><i></i>Setup failed</span>
+
+          <b>Local speech was not installed</b>
+
+          <span class="ai-inst-sub">${esc(st.detail || "Installing faster-whisper failed.")}</span>
+
+        </div>
+
+      </div>
+
+      ${logText ? `<details class="ai-inst-details" open>
+
+        <summary><span>Installer output</span><span class="ai-inst-lines">${allLines.length} line${allLines.length === 1 ? "" : "s"}</span></summary>
+
+        <pre class="ai-inst-log">${esc(logText)}</pre>
+
+      </details>` : ""}
+
+    </div>`;
 
     return;
 
@@ -7290,8 +7436,6 @@ async function installSpeech() {
     paintSpeechInstall(snap);
 
     if (snap.running) {
-
-      toast("Installing faster-whisper...");
 
       startSpeechPoll();
 
