@@ -276,6 +276,45 @@ def test_launcher_ui_process_run_and_cancel(tmp_path):
     assert "CANCEL_RESULT=True EXIT=-1 FAST=True" in proc.stdout
 
 
+def test_launcher_console_panel_helpers(tmp_path):
+    powershell = _powershell()
+    if os.name != "nt" or not powershell:
+        pytest.skip("needs Windows PowerShell")
+
+    ps1 = ROOT / "scripts" / "start.ps1"
+    helper = tmp_path / "panel_helper.ps1"
+    helper.write_text(
+        "$env:TWISTCLIP_LAUNCHER_LIB_ONLY = '1'\n"
+        f". '{str(ps1).replace(chr(39), chr(39) * 2)}'\n"
+        "$s0 = Get-UiPipStage @()\n"
+        "$s1 = Get-UiPipStage @('Collecting faster-whisper', 'Looking in indexes: https://pypi.org/simple')\n"
+        "$s2 = Get-UiPipStage @('Collecting x', 'Installing collected packages: x')\n"
+        "$s3 = Get-UiPipStage @('Successfully installed x')\n"
+        "Write-Output ('STAGES=' + $s0 + ',' + $s1 + ',' + $s2 + ',' + $s3)\n"
+        "$b1 = (New-UiBarSegments -Percent 50 -BarWidth 10 -Tick 0 | ForEach-Object { $_.Text }) -join ''\n"
+        "$b2 = (New-UiBarSegments -Percent -1 -BarWidth 10 -Tick 3 | ForEach-Object { $_.Text }) -join ''\n"
+        "$b3 = (New-UiBarSegments -Percent 100 -BarWidth 10 -Tick 0 | ForEach-Object { $_.Text }) -join ''\n"
+        "Write-Output ('BARS=' + $b1 + '|' + $b2 + '|' + $b3)\n"
+        "Write-Output ('LIMIT=' + (Limit-UiText ('abc' + [char]9 + 'def') 5))\n",
+        encoding="ascii",
+    )
+    proc = subprocess.run(
+        [powershell, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert "STAGES=0,1,2,3" in proc.stdout
+    bars_line = next(line for line in proc.stdout.splitlines() if line.startswith("BARS="))
+    parts = bars_line[len("BARS="):].split("|")
+    assert parts[0] == "[#####>....]"
+    assert "[##########]" == parts[2]
+    assert len(parts[1]) == 12
+    assert "====>" in parts[1]
+    assert "LIMIT=ab..." in proc.stdout
+
+
 def test_make_share_zip_and_update_source_files():
     bat = ROOT / "Make-Share-Zip.bat"
     ps1 = ROOT / "scripts" / "make-share-zip.ps1"

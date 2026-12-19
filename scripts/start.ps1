@@ -106,8 +106,22 @@ $script:UiCanAnimate = $true
 $script:UiCanReadKeys = $true
 try { $script:UiCanAnimate = -not [Console]::IsOutputRedirected } catch { $script:UiCanAnimate = $false }
 try { $script:UiCanReadKeys = -not [Console]::IsInputRedirected } catch { $script:UiCanReadKeys = $false }
+$script:UiCanPosition = $false
+if ($script:UiCanAnimate) {
+  try {
+    if (-not [Console]::IsOutputRedirected) {
+      $null = [Console]::CursorTop
+      $script:UiCanPosition = $true
+    }
+  } catch { $script:UiCanPosition = $false }
+}
 $script:UiSpinnerActive = $false
 $script:UiSpinnerLen = 0
+$script:UiPanelActive = $false
+$script:UiPanelTop = -1
+$script:UiPanelRows = 5
+$script:UiPanelLineWidth = 0
+$script:UiPanelContentWidth = 0
 
 function Write-UiBoxTop([string]$Color = 'DarkCyan') {
   Write-Host ('  +' + ('-' * 68) + '+') -ForegroundColor $Color
@@ -123,8 +137,282 @@ function Write-UiBoxBottom([string]$Color = 'DarkCyan') {
   Write-Host ('  +' + ('-' * 68) + '+') -ForegroundColor $Color
 }
 
-function Write-UiSpinner([string]$Frame, [string]$Message) {
+function Get-UiConsoleWidth {
+  $w = 100
+  try {
+    $cw = [int][Console]::WindowWidth
+    if ($cw -gt 0) { $w = $cw }
+  } catch {}
+  return $w
+}
+
+function Format-UiElapsed([int]$Seconds) {
+  if ($Seconds -lt 0) { $Seconds = 0 }
+  $m = [int][Math]::Floor($Seconds / 60)
+  $s = $Seconds % 60
+  return ('{0:00}:{1:00}' -f $m, $s)
+}
+
+function Limit-UiText([string]$Text, [int]$Max) {
+  if ($Max -le 0) { return '' }
+  $t = Format-UiDetail $Text
+  if ($t.Length -le $Max) { return $t }
+  if ($Max -le 3) { return $t.Substring(0, $Max) }
+  return ($t.Substring(0, $Max - 3) + '...')
+}
+
+function Write-UiSegments {
+  param([object[]]$Segments, [switch]$NoNewline)
+  foreach ($seg in $Segments) {
+    $text = [string]$seg.Text
+    if ($text.Length -eq 0) { continue }
+    if ($seg.Color) {
+      Write-Host -NoNewline $text -ForegroundColor $seg.Color
+    } else {
+      Write-Host -NoNewline $text
+    }
+  }
+  if (-not $NoNewline) { Write-Host '' }
+}
+
+function New-UiBoxedRow {
+  param([object[]]$Content, [int]$ContentWidth)
+  $out = @()
+  $out += @{ Text = '  | '; Color = 'DarkGray' }
+  $used = 0
+  foreach ($seg in $Content) {
+    if ($used -ge $ContentWidth) { break }
+    $text = [string]$seg.Text
+    if ($text.Length -eq 0) { continue }
+    $allow = $ContentWidth - $used
+    if ($text.Length -gt $allow) { $text = $text.Substring(0, $allow) }
+    $out += @{ Text = $text; Color = $seg.Color }
+    $used += $text.Length
+  }
+  if ($used -lt $ContentWidth) {
+    $out += @{ Text = (' ' * ($ContentWidth - $used)); Color = $null }
+  }
+  $out += @{ Text = ' |'; Color = 'DarkGray' }
+  return $out
+}
+
+function New-UiBarSegments {
+  param([int]$Percent, [int]$BarWidth, [int]$Tick)
+  if ($BarWidth -lt 4) { $BarWidth = 4 }
+  $segs = @()
+  $segs += @{ Text = '['; Color = 'DarkGray' }
+  $chars = @()
+  $colors = @()
+  for ($i = 0; $i -lt $BarWidth; $i++) {
+    $chars += '.'
+    $colors += 'DarkGray'
+  }
+  if ($Percent -ge 0) {
+    $p = [int][Math]::Max(0, [Math]::Min(100, $Percent))
+    $filled = [int][Math]::Floor(($p * $BarWidth) / 100)
+    if ($filled -gt $BarWidth) { $filled = $BarWidth }
+    for ($i = 0; $i -lt $filled; $i++) {
+      $chars[$i] = '#'
+      $colors[$i] = 'Cyan'
+    }
+    if ($filled -lt $BarWidth) {
+      $chars[$filled] = '>'
+      $colors[$filled] = 'White'
+    }
+  } else {
+    $span = 5
+    if ($span -gt $BarWidth) { $span = $BarWidth }
+    $travel = $BarWidth - $span
+    $pos = 0
+    if ($travel -gt 0) {
+      $cycle = $travel * 2
+      $pos = $Tick % $cycle
+      if ($pos -gt $travel) { $pos = $cycle - $pos }
+    }
+    for ($i = 0; $i -lt $span; $i++) {
+      $idx = $pos + $i
+      if ($idx -ge 0 -and $idx -lt $BarWidth) {
+        if ($i -eq ($span - 1)) {
+          $chars[$idx] = '>'
+          $colors[$idx] = 'White'
+        } else {
+          $chars[$idx] = '='
+          $colors[$idx] = 'Cyan'
+        }
+      }
+    }
+  }
+  $run = ''
+  $runColor = ''
+  for ($i = 0; $i -lt $BarWidth; $i++) {
+    if ($run.Length -gt 0 -and $colors[$i] -ne $runColor) {
+      $segs += @{ Text = $run; Color = $runColor }
+      $run = ''
+    }
+    $run += [string]$chars[$i]
+    $runColor = $colors[$i]
+  }
+  if ($run.Length -gt 0) { $segs += @{ Text = $run; Color = $runColor } }
+  $segs += @{ Text = ']'; Color = 'DarkGray' }
+  return $segs
+}
+
+function Get-UiPipStage([string[]]$Lines) {
+  $phase = 0
+  if (-not $Lines) { return 0 }
+  foreach ($line in $Lines) {
+    $t = ([string]$line).ToLowerInvariant()
+    if (-not $t) { continue }
+    if ($t -match 'successfully installed') {
+      $phase = 3
+    } elseif ($t -match 'installing collected packages|building wheel|building wheels|created wheel|preparing metadata|running setup\.py') {
+      if ($phase -lt 2) { $phase = 2 }
+    } elseif ($t -match 'collecting |downloading |using cached|looking in indexes|obtaining |requirement already satisfied|fetching|saved ') {
+      if ($phase -lt 1) { $phase = 1 }
+    }
+  }
+  return $phase
+}
+
+function Write-UiSpinner {
+  param(
+    [string]$Frame,
+    [string]$Message,
+    [string]$Title = '',
+    [int]$Elapsed = -1,
+    [int]$Percent = -1,
+    [int]$Tick = 0,
+    [string[]]$Stages = @(),
+    [int]$StageIndex = -1,
+    [string]$Detail = '',
+    [switch]$AllowCancel
+  )
   if (-not $script:UiCanAnimate) { return }
+  if ($script:UiCanPosition -and $Title) {
+    $panelDone = $false
+    try {
+      $inner = 92
+      $contentWidth = 90
+      $lineWidth = 96
+      if ($script:UiPanelActive) {
+        $lineWidth = [int]$script:UiPanelLineWidth
+        $contentWidth = [int]$script:UiPanelContentWidth
+        $inner = $lineWidth - 4
+      } else {
+        $cw = Get-UiConsoleWidth
+        if ($cw -lt 100) { $inner = $cw - 6 }
+        if ($inner -lt 4) { $inner = 4 }
+        $contentWidth = $inner - 2
+        if ($contentWidth -lt 2) { $contentWidth = 2 }
+        $lineWidth = $inner + 4
+      }
+
+      $detailText = Limit-UiText $Detail $contentWidth
+      if (-not $detailText) { $detailText = 'Working...' }
+      $detailSegs = @()
+      $detailSegs += @{ Text = ' '; Color = $null }
+      $detailSegs += @{ Text = $detailText; Color = 'Gray' }
+
+      $stepSegs = @()
+      $stepSegs += @{ Text = ' '; Color = $null }
+      if ($Stages -and $Stages.Count -gt 0 -and $StageIndex -ge 0) {
+        for ($i = 0; $i -lt $Stages.Count; $i++) {
+          $name = Limit-UiText $Stages[$i] 18
+          if (-not $name) { continue }
+          if ($i -gt 0) { $stepSegs += @{ Text = '  '; Color = $null } }
+          if ($StageIndex -gt $i) {
+            $stepSegs += @{ Text = '[x] '; Color = 'DarkGray' }
+            $stepSegs += @{ Text = $name; Color = 'Gray' }
+          } elseif ($StageIndex -eq $i) {
+            $stepSegs += @{ Text = '[>] '; Color = 'Cyan' }
+            $stepSegs += @{ Text = $name; Color = 'Cyan' }
+          } else {
+            $stepSegs += @{ Text = '[ ] '; Color = 'DarkGray' }
+            $stepSegs += @{ Text = $name; Color = 'DarkGray' }
+          }
+        }
+      } else {
+        $stepSegs += @{ Text = 'Working...'; Color = 'DarkGray' }
+      }
+
+      $barWidth = 24
+      if ($contentWidth -lt 72) { $barWidth = 16 }
+      if ($contentWidth -lt 54) { $barWidth = 10 }
+      if ($contentWidth -lt 38) { $barWidth = 6 }
+      if ($contentWidth -lt 30) { $barWidth = 4 }
+      $pctText = ' -- '
+      if ($Percent -ge 0) { $pctText = ('{0,3}%' -f [int][Math]::Min(100, $Percent)) }
+      $timeText = Format-UiElapsed $Elapsed
+      $rightText = ''
+      if ($AllowCancel) { $rightText = 'C to cancel' }
+      $leftLen = 1 + 1 + 2 + $timeText.Length + 2 + ($barWidth + 2) + 1 + $pctText.Length
+      if (($leftLen + $rightText.Length) -ge $contentWidth) { $rightText = '' }
+      $gap = $contentWidth - $leftLen - $rightText.Length
+      if ($gap -lt 0) { $gap = 0 }
+
+      $statusSegs = @()
+      $statusSegs += @{ Text = ' '; Color = $null }
+      $statusSegs += @{ Text = $Frame; Color = 'Cyan' }
+      $statusSegs += @{ Text = '  '; Color = $null }
+      $statusSegs += @{ Text = $timeText; Color = 'White' }
+      $statusSegs += @{ Text = '  '; Color = $null }
+      $barSegs = New-UiBarSegments -Percent $Percent -BarWidth $barWidth -Tick $Tick
+      foreach ($b in $barSegs) { $statusSegs += $b }
+      $statusSegs += @{ Text = ' '; Color = $null }
+      $statusSegs += @{ Text = $pctText; Color = 'White' }
+      if ($rightText) {
+        $statusSegs += @{ Text = (' ' * $gap); Color = $null }
+        $statusSegs += @{ Text = $rightText; Color = 'DarkGray' }
+      }
+
+      $row1 = New-UiBoxedRow -Content $statusSegs -ContentWidth $contentWidth
+      $row2 = New-UiBoxedRow -Content $stepSegs -ContentWidth $contentWidth
+      $row3 = New-UiBoxedRow -Content $detailSegs -ContentWidth $contentWidth
+
+      if (-not $script:UiPanelActive) {
+        $cleanTitle = Limit-UiText $Title ($inner - 5)
+        $topSegs = @()
+        if ($cleanTitle) {
+          $labelPart = '-- ' + $cleanTitle + ' '
+          $dashCount = $inner - $labelPart.Length
+          if ($dashCount -lt 0) { $dashCount = 0 }
+          $topSegs += @{ Text = '  +-- '; Color = 'DarkGray' }
+          $topSegs += @{ Text = $cleanTitle; Color = 'Cyan' }
+          $topSegs += @{ Text = (' ' + ('-' * $dashCount) + '+'); Color = 'DarkGray' }
+        } else {
+          $topSegs += @{ Text = ('  +' + ('-' * $inner) + '+'); Color = 'DarkGray' }
+        }
+        $bottomSegs = @(@{ Text = ('  +' + ('-' * $inner) + '+'); Color = 'DarkGray' })
+        $script:UiPanelLineWidth = $lineWidth
+        $script:UiPanelContentWidth = $contentWidth
+        Write-UiSegments $topSegs
+        Write-UiSegments $row1
+        Write-UiSegments $row2
+        Write-UiSegments $row3
+        Write-UiSegments $bottomSegs -NoNewline
+        $top = [int][Console]::CursorTop - 4
+        if ($top -lt 0) { $top = 0 }
+        $script:UiPanelTop = $top
+        $script:UiPanelActive = $true
+      } else {
+        $top = [int]$script:UiPanelTop
+        [Console]::SetCursorPosition(0, $top + 1)
+        Write-UiSegments $row1 -NoNewline
+        [Console]::SetCursorPosition(0, $top + 2)
+        Write-UiSegments $row2 -NoNewline
+        [Console]::SetCursorPosition(0, $top + 3)
+        Write-UiSegments $row3 -NoNewline
+      }
+      $panelDone = $true
+    } catch {
+      $script:UiCanPosition = $false
+      $script:UiPanelActive = $false
+    }
+    if ($panelDone) {
+      $script:UiSpinnerActive = $true
+      return
+    }
+  }
   $max = 100
   try {
     $w = [Console]::WindowWidth
@@ -149,13 +437,32 @@ function Write-UiSpinner([string]$Frame, [string]$Message) {
 
 function Clear-UiSpinner {
   if ($script:UiSpinnerActive -and $script:UiCanAnimate) {
-    try {
-      $pad = [Math]::Max(0, [int]$script:UiSpinnerLen)
-      Write-Host ("`r" + (' ' * $pad) + "`r") -NoNewline
-    } catch {}
+    if ($script:UiPanelActive -and $script:UiCanPosition) {
+      try {
+        $blank = ' ' * [Math]::Max(0, [int]$script:UiPanelLineWidth)
+        $top = [int]$script:UiPanelTop
+        for ($i = 0; $i -lt $script:UiPanelRows; $i++) {
+          $row = $top + $i
+          if ($row -ge 0) {
+            [Console]::SetCursorPosition(0, $row)
+            Write-Host -NoNewline $blank
+          }
+        }
+        if ($top -ge 0) { [Console]::SetCursorPosition(0, $top) }
+      } catch {}
+    } elseif ($script:UiSpinnerLen -gt 0) {
+      try {
+        $pad = [Math]::Max(0, [int]$script:UiSpinnerLen)
+        Write-Host ("`r" + (' ' * $pad) + "`r") -NoNewline
+      } catch {}
+    }
   }
   $script:UiSpinnerActive = $false
   $script:UiSpinnerLen = 0
+  $script:UiPanelActive = $false
+  $script:UiPanelTop = -1
+  $script:UiPanelLineWidth = 0
+  $script:UiPanelContentWidth = 0
 }
 
 function Test-UiCancelKey {
@@ -286,6 +593,8 @@ function Invoke-UiProcess {
     $frames = @('|', '/', '-', '\')
     $tick = 0
     $exitSeenAt = $null
+    $isPip = ($Label -match '(?i)clipsai|packages|pip')
+    $lastPct = 0
     while ($true) {
       while ($outTask -and $outTask.IsCompleted) {
         $line = $null
@@ -316,32 +625,83 @@ function Invoke-UiProcess {
 
       if ($script:UiCanAnimate) {
         $detail = ''
+        $stages = @('Start', 'Run', 'Finish')
+        $stageIndex = 0
+        $pct = -1
         if ($DetailMode -eq 'size' -and $SizeFile) {
+          $stages = @('Connect', 'Download', 'Verify')
           $bytes = 0
           try {
-            if (Test-Path -LiteralPath $SizeFile -PathType Leaf) { $bytes = (Get-Item -LiteralPath $SizeFile).Length }
+            if (Test-Path -LiteralPath $SizeFile -PathType Leaf) { $bytes = [long](Get-Item -LiteralPath $SizeFile).Length }
           } catch {}
           $sizeText = Format-UiSize $bytes
           if ($TotalBytes -gt 0) {
-            $pct = [int][Math]::Min(100, [Math]::Floor(($bytes * 100) / $TotalBytes))
-            $width = 18
-            $filled = [int][Math]::Round(($pct * $width) / 100)
-            if ($filled -gt $width) { $filled = $width }
-            $bar = ('#' * $filled) + ('.' * ($width - $filled))
-            $detail = "[$bar] $pct%  $sizeText"
+            $calc = [int][Math]::Floor(($bytes * 100) / $TotalBytes)
+            if ($calc -gt 100) { $calc = 100 }
+            if ($calc -lt $lastPct) { $calc = $lastPct }
+            $lastPct = $calc
+            $pct = $calc
           } else {
-            $detail = $sizeText
+            $pct = -1
           }
-        } elseif ($outLines.Count -gt 0 -or $errLines.Count -gt 0) {
+          if ($bytes -le 0) {
+            $stageIndex = 0
+            $detail = 'Waiting for download to start'
+          } elseif ($TotalBytes -gt 0 -and $bytes -ge $TotalBytes) {
+            $stageIndex = 2
+            $detail = "Downloaded $sizeText - verifying"
+          } else {
+            $stageIndex = 1
+            if ($TotalBytes -gt 0) {
+              $detail = "Downloaded $sizeText of $(Format-UiSize $TotalBytes)"
+            } else {
+              $detail = "Downloaded $sizeText"
+            }
+          }
+        } elseif ($isPip) {
+          $stages = @('Prepare', 'Fetch', 'Install', 'Verify')
+          $all = @()
+          if ($outLines.Count -gt 0) { $all += $outLines.ToArray() }
+          if ($errLines.Count -gt 0) { $all += $errLines.ToArray() }
+          $stageIndex = Get-UiPipStage ([string[]]$all)
+          $basePct = @(6, 26, 68, 93)[$stageIndex]
+          $spanPct = @(10, 34, 20, 5)[$stageIndex]
+          $growth = 0
+          if ($stageIndex -eq 0) {
+            $growth = [Math]::Min($spanPct, $elapsed)
+          } elseif ($stageIndex -eq 1) {
+            $growth = [Math]::Min($spanPct, [int]($outLines.Count + $errLines.Count + ($elapsed / 2)))
+          } elseif ($stageIndex -eq 2) {
+            $growth = [Math]::Min($spanPct, [int]$elapsed)
+          } else {
+            $growth = $spanPct
+          }
+          $calc = $basePct + $growth
+          if ($calc -gt 98) { $calc = 98 }
+          if ($calc -lt $lastPct) { $calc = $lastPct }
+          $lastPct = $calc
+          $pct = $calc
           $raw = ''
           if ($outLines.Count -gt 0) { $raw = $outLines[$outLines.Count - 1] }
           if (-not $raw -and $errLines.Count -gt 0) { $raw = $errLines[$errLines.Count - 1] }
           $detail = Format-UiDetail $raw
+          if (-not $detail) { $detail = 'Preparing installer' }
+        } else {
+          $stages = @('Start', 'Run', 'Finish')
+          if ($outLines.Count -gt 0 -or $errLines.Count -gt 0 -or $elapsed -ge 1) {
+            $stageIndex = 1
+          }
+          $pct = -1
+          $raw = ''
+          if ($outLines.Count -gt 0) { $raw = $outLines[$outLines.Count - 1] }
+          if (-not $raw -and $errLines.Count -gt 0) { $raw = $errLines[$errLines.Count - 1] }
+          $detail = Format-UiDetail $raw
+          if (-not $detail) { $detail = 'Working' }
         }
         $msg = $Label
         if ($elapsed -ge 1) { $msg += "  ($($elapsed)s)" }
         if ($detail) { $msg += "  -  $detail" }
-        Write-UiSpinner $frames[$tick % 4] $msg
+        Write-UiSpinner -Frame $frames[$tick % 4] -Message $msg -Title $Label -Elapsed $elapsed -Percent $pct -Tick $tick -Stages $stages -StageIndex $stageIndex -Detail $detail -AllowCancel:$AllowCancel
       }
       $tick++
       Start-Sleep -Milliseconds 100
