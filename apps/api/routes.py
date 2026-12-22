@@ -23,13 +23,15 @@ import urllib.request
 from pathlib import Path
 from typing import Any, AsyncIterator
 from fastapi import (APIRouter, File, Request, UploadFile)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse)
-from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, ClipPatch, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
+from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, CaptionDraft, ClipPatch, ClipPostPut, ClipPostWrite, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
 from twistclip import logs, settings
 from twistclip.domain.entitlements import for_plan
-from twistclip.domain.errors import NotFound, ValidationError
-from twistclip.domain.models import (BrandKit, CaptionCue, Clip, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, new_id)
+from twistclip.domain.errors import MediaError, NotFound, ValidationError
+from twistclip.domain.models import (SHORT_SIDES, BrandKit, CaptionCue, Clip, ClipPost, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, new_id)
 from twistclip.media import captions as cap
+from twistclip.media import branding, plans, previews, probe
 from twistclip.pipeline import (ingest, render, runner, transcribe)
 from twistclip.store import db, repo
 router = APIRouter()
@@ -49,7 +51,7 @@ def _source_view(source: Any) -> dict[str, Any] | None:
 def _render_view(render: Any) -> dict[str, Any]:
     present = Path(render.path).is_file()
     if present:
-        return {'id': render.id, 'plan_hash': render.plan_hash, 'bytes': render.bytes, 'short_side': render.short_side, 'created_at': render.created_at, 'present': present, 'url': f'/api/v1/files/{render.id}'}
+        return {'id': render.id, 'plan_hash': render.plan_hash, 'bytes': render.bytes, 'short_side': render.short_side, 'created_at': render.created_at, 'intro_ms': render.intro_ms, 'outro_ms': render.outro_ms, 'present': present, 'url': f'/api/v1/files/{render.id}'}
     return {'id': None, 'plan_hash': None, 'bytes': None, 'short_side': None, 'created_at': None, 'present': None, 'url': None}
 
 def _clip_view(clip: Clip, *, with_renders: bool=True) -> dict[str, Any]:
@@ -98,7 +100,7 @@ def me(request: Request) -> dict[str, Any]:
 def capabilities() -> dict[str, Any]:
     '''Everything the client needs to render its controls, from one place.'''
 
-    return {'ratios': ['9:16', '16:9', '1:1', '4:5'], 'short_sides': [360, 480, 720, 1080, 1440, 2160], 'caption_templates': [{'id': t.name, 'words': t.max_words, 'chars': t.max_chars, 'lines': t.max_lines, 'uppercase': t.uppercase, 'karaoke': t.karaoke} for t in cap.TEMPLATES.values()], 'safe_areas': list(cap.SAFE_BOTTOM), 'crop_modes': ['fill', 'fit', 'subject'], 'scorers': ['auto', 'heuristic', 'model', 'clipsai'], 'plans': ['free', 'creator', 'studio', 'enterprise']}
+    return {'ratios': ['9:16', '16:9', '1:1', '4:5'], 'short_sides': list(SHORT_SIDES), 'caption_templates': [{'id': t.name, 'words': t.max_words, 'chars': t.max_chars, 'lines': t.max_lines, 'uppercase': t.uppercase, 'karaoke': t.karaoke} for t in cap.TEMPLATES.values()], 'safe_areas': list(cap.SAFE_BOTTOM), 'crop_modes': ['fill', 'fit', 'subject'], 'scorers': ['auto', 'heuristic', 'model', 'clipsai'], 'plans': ['free', 'creator', 'studio', 'enterprise']}
 
 @router.get('/projects')
 def list_projects(request: Request, limit: int=50) -> dict[str, Any]:
@@ -315,6 +317,32 @@ def publish_clip(request: Request, clip_id: str, body: dict[str, Any] | None = N
     return {'ok': True, 'result': result}
 
 
+@router.post('/clips/{clip_id}/post')
+def write_clip_post(request: Request, clip_id: str, body: ClipPostWrite | None=None) -> dict[str, Any]:
+    '''Write a description and hashtags for this clip with the AI, and save them.'''
+
+    from twistclip.llm.gateway import Gateway
+    from twistclip.llm.posttext import write_post
+
+    clip, project = _require_clip(request, clip_id)
+    transcript = repo.get_transcript(project.source_id) if project.source_id else None
+    start, end = plans.clip_window(clip)
+    spoken = ' '.join(w.text for w in transcript.words_between(start, end)) if transcript else ''
+    post = write_post(Gateway(), title=clip.title, transcript=spoken, fresh=bool(body and body.fresh))
+    repo.set_clip_post(clip.id, post)
+    return post.model_dump(mode='json')
+
+@router.put('/clips/{clip_id}/post')
+def save_clip_post(request: Request, clip_id: str, body: ClipPostPut) -> dict[str, Any]:
+    '''Save the person's own edits to the description and hashtags.'''
+
+    from twistclip.llm.posttext import clean_description, clean_hashtags
+
+    clip, _ = _require_clip(request, clip_id)
+    post = ClipPost(description=clean_description(body.description), hashtags=clean_hashtags(body.hashtags))
+    repo.set_clip_post(clip.id, post if post.description or post.hashtags else None)
+    return post.model_dump(mode='json')
+
 @router.get('/clips/{clip_id}/explain')
 def clip_explain(request: Request, clip_id: str) -> dict[str, Any]:
     """Why this clip was picked: score breakdown, rationale and transcript."""
@@ -387,19 +415,69 @@ def clip_envelope(request: Request, clip_id: str) -> dict[str, Any]:
         return {'hop_ms': 250, 'start_ms': 0, 'values': []}
     return {'hop_ms': env.hop_ms, 'start_ms': env.start_ms, 'values': [round(float(v), 2) for v in env.values]}
 
-def _compile_caption_plan(clip: Clip, project: Project) -> Any:
+def _clip_source(project: Project) -> Any:
+    source = repo.get_source(project.workspace_id, project.source_id) if project.source_id else None
+    if source is None:
+        raise NotFound('This clip has no source media.', code='source_missing')
+    return source
+
+@router.get('/clips/{clip_id}/preview')
+def clip_preview(request: Request, clip_id: str) -> FileResponse:
+    """A light copy of the clip's part of the video, made once, for the editor."""
+
+    clip, project = _require_clip(request, clip_id)
+    return FileResponse(previews.clip_preview(clip, _clip_source(project)), media_type='video/mp4')
+
+@router.get('/projects/{project_id}/frames/{index}')
+def project_frame(request: Request, project_id: str, index: int) -> FileResponse:
+    """One of eight stills from the video, for the screen that shows the work."""
+
+    project = _require_project(request, project_id)
+    return FileResponse(previews.source_frame(_clip_source(project), index), media_type='image/jpeg')
+
+@router.get('/clips/{clip_id}/words')
+def clip_words(request: Request, clip_id: str) -> dict[str, Any]:
+    """The spoken words in clip-local milliseconds, for cutting by text.
+
+    Without a transcript there are no words, so ``quiet`` lists the silent parts
+    measured from the sound instead.
+    """
+
+    from twistclip.media import audio as audio_mod
+    from twistclip.pipeline import artifacts, autoedit
+    clip, project = _require_clip(request, clip_id)
+    source = _clip_source(project)
+    transcript = repo.get_transcript(source.id)
+    span = clip.duration_ms
+    words = []
+    for word in transcript.words_between(clip.start_ms, clip.end_ms) if transcript else []:
+        start, end = max(0, word.start_ms - clip.start_ms), min(span, word.end_ms - clip.start_ms)
+        if end > start:
+            words.append({'text': word.text, 'start_ms': start, 'end_ms': end, 'filler': autoedit.is_filler(word.text)})
+    quiet: list[list[int]] = []
+    if not words and source.has_audio:
+        env = artifacts.load_envelope(source)
+        for a, b in audio_mod.silence_spans(env) if env is not None else []:
+            start, end = max(0, a - clip.start_ms), min(span, b - clip.start_ms)
+            if end - start >= 350:
+                quiet.append([start, end])
+    return {'words': words, 'quiet': quiet, 'duration_ms': span}
+
+def _compile_caption_plan(clip: Clip, project: Project, *, watermark: str | None=None) -> Any:
     source = repo.get_source(project.workspace_id, project.source_id) if project.source_id else None
     if source is None:
         raise NotFound('This clip has no source media.', code='source_missing')
     transcript = repo.get_transcript(project.source_id) if project.source_id else None
     brand = repo.get_brand_kit(project.workspace_id)
     try:
-        return render.compile_for(clip=clip, source=source, transcript=transcript, project=project, brand=brand, state=clip.state)
+        return render.compile_for(clip=clip, source=source, transcript=transcript, project=project, brand=brand, state=clip.state, watermark_text=watermark)
+    except ValidationError:
+        raise
     except Exception as exc:
         raise ValidationError('Captions could not be built for this clip. Check that it has a transcript.', code='captions_unavailable') from exc
 
-def _captions_payload(clip: Clip, project: Project) -> dict[str, Any]:
-    plan = _compile_caption_plan(clip, project)
+def _captions_payload(clip: Clip, project: Project, *, watermark: str | None=None) -> dict[str, Any]:
+    plan = _compile_caption_plan(clip, project, watermark=watermark)
     caption_plan = plan.captions
     st = clip.state
     trim = st.trim if st.trim else [0, clip.duration_ms]
@@ -412,13 +490,18 @@ def _captions_payload(clip: Clip, project: Project) -> dict[str, Any]:
         for cue in caption_plan.cues if caption_plan else []:
             if cue.style != 'base':
                 continue
-            start = max(0, min(clip.duration_ms, trim_offset + int(round(cue.start_ms * speed))))
-            end = max(start, min(clip.duration_ms, trim_offset + int(round(cue.end_ms * speed))))
+            start = max(0, min(clip.duration_ms, trim_offset + plans.before_cuts(cue.start_ms * speed, plan.keep)))
+            end = max(start, min(clip.duration_ms, trim_offset + plans.before_cuts(cue.end_ms * speed, plan.keep, is_end=True)))
             editable.append({'start_ms': start, 'end_ms': end, 'text': cap.cue_line(cue)})
-    payload = {'cues': [], 'srt': '', 'vtt': '', 'template': st.captions.template, 'plan_hash': plan.plan_hash(), 'edited': st.caption_cues is not None, 'editable_cues': editable, 'keywords': list(st.captions.keywords)}
+    payload = {'cues': [], 'srt': '', 'vtt': '', 'template': st.captions.template, 'plan_hash': plan.plan_hash(), 'edited': st.caption_cues is not None, 'editable_cues': editable, 'keywords': list(st.captions.keywords), 'keep': plan.keep, 'body_ms': plan.body_ms}
+    logo = next((o for o in plan.overlays if o.kind == 'logo' and Path(o.asset).is_file()), None)
+    if logo is not None:
+        payload['logo'] = {'url': f'/brand/stamp?v={Path(logo.asset).stat().st_mtime_ns}', 'position': logo.position, 'opacity': logo.opacity, 'scale': logo.scale}
     if caption_plan is None or not caption_plan.cues:
         return payload
     payload['cues'] = [{'start_ms': cue.start_ms, 'end_ms': cue.end_ms, 'text': cap.cue_line(cue), 'style': cue.style} for cue in caption_plan.cues]
+    # The same text with its colours and look, so the editor can draw what the export burns in.
+    payload['look'] = {'play_w': caption_plan.play_w, 'play_h': caption_plan.play_h, 'styles': {name: style.model_dump(mode='json') for name, style in caption_plan.styles.items()}, 'cues': [cue.model_dump(mode='json') for cue in caption_plan.cues if cue.style not in {'text', 'textbox'}]}
     payload['srt'] = cap.to_srt(caption_plan)
     payload['vtt'] = cap.to_vtt(caption_plan)
     return payload
@@ -428,8 +511,8 @@ def clip_captions(request: Request, clip_id: str, fmt: str | None=None) -> Any:
     """The caption plan this clip would burn in, plus SRT and VTT sidecars.
 
     Compiled from the same function the renderer uses, so the file a user
-    downloads and the text in the MP4 cannot disagree. Times are relative to the
-    clip's first frame, which is what a platform expects for a standalone upload.
+    downloads and the text in the MP4 cannot disagree. Sidecar times are relative
+    to the exported file's first frame, so they allow for an intro.
     ``editable_cues`` are the same lines in clip-local milliseconds, which is
     what the caption editor edits and ``PUT`` accepts.
     """
@@ -441,9 +524,25 @@ def clip_captions(request: Request, clip_id: str, fmt: str | None=None) -> Any:
         if caption_plan is None or not caption_plan.cues:
             body = ''
         else:
+            if plan.intro:
+                # The exported file starts with the intro, so the words come later.
+                late = plan.intro.duration_ms
+                caption_plan = caption_plan.model_copy(update={'cues': [cue.model_copy(update={'start_ms': cue.start_ms + late, 'end_ms': cue.end_ms + late}) for cue in caption_plan.cues]})
             body = cap.to_srt(caption_plan) if fmt == 'srt' else cap.to_vtt(caption_plan)
         return PlainTextResponse(body, headers={'content-disposition': f'attachment; filename="{clip.idx:02d}-{clip.id}.{fmt}"'})
     return _captions_payload(clip, project)
+
+@router.post('/clips/{clip_id}/captions/draft')
+def draft_clip_captions(request: Request, clip_id: str, body: CaptionDraft) -> dict[str, Any]:
+    """The captions for edits that are not saved yet. Nothing is stored."""
+
+    clip, project = _require_clip(request, clip_id)
+    update: dict[str, Any] = {'state': body.state}
+    if body.headline is not None:
+        update['headline'] = body.headline[:120]
+    brand = repo.get_brand_kit(project.workspace_id)
+    ents = for_plan(_plan(request))
+    return _captions_payload(clip.model_copy(update=update), project, watermark=branding.watermark_text(brand, plan_watermark=ents.watermark))
 
 @router.put('/clips/{clip_id}/captions')
 def put_clip_captions(request: Request, clip_id: str, body: CaptionCuesPut) -> dict[str, Any]:
@@ -526,55 +625,58 @@ def clip_poster(request: Request, clip_id: str, w: int=360) -> FileResponse:
         raise NotFound('That poster could not be generated.', code='poster_failed')
     return FileResponse(target, media_type='image/jpeg')
 
-@router.post('/uploads', status_code=201)
-async def upload(request: Request, file: UploadFile=File(...)) -> dict[str, Any]:
-    ws = workspace_id(request)
-    stage = settings.get().work_dir / f'incoming-{os.urandom(6).hex()}'
+async def _store_upload(file: UploadFile, dest: Path, limit: int, too_large: str) -> int:
+    '''Write an upload to disk in blocks and return its size. Leaves no partial file behind.'''
+
     size = 0
     try:
-        try:
-            with open(stage, 'wb') as fh:
-                block = await file.read(1048576)
-                if not block:
-                    pass
-                else:
-                    size += len(block)
-                    if size > ingest.MAX_BYTES:
-                        raise ValidationError('That upload is too large.', code='source_too_large')
-                    fh.write(block)
-        finally:
-            source = ingest.ingest_local(ws, stage, kind='upload', language_hint=None, move=True)
+        with open(dest, 'wb') as fh:
+            while block := await file.read(1048576):
+                size += len(block)
+                if size > limit:
+                    raise ValidationError(too_large, code='source_too_large')
+                fh.write(block)
+    except OSError as exc:
+        dest.unlink(missing_ok=True)
+        logs.get_logger().warning('upload could not be stored: %s', exc)
+        raise ValidationError('Could not store the file on this computer.', code='asset_store_failed') from exc
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
+    return size
+
+def _asset_dest(filename: str | None) -> tuple[Path, str]:
+    folder = settings.get().assets_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    safe = ''.join((c if c.isalnum() or c in '-_.' else '_' for c in filename or 'asset'))
+    safe = safe.strip('._') or 'asset'
+    return folder / f'{new_id('ast')}-{safe}', safe
+
+@router.post('/uploads', status_code=201)
+async def upload(request: Request, file: UploadFile=File(...)) -> dict[str, Any]:
+    '''Store a video from this computer and register it as a source.'''
+
+    ws = workspace_id(request)
+    suffix = Path(file.filename or '').suffix.lower()
+    if not suffix[1:].isalnum() or len(suffix) > 6:
+        suffix = ''
+    work = settings.get().work_dir
+    work.mkdir(parents=True, exist_ok=True)
+    stage = work / f'incoming-{os.urandom(6).hex()}{suffix}'
+    try:
+        await _store_upload(file, stage, ingest.MAX_BYTES, 'That upload is too large.')
+        # Hashing and probing a long video takes a while; keep the app responsive.
+        source = await run_in_threadpool(ingest.ingest_local, ws, stage, kind='upload', language_hint=None, move=True)
     finally:
         stage.unlink(missing_ok=True)
+    return {'source': _source_view(source)}
 
 @router.post('/assets', status_code=201)
 async def upload_asset(request: Request, file: UploadFile=File(...)) -> dict[str, Any]:
     '''Store an arbitrary file (background music, logo, ...) and return its path.'''
 
-    cfg = settings.get()
-    cfg.assets_dir.mkdir(parents=True, exist_ok=True)
-    safe = ''.join((c if c.isalnum() or c in '-_.' else '_' for c in file.filename or 'asset'))
-    safe = safe.strip('._') or 'asset'
-    suffix = Path(safe).suffix
-    dest = cfg.assets_dir / f'{new_id('ast')}-{safe}'
-    size = 0
-    try:
-        with open(dest, 'wb') as fh:
-            block = await file.read(1048576)
-            if not block:
-                pass
-            else:
-                size += len(block)
-                if size > ingest.MAX_BYTES:
-                    dest.unlink(missing_ok=True)
-                    raise ValidationError('That file is too large.', code='source_too_large')
-                fh.write(block)
-    except ValidationError:
-        raise
-    except Exception as exc:
-        dest.unlink(missing_ok=True)
-        logs.get_logger().warning('asset upload failed: %s', exc)
-        raise ValidationError('Could not store the file on this computer.', code='asset_store_failed')
+    dest, safe = _asset_dest(file.filename)
+    size = await _store_upload(file, dest, ingest.MAX_BYTES, 'That file is too large.')
     return {'path': str(dest), 'name': safe, 'bytes': size}
 
 _ASSET_KINDS = {'.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image', '.gif': 'image', '.svg': 'image', '.mp3': 'audio', '.wav': 'audio', '.m4a': 'audio', '.aac': 'audio', '.ogg': 'audio', '.mp4': 'video', '.mov': 'video', '.mkv': 'video', '.webm': 'video', '.ttf': 'font', '.otf': 'font', '.woff': 'font', '.woff2': 'font'}
@@ -630,6 +732,10 @@ def delete_asset(request: Request, name: str) -> dict[str, Any]:
             logo = settings.get().assets_dir / logo.name
         if logo.resolve() == path.resolve():
             raise ValidationError('This file is the current brand logo. Pick another logo first.', code='asset_in_use')
+    for kind in _BUMPERS:
+        saved = (kit.extras or {}).get(kind) if kit is not None else None
+        if isinstance(saved, dict) and saved.get('file') == path.name:
+            raise ValidationError(f'This file is your {kind}. Remove it in Brand style first.', code='asset_in_use')
     try:
         path.unlink()
     except OSError as exc:
@@ -722,17 +828,71 @@ def get_brand(request: Request) -> dict[str, Any]:
         kit = repo.upsert_brand_kit(BrandKit(workspace_id=workspace_id(request), created_at=db.now_ms()))
     return kit.model_dump(mode='json')
 
+@router.get('/brand/stamp')
+def brand_stamp(request: Request) -> FileResponse:
+    '''The logo picture that exports carry, for the editor's preview.'''
+
+    asset = branding.stamped_logo(repo.get_brand_kit(workspace_id(request)))
+    if not asset or not Path(asset).is_file():
+        raise NotFound('There is no logo on your videos.', code='logo_not_found')
+    return FileResponse(asset)
+
 @router.put('/brand')
 def put_brand(request: Request, body: BrandPatch) -> dict[str, Any]:
     ws = workspace_id(request)
     kit = repo.get_brand_kit(ws) or BrandKit(workspace_id=ws, created_at=db.now_ms())
-    update = {k: v for k, v in body.model_dump(exclude_none=True).items()}
+    # A null clears the logo or the watermark text; elsewhere it means "no change".
+    clearable = {'logo_path', 'watermark_text'}
+    update = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in clearable}
     if 'extras' in update and isinstance(update['extras'], dict):
         merged_extras = {**(kit.extras or {}), **update['extras']}
         update['extras'] = merged_extras
     merged = kit.model_copy(update=update)
     stored = repo.upsert_brand_kit(merged)
     return stored.model_dump(mode='json')
+
+_BUMPERS = ('intro', 'outro')
+_BUMPER_MAX_MS = 30_000
+_BUMPER_MAX_BYTES = 500 * 1024 * 1024
+
+def _set_bumper(ws: str, kind: str, value: dict[str, Any] | None) -> dict[str, Any]:
+    kit = repo.get_brand_kit(ws) or BrandKit(workspace_id=ws, created_at=db.now_ms())
+    extras = {k: v for k, v in (kit.extras or {}).items() if k != kind}
+    if value:
+        extras[kind] = value
+    return repo.upsert_brand_kit(kit.model_copy(update={'extras': extras})).model_dump(mode='json')
+
+def _bumper_kind(kind: str) -> str:
+    if kind not in _BUMPERS:
+        raise NotFound('Choose intro or outro.', code='bumper_not_found')
+    return kind
+
+@router.post('/brand/{kind}', status_code=201)
+async def upload_bumper(request: Request, kind: str, file: UploadFile=File(...)) -> dict[str, Any]:
+    '''Store the short video that plays before (intro) or after (outro) every clip.'''
+
+    kind = _bumper_kind(kind)
+    dest, safe = _asset_dest(file.filename)
+    await _store_upload(file, dest, _BUMPER_MAX_BYTES, 'That video is too large. The limit is 500 MB.')
+    try:
+        try:
+            meta = await run_in_threadpool(probe.probe, dest)
+        except MediaError as exc:
+            raise ValidationError('Could not read that file as a video. Try an MP4.', code='bad_bumper') from exc
+        if meta['duration_ms'] < 200:
+            raise ValidationError('That video is too short.', code='bumper_too_short')
+        if meta['duration_ms'] > _BUMPER_MAX_MS:
+            raise ValidationError(f'Your {kind} can be up to {_BUMPER_MAX_MS // 1000} seconds. That video is {meta['duration_ms'] / 1000:.0f} seconds.', code='bumper_too_long')
+        return _set_bumper(workspace_id(request), kind, {'file': dest.name, 'name': safe, 'duration_ms': int(meta['duration_ms']), 'has_audio': bool(meta['has_audio'])})
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+
+@router.delete('/brand/{kind}')
+def remove_bumper(request: Request, kind: str) -> dict[str, Any]:
+    '''Stop using the intro or outro. The file stays in the asset library.'''
+
+    return _set_bumper(workspace_id(request), _bumper_kind(kind), None)
 
 @router.get('/jobs')
 def list_jobs(request: Request, project_id: str | None=None, limit: int=40) -> dict[str, Any]:
@@ -1142,7 +1302,7 @@ def read_settings(request: Request) -> dict[str, Any]:
     '''
 
     cfg = settings.get()
-    return {'workspace': workspace_id(request), 'plan': _plan(request), 'concurrency': cfg.concurrency, 'data_dir': str(cfg.data_dir), 'work_dir': str(cfg.work_dir), 'renders_dir': str(cfg.renders_dir), 'ffmpeg': cfg.ffmpeg, 'ffprobe': cfg.ffprobe, 'ytdlp': ingest.ytdlp_location(), 'llm': {'base_url': cfg.llm_base_url, 'model': cfg.llm_model or 'automatic (free models in turn)', 'key_set': bool(cfg.llm_api_key), 'env': 'OPENROUTER_API_KEY'}, 'asr': {'configured': cfg.asr_backend, 'model': cfg.stt_model, 'device': os.environ.get('TWISTCLIP_ASR_DEVICE', 'auto'), 'faster_whisper': transcribe.faster_whisper_available(), 'groq': bool(cfg.groq_api_key)}, 'keys': settings.public_values(), 'ready': settings.keys_ready(), 'caps': {'ratios': ['9:16', '16:9', '1:1', '4:5'], 'short_sides': [360, 480, 720, 1080, 1440, 2160], 'caption_templates': list(cap.TEMPLATES), 'crop_modes': ['fill', 'fit', 'subject']}}
+    return {'workspace': workspace_id(request), 'plan': _plan(request), 'concurrency': cfg.concurrency, 'data_dir': str(cfg.data_dir), 'work_dir': str(cfg.work_dir), 'renders_dir': str(cfg.renders_dir), 'ffmpeg': cfg.ffmpeg, 'ffprobe': cfg.ffprobe, 'ytdlp': ingest.ytdlp_location(), 'llm': {'base_url': cfg.llm_base_url, 'model': cfg.llm_model or 'automatic (free models in turn)', 'key_set': bool(cfg.llm_api_key), 'env': 'OPENROUTER_API_KEY'}, 'asr': {'configured': cfg.asr_backend, 'model': cfg.stt_model, 'device': os.environ.get('TWISTCLIP_ASR_DEVICE', 'auto'), 'faster_whisper': transcribe.faster_whisper_available(), 'groq': bool(cfg.groq_api_key)}, 'keys': settings.public_values(), 'ready': settings.keys_ready(), 'caps': {'ratios': ['9:16', '16:9', '1:1', '4:5'], 'short_sides': list(SHORT_SIDES), 'caption_templates': list(cap.TEMPLATES), 'crop_modes': ['fill', 'fit', 'subject']}}
 
 def _probe_groq(key: str, base: str) -> dict[str, Any]:
     '''Ask Groq for the model list. Costs nothing and proves the key works.'''

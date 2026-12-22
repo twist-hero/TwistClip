@@ -84,6 +84,9 @@ def migrate(db_path: str | Path | None = None) -> None:
         "ALTER TABLE jobs ADD COLUMN owner_id TEXT",
         "ALTER TABLE jobs ADD COLUMN owner_pid INTEGER",
         "ALTER TABLE jobs ADD COLUMN heartbeat_at INTEGER",
+        "ALTER TABLE renders ADD COLUMN intro_ms INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE renders ADD COLUMN outro_ms INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE clips ADD COLUMN post_json TEXT",
     ):
         try:
             conn.execute(stmt)

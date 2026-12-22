@@ -519,7 +519,7 @@ async def guard(request: Request, call_next):
     response.headers["x-request-id"] = request_id
     if request.url.path in {"/api/v1/settings", "/api/openapi.json"}:
         response.headers["cache-control"] = "no-store"
-    elif request.url.path in {"/", "/static/app.js", "/static/app.css"}:
+    elif request.url.path == "/" or (request.url.path.startswith("/static/") and request.url.path.endswith((".js", ".css"))):
         # The app shell is edited in place; force revalidation so a stale JS
         # bundle can never hide a new button or fix.
         response.headers["cache-control"] = "no-cache"

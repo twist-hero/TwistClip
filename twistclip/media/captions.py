@@ -151,7 +151,7 @@ TEMPLATES: dict[str, Template] = {
         uppercase=True,
         border_style=3,
         outline_w=0.0,
-        back_alpha=0xA0,
+        back_alpha=0x38,
         emphasise="none",
         max_cue_ms=4200,
     ),
@@ -422,6 +422,13 @@ def _wrap(
     if len(lines) > max_lines:
         lines = lines[:max_lines]
     return lines
+
+
+def wrap_text(text: str, *, size: float, play_w: int) -> list[str]:
+    """Break one line of free text so it stays inside the frame."""
+    tokens = text.split()
+    lines = _wrap_indices(tokens, max_width=_caption_max_width(play_w), size=size, bold=True)
+    return [" ".join(tokens[i] for i in line) for line in lines] or [text]
 
 
 def group_words(
@@ -742,15 +749,22 @@ def build_caption_plan(
         if box > 0:
             border_style = 3
             back_alpha = max(0, min(255, int(round((1.0 - box) * 255))))
-        else:
+        elif border_style != 3:
             back_alpha = 0
+    box_ass = ass_color("#000000")
+    if border_style == 3:
+        # libass fills the box with the outline colour and grows it by the
+        # outline width, so a width of 0 would draw no box at all.
+        box_ass = ass_color("#000000", alpha=back_alpha)
+        outline_w = max(outline_w, size * 0.14)
+        shadow = 0.0
 
     base_style = CaptionStyle(
         font=font or tpl.font or DEFAULT_FONT,
         size=size,
         primary=primary_ass,
         secondary=highlight_ass,
-        outline=ass_color("#000000"),
+        outline=box_ass,
         back=ass_color("#000000", alpha=back_alpha),
         bold=-1 if tpl.bold else 0,
         italic=-1 if tpl.italic else 0,
@@ -762,14 +776,13 @@ def build_caption_plan(
     )
     styles: dict[str, CaptionStyle] = {"base": base_style}
 
-    wm_style: CaptionStyle | None = None
     if watermark_text or _handle or _cta:
         try:
             wm_opacity_val = float(_wm_opacity)
         except (TypeError, ValueError):
             wm_opacity_val = 0.35
         wm_opacity_val = max(0.0, min(1.0, wm_opacity_val))
-        wm_alignment = 9
+        wm_alignment = 3
         if isinstance(_wm_position, str):
             wm_alignment = {
                 "bottom-right": 3,
@@ -784,16 +797,13 @@ def build_caption_plan(
             }.get(_wm_position, wm_alignment)
         wm_margin_v = int(round(play_h * 0.04))
         if (
-            branding.logo_asset(brand)
-            and (merged_extras.get("wm_use_logo") or not getattr(brand, "logo_path", None))
-            and wm_alignment != 5
+            wm_alignment != 5
+            and branding.stamped_logo(brand)
+            and branding.corner(_wm_position) == branding.stamped_logo_position(brand)
         ):
-            try:
-                logo_scale = float(getattr(brand, "logo_scale", 0.12) or 0.12)
-            except (TypeError, ValueError):
-                logo_scale = 0.12
-            wm_margin_v += int(round(play_w * max(0.02, logo_scale) + play_h * 0.05))
-        wm_style = CaptionStyle(
+            # The logo is in the same corner: stack the text clear of it.
+            wm_margin_v += int(round(play_w * branding.stamped_logo_scale(brand) + play_h * 0.05))
+        tag_style = CaptionStyle(
             font=font or DEFAULT_FONT,
             size=max(16, int(round(play_h * 0.032))),
             primary=ass_color("#FFFFFF", alpha=int(round((1.0 - wm_opacity_val) * 255))),
@@ -802,10 +812,19 @@ def build_caption_plan(
             outline_w=1.6,
             shadow=1.5,
             alignment=wm_alignment,
+            margin_l=int(round(play_w * 0.04)),
             margin_r=int(round(play_w * 0.04)),
             margin_v=wm_margin_v,
         )
-        styles["wm"] = wm_style
+        if _handle or _cta:
+            styles["tag"] = tag_style
+        if watermark_text:
+            wm_px = tag_style.size * branding.wm_size(merged_extras)
+            # A long name at a large size shrinks to stay on one line in the frame.
+            width = estimate_text_width(watermark_text, wm_px, bold=True)
+            if width > play_w * 0.9:
+                wm_px *= play_w * 0.9 / width
+            styles["wm"] = tag_style.model_copy(update={"size": max(10, int(round(wm_px)))})
 
     shift = relative_start_ms
     limit = relative_end_ms if relative_end_ms is not None else None
@@ -862,7 +881,7 @@ def build_caption_plan(
                 )
         cues.append(CaptionCue(start_ms=start, end_ms=end, text=text, style="base"))
 
-    if wm_style is not None and watermark_text:
+    if watermark_text:
         span = watermark_span_ms or (max((c.end_ms for c in cues), default=0) or 1000)
         cues.append(
             CaptionCue(start_ms=0, end_ms=max(1000, span), text=escape_ass_text(watermark_text), style="wm")
@@ -872,9 +891,9 @@ def build_caption_plan(
     span = watermark_span_ms or (max((c.end_ms for c in cues), default=0) or 1000)
     span = max(1000, span)
     if _handle:
-        cues.append(CaptionCue(start_ms=0, end_ms=span, text=escape_ass_text(str(_handle)), style="wm"))
+        cues.append(CaptionCue(start_ms=0, end_ms=span, text=escape_ass_text(str(_handle)), style="tag"))
     if _cta:
-        cues.append(CaptionCue(start_ms=0, end_ms=span, text=escape_ass_text(str(_cta)), style="wm"))
+        cues.append(CaptionCue(start_ms=0, end_ms=span, text=escape_ass_text(str(_cta)), style="tag"))
 
     # The headline is a separate, larger line that stays for the whole clip.
     headline_text = (headline or "").strip()
@@ -985,10 +1004,15 @@ def cue_line(cue: CaptionCue) -> str:
     return _cue_line(cue)
 
 
+def _spoken(plan: CaptionPlan) -> list[CaptionCue]:
+    """Text layers are part of the picture, so subtitle files leave them out."""
+    return [cue for cue in plan.cues if cue.style not in {"text", "textbox"}]
+
+
 def to_srt(plan: CaptionPlan) -> str:
     """SubRip for this clip, with cue times relative to the clip's first frame."""
     blocks: list[str] = []
-    for index, cue in enumerate(plan.cues, start=1):
+    for index, cue in enumerate(_spoken(plan), start=1):
         blocks.append(
             f"{index}\n"
             f"{_stamp(cue.start_ms, ',')} --> {_stamp(cue.end_ms, ',')}\n"
@@ -1000,7 +1024,7 @@ def to_srt(plan: CaptionPlan) -> str:
 def to_vtt(plan: CaptionPlan) -> str:
     """WebVTT for this clip. Same timings as the SRT, dot separator."""
     blocks: list[str] = ["WEBVTT"]
-    for cue in plan.cues:
+    for cue in _spoken(plan):
         blocks.append(
             f"{_stamp(cue.start_ms, '.')} --> {_stamp(cue.end_ms, '.')}\n{_cue_line(cue)}"
         )

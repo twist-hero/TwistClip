@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable, Sequence
 from twistclip.domain.models import (
     BrandKit,
     Clip,
+    ClipPost,
     ClipState,
     FacelessVideo,
     Job,
@@ -406,6 +407,10 @@ def update_clip_fields(clip_id: str, **fields: Any) -> None:
     db.execute(f"UPDATE clips SET {', '.join(sets)} WHERE id = ?", params)
 
 
+def set_clip_post(clip_id: str, post: ClipPost | None) -> None:
+    db.execute("UPDATE clips SET post_json = ? WHERE id = ?", (post.model_dump_json() if post else None, clip_id))
+
+
 def project_of_clip(clip_id: str) -> str | None:
     row = db.query_one("SELECT project_id FROM clips WHERE id = ?", (clip_id,))
     return row["project_id"] if row else None
@@ -428,6 +433,7 @@ def _clip(row: sqlite3.Row) -> Clip:
         trend=d["trend"],
         rationale=d["rationale"],
         state=ClipState.model_validate(_obj(d["state_json"]) or {}),
+        post=ClipPost.model_validate_json(d["post_json"]) if d.get("post_json") else None,
         created_at=d["created_at"],
     )
 
@@ -826,8 +832,8 @@ def find_render(clip_id: str, plan_hash: str) -> Render | None:
 def insert_render(render: Render) -> Render:
     db.execute(
         """INSERT INTO renders
-             (id, clip_id, plan_hash, path, bytes, engine, short_side, language, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?)
+             (id, clip_id, plan_hash, path, bytes, engine, short_side, language, intro_ms, outro_ms, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(clip_id, plan_hash) DO UPDATE SET
              path=excluded.path, bytes=excluded.bytes, created_at=excluded.created_at""",
         (
@@ -839,6 +845,8 @@ def insert_render(render: Render) -> Render:
             render.engine,
             render.short_side,
             render.language,
+            render.intro_ms,
+            render.outro_ms,
             render.created_at or db.now_ms(),
         ),
     )
@@ -888,6 +896,8 @@ def _render(row: sqlite3.Row) -> Render:
         engine=d["engine"],
         short_side=d["short_side"],
         language=d["language"],
+        intro_ms=d.get("intro_ms") or 0,
+        outro_ms=d.get("outro_ms") or 0,
         created_at=d["created_at"],
     )
 

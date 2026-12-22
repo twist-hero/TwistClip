@@ -388,11 +388,10 @@ def render_job(
     ents = for_plan(str(workspace.get("plan") or settings.get().default_plan))
     requested = int(payload.get("short_side") or ents.max_output_height)
     short_side = min(requested, ents.max_output_height)
-    watermark = None
-    if ents.watermark and not branding.logo_asset(brand):
-        watermark = (brand.watermark_text if brand and brand.watermark_text else "TWISTCLIP")
+    watermark = branding.watermark_text(brand, plan_watermark=ents.watermark)
 
-    repo.update_project(project.id, status=ProjectStatus.RENDERING)
+    # An export that failed earlier must not leave its error on the page.
+    repo.update_project(project.id, status=ProjectStatus.RENDERING, clear_error=True)
     total = len(clip_ids)
     clips = [repo.get_clip(cid) for cid in clip_ids]
     clips = [c for c in clips if c is not None]
@@ -479,6 +478,7 @@ def package_job(
     else:
         target = package.zip_renders(project, renders, name=payload.get("name"))
 
+    repo.update_project(project.id, status=ProjectStatus.EXPORTED, clear_error=True)
     on_stage("done", 1.0, f"Wrote {target.name}")
     return {"path": str(target), "mode": mode}
 
@@ -633,7 +633,6 @@ def auto_edit_job(
             source.storage_path,
             language=project.options.language,
             on_progress=lambda frac, msg: on_stage("transcribe", 0.10 + 0.20 * max(0.0, min(1.0, float(frac))), msg),
-            cache_only=scoring_only,
         )
         if transcript.words:
             repo.upsert_transcript(source.id, transcript)
@@ -681,7 +680,7 @@ def auto_edit_job(
         has_audio = source.has_audio
         vf = f"scale={W}:{H},setsar=1"
         ass_name = None
-        if caps_words:
+        if caps_words and not branding.captions_hidden(repo.get_brand_kit(project.workspace_id)):
             words_obj = [Word(text=cw["w"], start_ms=int(cw["s"] * 1000), end_ms=int(cw["e"] * 1000)) for cw in caps_words]
             cp = cap_mod.build_caption_plan(
                 words_obj,

@@ -25,7 +25,7 @@ from twistclip.domain.models import (
     Source,
     Transcript,
 )
-from twistclip.media import ffmpeg, plans, probe
+from twistclip.media import branding, ffmpeg, plans, probe
 from twistclip.store import db, repo
 
 PREVIEW = OutputPlan(short_side=480, crf=26, preset="veryfast", audio_bitrate="128k")
@@ -105,6 +105,9 @@ def render_clip(
     work = Path(tempfile.mkdtemp(prefix="tc-render-", dir=str(settings.get().work_dir)))
     try:
         st = state or clip.state
+        hidden = branding.captions_hidden(brand)
+        if hidden and not st.audio.dub:
+            plan = plans.without_captions(plan)
         if plan.captions and plan.captions.cues:
             if st.captions.translate_to:
                 from twistclip.media import translate
@@ -114,11 +117,16 @@ def render_clip(
                 from twistclip.media import dubbing
 
                 plan = dubbing.dub_plan(plan, work)
+        if hidden:
+            # A dub reads the captions aloud, so they are only dropped after it.
+            plan = plans.without_captions(plan)
         plans.write_ass(plan, work)
         argv = plans.to_ffmpeg(plan, source.storage_path, target, workdir=work)
 
         # Speed changes the output length, so the check follows the plan, not the trim.
-        out_ms = max(1, int(round(plan.span_ms / plan.effects.speed)))
+        intro_ms = plan.intro.duration_ms if plan.intro else 0
+        outro_ms = plan.outro.duration_ms if plan.outro else 0
+        out_ms = plan.body_ms + intro_ms + outro_ms
         span_s = max(1.0, out_ms / 1000.0)
         timeout = max(300.0, span_s * 6.0 + 120.0)
         try:
@@ -151,6 +159,8 @@ def render_clip(
             path=str(target),
             bytes=target.stat().st_size,
             short_side=plan.output.short_side,
+            intro_ms=intro_ms,
+            outro_ms=outro_ms,
             created_at=db.now_ms(),
         )
         return repo.insert_render(render), plan

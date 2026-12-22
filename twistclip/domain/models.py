@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 from enum import StrEnum
 from typing import Any, Literal
@@ -35,6 +36,10 @@ def even(n: float) -> int:
     """Nearest even integer, minimum 2. H.264 requires even dimensions."""
     v = int(round(n / 2.0)) * 2
     return max(2, v)
+
+
+# Every export size the app offers. The export window and the API read the same list.
+SHORT_SIDES: tuple[int, ...] = (360, 480, 540, 720, 1080, 1440, 2160)
 
 
 def canvas_for(ratio: str, short_side: int) -> tuple[int, int]:
@@ -315,7 +320,7 @@ class OutputPlan(BaseModel):
     @field_validator("short_side")
     @classmethod
     def _allowed_short_side(cls, v: int) -> int:
-        if v not in (360, 480, 720, 1080, 1440, 2160):
+        if v not in SHORT_SIDES:
             raise ValueError(f"unsupported short side {v}")
         return v
 
@@ -341,7 +346,7 @@ class Canvas(BaseModel):
 class EffectsSettings(BaseModel):
     """Colour and polish that the render bakes in."""
 
-    look: Literal["none", "warm", "cool", "mono", "vivid"] = "none"
+    look: Literal["none", "warm", "cool", "mono", "vivid", "cinema", "vintage", "noir"] = "none"
     vignette: bool = False
     sharpen: float = Field(default=0.0, ge=0.0, le=1.0)
     fade_in: float = Field(default=0.0, ge=0.0, le=2.0)
@@ -356,6 +361,59 @@ class EffectsSettings(BaseModel):
     broll: bool = False
     broll_every_s: float = Field(default=7.0, ge=3.0, le=30.0)
     broll_len_s: float = Field(default=2.0, ge=0.8, le=5.0)
+
+
+class TextLayer(BaseModel):
+    """A line of the person's own text. Times are clip-local milliseconds."""
+
+    text: str = Field(min_length=1, max_length=200)
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    # The middle of the text, as a share of the frame.
+    x: float = Field(default=0.5, ge=0.0, le=1.0)
+    y: float = Field(default=0.3, ge=0.0, le=1.0)
+    size: float = Field(default=1.0, ge=0.4, le=3.0)
+    color: str = "#FFFFFF"
+    box: bool = False
+    animation: Literal["none", "fade", "pop"] = "fade"
+
+    @field_validator("color")
+    @classmethod
+    def _color(cls, v: str) -> str:
+        if not re.fullmatch(r"#[0-9A-Fa-f]{6}", v):
+            raise ValueError("a text colour looks like #FFFFFF")
+        return v.upper()
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "TextLayer":
+        if self.end_ms <= self.start_ms:
+            raise ValueError("a text must end after it starts")
+        if not self.text.strip():
+            raise ValueError("a text cannot be empty")
+        return self
+
+
+class ZoomSpan(BaseModel):
+    """A move closer to the picture. ``snap`` jumps in, ``slow`` creeps in."""
+
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    scale: float = Field(default=1.25, ge=1.05, le=2.0)
+    style: Literal["snap", "slow"] = "snap"
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "ZoomSpan":
+        if self.end_ms <= self.start_ms:
+            raise ValueError("a zoom must end after it starts")
+        return self
+
+
+class BumperSpec(BaseModel):
+    """A short video the person plays before or after every clip."""
+
+    path: str
+    duration_ms: int = Field(gt=0)
+    has_audio: bool = True
 
 
 class RenderPlan(BaseModel):
@@ -381,6 +439,12 @@ class RenderPlan(BaseModel):
     brand_kit_version: str | None = None
     translate_to: str = ""
     dub: bool = False
+    intro: BumperSpec | None = None
+    outro: BumperSpec | None = None
+    # The parts that stay when words or pauses are cut, from the trim start.
+    keep: list[list[int]] | None = None
+    # Zooms in the finished clip's own time, after cuts and speed.
+    zooms: list[ZoomSpan] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _span(self) -> "RenderPlan":
@@ -402,10 +466,25 @@ class RenderPlan(BaseModel):
     def span_ms(self) -> int:
         return self.trim_end_ms - self.trim_start_ms
 
+    @property
+    def kept_ms(self) -> int:
+        """How much of the source plays: the span without the cut parts."""
+        return sum(end - start for start, end in self.keep) if self.keep else self.span_ms
+
+    @property
+    def body_ms(self) -> int:
+        """Length of the finished clip, before any intro or outro."""
+        return max(1, int(round(self.kept_ms / self.effects.speed)))
+
     def plan_hash(self) -> str:
         # brand_kit_version is already folded into overlays/styles by the compiler;
         # it is included so a kit bump invalidates the cache explicitly.
-        return short_hash(self.model_dump(mode="json"), length=40)
+        data = self.model_dump(mode="json")
+        for key in ("intro", "outro", "keep", "zooms"):
+            # Left out when unused, so files exported before these existed stay cached.
+            if not data[key]:
+                del data[key]
+        return short_hash(data, length=40)
 
 
 # --------------------------------------------------------------------------- #
@@ -469,6 +548,7 @@ class AudioSettings(BaseModel):
     duck: bool = True
     original_gain_db: float = Field(default=0.0, ge=-24.0, le=24.0)
     dub: bool = False
+    denoise: bool = False
 
 
 class ClipState(BaseModel):
@@ -485,6 +565,10 @@ class ClipState(BaseModel):
     effects: EffectsSettings = Field(default_factory=EffectsSettings)
     overlays: list[OverlaySpec] = Field(default_factory=list)
     deleted_words: list[int] = Field(default_factory=list)
+    # Parts removed from the middle of the clip, as clip-local [start, end] ms.
+    cuts: list[list[int]] = Field(default_factory=list, max_length=500)
+    texts: list[TextLayer] = Field(default_factory=list, max_length=20)
+    zooms: list[ZoomSpan] = Field(default_factory=list, max_length=40)
     # Hand-edited caption cues, in clip-local milliseconds. ``None`` means the
     # cues are generated from the transcript; a list replaces the word cues
     # while the headline and brand overlays still compile from the state.
@@ -493,6 +577,20 @@ class ClipState(BaseModel):
     show_headline: bool = True
     languages: list[str] = Field(default_factory=list)
     revision: int = 1
+
+    @field_validator("cuts")
+    @classmethod
+    def _cuts(cls, v: list[list[int]]) -> list[list[int]]:
+        """Sorted, and joined where they touch, so every reader sees one answer."""
+        merged: list[list[int]] = []
+        for pair in sorted(v):
+            if len(pair) != 2 or pair[0] < 0 or pair[1] <= pair[0]:
+                raise ValueError("a cut must be [start_ms, end_ms] with the end after the start")
+            if merged and pair[0] <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], int(pair[1]))
+            else:
+                merged.append([int(pair[0]), int(pair[1])])
+        return merged
 
     @field_validator("caption_cues")
     @classmethod
@@ -535,6 +633,13 @@ class ClipState(BaseModel):
 # --------------------------------------------------------------------------- #
 
 
+class ClipPost(BaseModel):
+    """The text to post with a clip. Hashtags are stored without the ``#``."""
+
+    description: str = ""
+    hashtags: list[str] = Field(default_factory=list)
+
+
 class Clip(BaseModel):
     id: str = Field(default_factory=lambda: new_id("clp"))
     project_id: str
@@ -550,6 +655,7 @@ class Clip(BaseModel):
     trend: float = 0.0
     rationale: str = ""
     state: ClipState = Field(default_factory=ClipState)
+    post: ClipPost | None = None
     created_at: int = 0
 
     @property
@@ -646,6 +752,9 @@ class Render(BaseModel):
     engine: str = ENGINE_VERSION
     short_side: int = 1080
     language: str | None = None
+    # How much of the file is the intro and the outro, so the clip can be found in it.
+    intro_ms: int = 0
+    outro_ms: int = 0
     created_at: int = 0
 
 
@@ -673,7 +782,7 @@ class BrandKit(BaseModel):
     version: int = 1
     name: str = "Default"
     logo_path: str | None = None
-    logo_position: Literal["top-left", "top-right", "bottom-left", "bottom-right"] = "top-right"
+    logo_position: Literal["top-left", "top-right", "bottom-left", "bottom-right", "center"] = "top-right"
     logo_scale: float = 0.12
     primary: str = "#FFFFFF"
     accent: str = "#FFD400"

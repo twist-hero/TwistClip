@@ -88,6 +88,15 @@ class AnalyseRequest(BaseModel):
     scoring_only: bool = False
 
 
+class CaptionDraft(BaseModel):
+    """The editor's unsaved state, to see its captions before saving."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    state: ClipState
+    headline: str | None = None
+
+
 class ClipPatch(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -113,12 +122,21 @@ class PackageRequest(BaseModel):
     name: str | None = None
 
 
+class ClipPostWrite(BaseModel):
+    fresh: bool = False
+
+
+class ClipPostPut(BaseModel):
+    description: str = Field(default="", max_length=5000)
+    hashtags: list[str] | str = Field(default_factory=list)
+
+
 class BrandPatch(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     name: str | None = None
     logo_path: str | None = None
-    logo_position: Literal["top-left", "top-right", "bottom-left", "bottom-right"] | None = None
+    logo_position: Literal["top-left", "top-right", "bottom-left", "bottom-right", "center"] | None = None
     logo_scale: float | None = Field(default=None, gt=0.0, le=1.0)
     primary: str | None = None
     accent: str | None = None

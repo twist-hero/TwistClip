@@ -38,7 +38,7 @@ from twistclip import settings
 from twistclip.domain.errors import MediaError, NotFound, ValidationError
 from twistclip.domain.models import FacelessVideo, Word
 from twistclip.media import captions as cap
-from twistclip.media import ffmpeg, probe
+from twistclip.media import branding, ffmpeg, probe
 from twistclip.store import db, repo
 
 log = logging.getLogger("twistclip")
@@ -160,6 +160,8 @@ VISUAL_LOOKS: list[dict[str, Any]] = [
     },
 ]
 
+NO_CAPTIONS_ID = "none"
+
 CAPTION_STYLES: list[dict[str, Any]] = [
     {"id": "lime-pop", "label": "Lime pop", "desc": "Bold white words with electric lime emphasis", "template": "lime-pop"},
     {"id": "punch", "label": "Punch", "desc": "Big yellow lettering with red punch words", "template": "punch"},
@@ -167,6 +169,7 @@ CAPTION_STYLES: list[dict[str, Any]] = [
     {"id": "neon", "label": "Neon", "desc": "Glowing cyan and magenta", "template": "neon"},
     {"id": "karaoke", "label": "Karaoke", "desc": "Word-by-word fill in sync", "template": "karaoke"},
     {"id": "clean", "label": "Clean white", "desc": "Minimal readable subtitles", "template": "minimal"},
+    {"id": NO_CAPTIONS_ID, "label": "No captions", "desc": "Clean picture with the voiceover only", "template": "minimal"},
 ]
 
 EXTRAS: list[dict[str, Any]] = [
@@ -2071,8 +2074,12 @@ def _produce(
 
     # Captions
     on_stage("captions", 0.86, "Styling captions")
+    video = repo.get_faceless_video(video_id)
+    hidden = spec["caption_style"] == NO_CAPTIONS_ID or (
+        video is not None and branding.captions_hidden(repo.get_brand_kit(video.workspace_id))
+    )
     ass_file, caption_plan = build_caption_file(
-        words,
+        [] if hidden else words,
         caption_style=spec["caption_style"],
         ratio=spec["ratio"],
         width=width,

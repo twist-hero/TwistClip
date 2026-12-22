@@ -6,6 +6,10 @@
 
 
 
+import { errorCard, toast } from "/static/notices.js";
+import { createProgress } from "/static/progress.js";
+import { createEditor } from "/static/editor.js";
+
 const API = "/api/v1";
 
 
@@ -26,11 +30,7 @@ const state = {
 
   es: null,
 
-  stages: [],
-
   picked: new Set(),
-
-  editor: null,
 
   exporting: null,
 
@@ -134,7 +134,15 @@ async function api(path, { method = "GET", body, form } = {}) {
 
   }
 
-  const res = await fetch(API + path, { method, headers, body: payload });
+  let res;
+  try {
+    res = await fetch(API + path, { method, headers, body: payload });
+  } catch (cause) {
+    const err = new Error("The page could not reach TwistClip.");
+    err.code = "offline";
+    err.detail = String(cause?.message || cause);
+    throw err;
+  }
 
   const text = await res.text();
 
@@ -159,20 +167,6 @@ async function api(path, { method = "GET", body, form } = {}) {
 }
 
 
-
-function toast(message, bad = false) {
-
-  const node = document.createElement("div");
-
-  node.className = `toast${bad ? " bad" : ""}`;
-
-  node.textContent = message;
-
-  document.getElementById("toasts").appendChild(node);
-
-  setTimeout(() => node.remove(), bad ? 8000 : 4000);
-
-}
 
 // --------------------------------------------------------------------------
 
@@ -436,7 +430,7 @@ async function refreshProjects() {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
   }
 
@@ -728,7 +722,7 @@ function projectCard(p) {
 
       ${p.poster ? `<img src="${esc(p.poster)}" alt="" loading="lazy" data-poster>` : `<span class="ph">${ic("scissors", 20)}</span>`}
 
-      <span class="tag">${esc(label)} · ${p.counts?.clips || 0} clips</span>
+      <span class="tag">${esc(label)} · ${p.counts?.clips || 0} clip${p.counts?.clips === 1 ? "" : "s"}</span>
 
       <span class="pbtn">${ic("play", 12)}</span>
 
@@ -1430,7 +1424,7 @@ async function startAutoEditProject(body) {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
   } finally {
 
@@ -1468,7 +1462,7 @@ async function uploadFile(file) {
 
     } catch (err) {
 
-      toast(err.message, true);
+      toast(err, true);
 
       state.busy = false;
 
@@ -1496,7 +1490,7 @@ async function uploadFile(file) {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
   } finally {
 
@@ -1585,7 +1579,7 @@ async function runBatchUpload(files) {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
     if (status) status.textContent = err.message;
 
@@ -1655,7 +1649,7 @@ async function createProject() {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
     btn.disabled = false;
 
@@ -1699,11 +1693,9 @@ async function loadProject(id) {
 
     if (active) watch(active);
 
-    else if (project.error) toast(`${project.error.code}: ${project.error.message}`, true);
-
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
     location.hash = "#/home";
 
@@ -1713,182 +1705,11 @@ async function loadProject(id) {
 
 
 
-function stageName(key) {
-
-  return {
-
-    queued: "Queued", import: "Import", transcribe: "Transcript", listen: "Loudness",
-
-    faces: "Framing", score: "Scoring", persist: "Clips", render: "Render",
-
-    package: "Package", done: "Done", resumed: "Resumed",
-
-  }[key] || key;
-
-}
-
-
+const progress = createProgress({ state, view, api, esc, mmss, ic, API });
 
 function renderProcessing(project, job) {
-
-  state.job = job;
-
-  state.stages = [];
-
-  state.lastProgress = 0;
-
-  state.lastProgressAt = Date.now();
-
-  const kind = { analyze: "Analysing", render: "Exporting", package: "Packaging" }[job.kind] || "Working";
-
-  view().innerHTML = `
-
-    <div class="page">
-
-      <div class="page-head">
-
-        <div>
-
-          <h1 style="font-size:26px">${esc(project.title || "Untitled")}</h1>
-
-          <div class="sub">${esc(kind)} · job ${esc(job.id)} · ${esc(project.source ? `${mmss(project.source.duration_ms)} ${project.source.width}×${project.source.height}` : "")}</div>
-
-        </div>
-
-        <div class="page-actions">
-
-          <button class="btn ghost" data-action="cancel-job">Cancel job</button>
-
-        </div>
-
-      </div>
-
-      <div class="proc">
-
-        <div class="card stcard" id="stcard">
-
-          <div class="top">
-
-            <span class="badge proc" id="job-kind">${esc(kind)}</span>
-
-            <span class="spinner" id="job-spinner"></span>
-
-            <span class="pct" id="job-pct">0%</span>
-
-          </div>
-
-          <div class="msg" id="job-msg">Waiting for a worker…</div>
-
-          <div class="bar"><i id="job-bar" style="width:0%"></i></div>
-
-          <div class="stages" id="stages"></div>
-
-        </div>
-
-        <div class="card side-note">
-
-          <h4>What is happening</h4>
-
-          <div class="kv">
-
-            <dt>Import</dt><dd>probe the file, hash it</dd>
-
-            <dt>Transcript</dt><dd>sidecar SRT, local ASR, or none</dd>
-
-            <dt>Loudness</dt><dd>audio envelope, stored for reuse</dd>
-
-            <dt>Framing</dt><dd>face track, stored for reuse</dd>
-
-            <dt>Scoring</dt><dd>rank windows on four axes</dd>
-
-            <dt>Clips</dt><dd>write clip rows</dd>
-
-          </div>
-
-          <div class="hint">A killed job resumes: the transcript, the envelope and the face track are kept per source.</div>
-
-        </div>
-
-      </div>
-
-    </div>`;
-
+  progress.open(project, job);
 }
-
-
-
-function paintStages(progress, message, stage, status) {
-
-  const card = document.getElementById("stages");
-
-  if (!card) return;
-
-  const pctEl = document.getElementById("job-pct");
-
-  const bar = document.getElementById("job-bar");
-
-  const msg = document.getElementById("job-msg");
-
-  if (pctEl) pctEl.textContent = `${Math.round((progress || 0) * 100)}%`;
-
-  if (bar) bar.style.width = `${Math.round((progress || 0) * 100)}%`;
-
-  const barWrap = document.querySelector(".bar");
-  if (barWrap) {
-    if ((progress || 0) > (state.lastProgress || 0) + 0.001) {
-      state.lastProgress = progress || 0;
-      state.lastProgressAt = Date.now();
-      barWrap.classList.remove("indet");
-    } else if (Date.now() - (state.lastProgressAt || Date.now()) > 1500) {
-      barWrap.classList.add("indet");
-    }
-  }
-
-  if (msg && message) msg.textContent = message;
-
-
-
-  if (stage && stage !== "keep-alive") {
-
-    const last = state.stages[state.stages.length - 1];
-
-    if (!last || last.stage !== stage) state.stages.push({ stage, at: Date.now(), message });
-
-    else { last.message = message; last.at = Date.now(); }
-
-  }
-
-  const list = state.stages.filter((s) => s.stage !== "queued");
-
-  card.innerHTML = list
-
-    .map((s, i) => {
-
-      const done = i < list.length - 1 || status === "done";
-
-      const now = i === list.length - 1 && status !== "done";
-
-      const elapsed = Math.max(0, ((list[i + 1]?.at || Date.now()) - s.at) / 1000);
-
-      return `<div class="st ${done ? "done" : now ? "now" : ""}">
-
-        <span class="dotp"></span>
-
-        <span class="nm">${esc(stageName(s.stage))}</span>
-
-        <span class="ms">${esc(s.message || "")}</span>
-
-        <span class="tm">${elapsed ? `${elapsed.toFixed(1)}s` : ""}</span>
-
-      </div>`;
-
-    })
-
-    .join("");
-
-}
-
-
 
 function watch(job) {
 
@@ -1902,7 +1723,7 @@ function watch(job) {
 
     const d = JSON.parse(event.data);
 
-    paintStages(d.progress, d.message, d.stage, "running");
+    progress.update(d.progress, d.message, d.stage, "running");
 
   });
 
@@ -1914,16 +1735,14 @@ function watch(job) {
 
     state.es = null;
 
-    const bw = document.querySelector(".bar"); if (bw) bw.classList.remove("indet");
-    const sp = document.getElementById("job-spinner"); if (sp) sp.remove();
+    progress.update(d.progress, d.message, d.status || "done", d.status || "done");
 
-    paintStages(d.progress, d.message, d.stage, d.status || "done");
+    if (d.status !== "failed") toast(d.status === "cancelled" ? "Stopped." : "Done.");
 
-    if (d.status === "failed") toast(d.message || "The job failed.", true);
-
-    else toast(d.status === "cancelled" ? "Cancelled." : "Done.");
-
-    if (state.project) loadProject(state.project.id);
+    if (state.project) loadProject(state.project.id).then(() => {
+      // The reason is shown on the page. This is only for a failure that left none.
+      if (d.status === "failed" && !state.project?.error) toast({ code: "internal", message: d.message }, true);
+    });
 
   });
 
@@ -1995,6 +1814,8 @@ function clipCard(clip, index) {
 
         <button class="btn small ghost" data-action="explain-clip" data-clip="${esc(clip.id)}">${ic("sparkles", 13)}Why?</button>
 
+        <button class="btn small ghost" data-action="post-text" data-clip="${esc(clip.id)}">${ic("copy", 13)}${clip.post ? "Post text" : "Write post"}</button>
+
       </div>
 
     </div>
@@ -2004,6 +1825,11 @@ function clipCard(clip, index) {
 }
 
 
+
+function projectError(project) {
+  const failed = (project.jobs || []).find((j) => j.status === "failed" || j.status === "cancelled");
+  return errorCard(project.error, `<button class="btn small" data-action="${failed ? "retry-job" : "reanalyse"}" data-job="${esc(failed?.id || "")}">Try again</button>`);
+}
 
 function renderResults(project) {
 
@@ -2027,7 +1853,7 @@ function renderResults(project) {
 
           <h1 style="font-size:26px">${esc(project.title || "Untitled")}</h1>
 
-          <div class="sub">${source ? `${mmss(source.duration_ms)} · ${source.width}×${source.height} · ${esc(source.kind)} · ${source.has_audio ? "audio" : "no audio"} · ${clips.length} clips · ${project.counts?.rendered || 0} rendered` : "no media"}</div>
+          <div class="sub">${source ? `${mmss(source.duration_ms)} · ${source.width}×${source.height} · ${esc(source.kind)} · ${source.has_audio ? "audio" : "no audio"} · ${clips.length} clip${clips.length === 1 ? "" : "s"} · ${project.counts?.rendered || 0} rendered` : "no media"}</div>
 
         </div>
 
@@ -2053,7 +1879,7 @@ function renderResults(project) {
 
 
 
-      ${project.error ? `<div class="alert" style="margin-bottom:16px">${esc(project.error.code)}: ${esc(project.error.message)} <button class="btn small" data-action="${(project.jobs || []).some((j) => j.status === "failed" || j.status === "cancelled") ? "retry-job" : "reanalyse"}" data-job="${esc(((project.jobs || []).find((j) => j.status === "failed" || j.status === "cancelled") || {}).id || "")}">Retry</button></div>` : ""}
+      ${project.error ? projectError(project) : ""}
 
 
 
@@ -2061,13 +1887,15 @@ function renderResults(project) {
 
         <div class="bulkbar">
 
-          <span class="sel" id="bulk-count">${state.picked.size ? `${state.picked.size} selected` : `${clips.length} clips`}</span>
+          <span class="sel" id="bulk-count">${state.picked.size ? `${state.picked.size} selected` : `${clips.length} clip${clips.length === 1 ? "" : "s"}`}</span>
 
           <button class="btn small" data-action="pick-all">Select all</button>
 
           <button class="btn small" data-action="bulk-export" ${state.picked.size ? "" : "disabled"}>Export selected</button>
 
           <button class="btn small" data-action="bulk-join" ${state.picked.size ? "" : "disabled"}>Join selected</button>
+
+          <button class="btn small" data-action="bulk-post-text">${state.picked.size ? "Write posts for selected" : "Write posts for all"}</button>
 
         </div>
 
@@ -2112,7 +1940,7 @@ function updateBulk() {
 
   const total = state.project?.clips?.length || 0;
 
-  count.textContent = state.picked.size ? `${state.picked.size} selected` : `${total} clips`;
+  count.textContent = state.picked.size ? `${state.picked.size} selected` : `${total} clip${total === 1 ? "" : "s"}`;
 
   document.querySelectorAll("[data-action='bulk-export'],[data-action='bulk-join']").forEach((b) => {
 
@@ -2194,1735 +2022,22 @@ async function loadExports(projectId) {
 
 
 
-const ICON_PLAY = `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 5.4v13.2L19 12z"/></svg>`;
-
-const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><rect x="6.6" y="5" width="4" height="14" rx="1.2"/><rect x="13.4" y="5" width="4" height="14" rx="1.2"/></svg>`;
-
-
-
-function openEditor(clip) {
-
-  const st = clip.state || {};
-
-  const cr = st.crop || {};
-
-  const cs = st.captions || {};
-
-  const au = st.audio || {};
-
-  state.editor = {
-
-    clip,
-
-    tab: "captions",
-
-    ratio: st.ratio || "9:16",
-
-    template: cs.template || "word-cut",
-
-    captions: cs.enabled !== false,
-
-    headline: clip.headline || clip.title || "",
-
-    crop: cr.mode || "fill",
-
-    trim: Array.isArray(st.trim) ? st.trim : [0, clip.duration_ms],
-
-    normalize: au.normalize !== false,
-
-    lufs: au.target_lufs ?? -14,
-
-    zoom: cr.zoom ?? 1.0,
-
-    focusX: cr.focus_x ?? 0.5,
-
-    focusY: cr.focus_y ?? 0.5,
-
-    uppercase: !!cs.uppercase,
-
-    offset_y: cs.offset_y ?? 0.0,
-
-    font: cs.font || "",
-
-    highlight: cs.highlight || "&H0000D7FF",
-
-    gain: au.original_gain_db ?? 0.0,
-
-    highpass: au.highpass_hz ?? 80,
-
-    deess: au.deess !== false,
-
-    music_gain: au.music_gain_db ?? -18.0,
-
-    music_asset: au.music_asset || "",
-
-    music_name: au.music_asset ? au.music_asset.split(/[\\/]/).pop() : "",
-
-    duck: au.duck !== false,
-
-    show_headline: st.show_headline !== false,
-
-    look: (st.effects || {}).look || "none",
-
-    vignette: !!(st.effects || {}).vignette,
-
-    sharpen: (st.effects || {}).sharpen ?? 0,
-
-    fadeIn: (st.effects || {}).fade_in ?? 0,
-
-    fadeOut: (st.effects || {}).fade_out ?? 0,
-
-    speed: (st.effects || {}).speed ?? 1,
-
-    brightness: (st.effects || {}).brightness ?? 0,
-
-    contrast: (st.effects || {}).contrast ?? 1,
-
-    saturation: (st.effects || {}).saturation ?? 1,
-
-    mirror: !!(st.effects || {}).mirror,
-
-    upscale: !!(st.effects || {}).upscale,
-
-    upscale_strength: (st.effects || {}).upscale_strength ?? 0.5,
-
-    broll: !!(st.effects || {}).broll,
-
-    broll_every: (st.effects || {}).broll_every_s ?? 7,
-
-    broll_len: (st.effects || {}).broll_len_s ?? 2,
-
-    translate_to: cs.translate_to || "",
-
-    dub: au.dub === true,
-
-    headline_position: cs.headline_position || "top",
-
-    headline_size: cs.headline_size ?? 1,
-
-    waveform: null,
-
-    keywords: Array.isArray(cs.keywords) ? cs.keywords.join(", ") : "",
-
-    cues: [],
-
-    cueData: null,
-
-    cuesEdited: false,
-
-    cuesDirty: false,
-
-    cuesLoading: true,
-
-    cuesError: "",
-
-    selectedCue: -1,
-
-    findText: "",
-
-    replaceText: "",
-
-  };
-
-  renderEditor();
-
-  loadEditorCaptions(clip.id);
-
-  // Load the audio envelope for the waveform (best effort).
-  (async () => {
-    try {
-      const env = await api(`/clips/${clip.id}/envelope`);
-      if (state.editor && state.editor.clip.id === clip.id) {
-        state.editor.waveform = env;
-        renderEditor();
-      }
-    } catch (e) { /* ignore */ }
-  })();
-
-}
-
-
-
-async function loadEditorCaptions(clipId) {
-
-  try {
-
-    const data = await api(`/clips/${clipId}/captions`);
-
-    const ed = state.editor;
-
-    if (!ed || ed.clip.id !== clipId) return;
-
-    ed.cueData = data;
-
-    ed.cuesError = "";
-
-    ed.cuesEdited = !!data.edited;
-
-    ed.cuesDirty = false;
-
-    ed.cues = (data.editable_cues || []).map((c) => ({
-
-      start_ms: Math.max(0, Math.round(Number(c.start_ms) || 0)),
-
-      end_ms: Math.max(0, Math.round(Number(c.end_ms) || 0)),
-
-      text: String(c.text || ""),
-
-    }));
-
-    ed.cuesLoading = false;
-
-    if (ed.selectedCue < 0 || ed.selectedCue >= ed.cues.length) ed.selectedCue = ed.cues.length ? 0 : -1;
-
-    renderEditor();
-
-  } catch (err) {
-
-    const ed = state.editor;
-
-    if (!ed || ed.clip.id !== clipId) return;
-
-    ed.cuesLoading = false;
-
-    ed.cuesError = err.message || "Captions could not be loaded. Check that the clip has a transcript.";
-
-    renderEditor();
-
-  }
-
-}
-
-
-
-function parseKeywordList(raw) {
-
-  const out = [];
-
-  String(raw || "").split(",").forEach((part) => {
-
-    const phrase = part.trim();
-
-    if (!phrase) return;
-
-    phrase.split(/\s+/).forEach((word) => {
-
-      const clean = word.replace(/[^\p{L}\p{N}']+/gu, "").replace(/^'+|'+$/g, "").toLowerCase();
-
-      if (clean && !out.includes(clean)) out.push(clean);
-
-    });
-
-  });
-
-  return out;
-
-}
-
-
-
-function cuePreviewHtml(text, keywords, uppercase) {
-
-  const raw = String(text || "");
-
-  const shown = uppercase ? raw.toUpperCase() : raw;
-
-  const kw = new Set(parseKeywordList(keywords));
-
-  return shown.split(/\s+/).filter(Boolean).map((token) => {
-
-    const safe = esc(token);
-
-    const key = token.replace(/[^\p{L}\p{N}']+/gu, "").replace(/^'+|'+$/g, "").toLowerCase();
-
-    return kw.has(key) ? `<span class="kw">${safe}</span>` : safe;
-
-  }).join(" ");
-
-}
-
-
-
-function editorOverlayText(ed, atMs) {
-
-  if (!ed.cues.length) return "";
-
-  let cue = null;
-
-  if (Number.isFinite(atMs)) {
-
-    cue = ed.cues.find((c) => atMs >= c.start_ms && atMs < c.end_ms) || null;
-
-  } else if (ed.selectedCue >= 0 && ed.cues[ed.selectedCue]) {
-
-    cue = ed.cues[ed.selectedCue];
-
-  } else if (ed.cues.length) {
-
-    cue = ed.cues[0];
-
-  }
-
-  if (!cue) return "";
-
-  const upper = ["word-cut", "bold", "impact", "boxed"].includes(ed.template) || !!ed.uppercase;
-
-  return cuePreviewHtml(cue.text, ed.keywords, upper);
-
-}
-
-
-
-function renderCaptionsTab(ed, clip) {
-
-  const durSec = (clip.duration_ms / 1000).toFixed(2);
-
-  const row = (cue, i) => `<div class="cue-row ${ed.selectedCue === i ? "sel" : ""}" data-cue-row="${i}">
-
-    <button class="cue-play" type="button" data-cue-play="${i}" title="Preview cue ${i + 1}" aria-label="Preview cue ${i + 1}">${ic("play", 11)}</button>
-
-    <div class="cue-body">
-
-      <div class="cue-time">
-
-        <input type="number" step="0.05" min="0" max="${durSec}" value="${(cue.start_ms / 1000).toFixed(2)}" data-cue-start="${i}" aria-label="Cue ${i + 1} start seconds">
-
-        <span>→</span>
-
-        <input type="number" step="0.05" min="0" max="${durSec}" value="${(cue.end_ms / 1000).toFixed(2)}" data-cue-end="${i}" aria-label="Cue ${i + 1} end seconds">
-
-        <span class="cue-actions">
-
-          <button class="btn small ghost" type="button" data-cue-split="${i}" title="Split at the playhead">Split</button>
-
-          <button class="btn small ghost" type="button" data-cue-merge="${i}" ${i >= ed.cues.length - 1 ? "disabled" : ""} title="Merge with next">Merge</button>
-
-          <button class="btn small ghost" type="button" data-cue-del="${i}" title="Delete cue" aria-label="Delete cue ${i + 1}">${ic("trash", 12)}</button>
-
-        </span>
-
-      </div>
-
-      <textarea rows="1" data-cue-text="${i}" maxlength="300" aria-label="Cue ${i + 1} text">${esc(cue.text)}</textarea>
-
-    </div>
-
-  </div>`;
-
-  const cueStatus = ed.cuesLoading
-
-    ? "Loading cues…"
-
-    : ed.cuesError
-
-      ? esc(ed.cuesError)
-
-      : ed.cuesDirty
-
-        ? "Unsaved caption edits — press Save to keep them."
-
-        : ed.cuesEdited
-
-          ? "Edited — saved cues replace the transcript until you reset."
-
-          : "From the transcript. Edit words or timing, then Save.";
-
-  const cueEditor = ed.cuesLoading || ed.cuesError ? "" : `
-
-    <div class="cue-tools">
-
-      <button class="btn small" type="button" data-cue-add>Add cue</button>
-
-      <button class="btn small ghost" type="button" data-cue-reset ${ed.cuesEdited ? "" : "disabled"}>Reset to transcript</button>
-
-      <span class="hint" data-cue-count>${ed.cues.length} cue${ed.cues.length === 1 ? "" : "s"}</span>
-
-    </div>
-
-    <div class="cue-replace">
-
-      <input id="ed-find" placeholder="Find" value="${esc(ed.findText || "")}" maxlength="120" aria-label="Find in captions">
-
-      <input id="ed-replace" placeholder="Replace with" value="${esc(ed.replaceText || "")}" maxlength="120" aria-label="Replace in captions">
-
-      <button class="btn small" type="button" data-cue-replace>Replace all</button>
-
-    </div>
-
-    <div class="cue-list" data-cue-list>
-
-      ${ed.cues.map(row).join("") || `<div class="hint">No cues yet. Add one or reset to the transcript.</div>`}
-
-    </div>
-
-    <div class="hint">Click a cue to preview it. Split cuts the selected cue at the playhead; Merge joins it with the next cue.</div>`;
-
-  return `
-
-    <h4>Caption template</h4>
-
-    <div class="rowtog">${(state.caps?.caption_templates || []).map((t) => `<button class="opt ${ed.template === t.id ? "on" : ""}" data-ed-tpl="${esc(t.id)}">${esc(t.id)}</button>`).join("")}</div>
-
-    <div class="toggle" style="border-top:0;padding:8px 0">Captions on<span class="switch ${ed.captions ? "on" : ""}" data-ed-toggle="captions"></span></div>
-
-    <h4>Keyword highlights</h4>
-
-    <div class="field"><label for="ed-keywords">Words to colour (comma-separated)</label><input id="ed-keywords" maxlength="400" value="${esc(ed.keywords)}" placeholder="e.g. free, today, secret"></div>
-
-    <div class="hint">Matching words get the highlight colour in every cue.</div>
-
-    <h4>Transcript cues</h4>
-
-    <div class="cue-downloads"><a class="btn small ghost" href="${API}/clips/${clip.id}/captions?fmt=srt" download>Download SRT</a><a class="btn small ghost" href="${API}/clips/${clip.id}/captions?fmt=vtt" download>Download VTT</a></div>
-
-    <div class="hint" data-cue-status>${cueStatus}</div>
-
-    ${cueEditor}
-
-    <h4>Headline</h4>
-
-    <div class="field"><input id="ed-headline" maxlength="80" value="${esc(ed.headline)}" placeholder="On-screen line"></div>
-
-    <div class="toggle" style="border-top:0;padding:8px 0">Show headline<span class="switch ${ed.show_headline ? "on" : ""}" data-ed-toggle="show_headline"></span></div>
-
-    <h4>Headline position</h4>
-
-    <div class="rowtog">${[["top", "Top"], ["center", "Center"], ["bottom", "Bottom"]].map(([id, label]) => `<button class="opt ${ed.headline_position === id ? "on" : ""}" data-ed-hpos="${id}">${label}</button>`).join("")}</div>
-
-    <div class="field"><label for="ed-hsize">Headline size (0.6–1.6)</label><input id="ed-hsize" type="number" step="0.1" min="0.6" max="1.6" value="${ed.headline_size}"></div>
-
-    <h4>Translate captions</h4>
-
-    <div class="field"><label for="ed-lang">Language</label><select id="ed-lang"><option value="">Keep the spoken language</option>${[["es", "Spanish"], ["fr", "French"], ["de", "German"], ["pt", "Portuguese"], ["it", "Italian"], ["hi", "Hindi"], ["ar", "Arabic"], ["id", "Indonesian"], ["tr", "Turkish"], ["ru", "Russian"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"], ["en", "English"]].map(([id, label]) => `<option value="${id}" ${ed.translate_to === id ? "selected" : ""}>${label}</option>`).join("")}</select></div>
-
-    <div class="hint">Needs a model key. The text changes and the timing stays.</div>
-
-    <h4>Style</h4>
-
-    <div class="toggle" style="border-top:0;padding:8px 0">Uppercase<span class="switch ${ed.uppercase ? "on" : ""}" data-ed-toggle="uppercase"></span></div>
-
-    <div class="field"><label for="ed-offsety">Vertical offset (fraction)</label><input id="ed-offsety" type="number" step="0.05" min="-0.5" max="0.5" value="${ed.offset_y}"></div>
-
-    <div class="field"><label for="ed-font">Font (optional)</label><input id="ed-font" maxlength="60" value="${esc(ed.font)}" placeholder="e.g. Arial"></div>
-
-    <div class="hint">The headline burns into the clip; the word captions come from the transcript.</div>`;
-
-}
-
-
-
-function paintCueStatus(ed) {
-
-  const node = document.querySelector("[data-cue-status]");
-
-  if (!node) return;
-
-  node.textContent = ed.cuesDirty
-
-    ? "Unsaved caption edits — press Save to keep them."
-
-    : ed.cuesEdited
-
-      ? "Edited — saved cues replace the transcript until you reset."
-
-      : "From the transcript. Edit words or timing, then Save.";
-
-}
-
-
-
-function markCuesDirty(ed) {
-
-  ed.cuesEdited = true;
-
-  ed.cuesDirty = true;
-
-  paintCueStatus(ed);
-
-}
-
-
-
-function editorPlayheadMs() {
-
-  const video = document.querySelector(".edframe video");
-
-  const ed = state.editor;
-
-  if (!ed || !video || !Number.isFinite(video.currentTime)) return null;
-
-  const speed = Number(ed.speed) || 1;
-
-  const trimIn = Array.isArray(ed.trim) ? Number(ed.trim[0]) || 0 : 0;
-
-  return Math.max(0, Math.round(trimIn + video.currentTime * 1000 * speed));
-
-}
-
-
-
-function syncCueOverlay(atMs) {
-
-  const ed = state.editor;
-
-  if (!ed) return;
-
-  const ov = document.querySelector("[data-cue-ov]");
-
-  if (!ov) return;
-
-  ov.innerHTML = editorOverlayText(ed, atMs);
-
-}
-
-
-
-function selectCue(index, seek = true) {
-
-  const ed = state.editor;
-
-  if (!ed || !ed.cues[index]) return;
-
-  ed.selectedCue = index;
-
-  document.querySelectorAll("[data-cue-row]").forEach((row) => {
-
-    row.classList.toggle("sel", Number(row.dataset.cueRow) === index);
-
-  });
-
-  if (seek) {
-
-    const video = document.querySelector(".edframe video");
-
-    if (video) {
-
-      const speed = Number(ed.speed) || 1;
-
-      const trimIn = Array.isArray(ed.trim) ? Number(ed.trim[0]) || 0 : 0;
-
-      const outMs = Math.max(0, ed.cues[index].start_ms - trimIn) / speed;
-
-      try { video.currentTime = outMs / 1000; } catch (_) { /* ignore */ }
-
-    }
-
-  }
-
-  syncCueOverlay(editorPlayheadMs() ?? undefined);
-
-}
-
-
-
-function splitCueAt(index) {
-
-  const ed = state.editor;
-
-  if (!ed || !ed.cues[index]) return;
-
-  const cue = ed.cues[index];
-
-  const playhead = editorPlayheadMs();
-
-  let at = playhead !== null && playhead > cue.start_ms + 100 && playhead < cue.end_ms - 100
-
-    ? playhead
-
-    : Math.round((cue.start_ms + cue.end_ms) / 2);
-
-  if (at <= cue.start_ms || at >= cue.end_ms) return;
-
-  const words = cue.text.trim().split(/\s+/).filter(Boolean);
-
-  let left = cue.text.trim();
-
-  let right = "New caption";
-
-  if (words.length >= 2) {
-
-    const frac = (at - cue.start_ms) / Math.max(1, cue.end_ms - cue.start_ms);
-
-    const cut = Math.max(1, Math.min(words.length - 1, Math.round(words.length * frac)));
-
-    left = words.slice(0, cut).join(" ");
-
-    right = words.slice(cut).join(" ");
-
-  } else if (!left) {
-
-    left = "New caption";
-
-  }
-
-  ed.cues.splice(index, 1, { start_ms: cue.start_ms, end_ms: at, text: left }, { start_ms: at, end_ms: cue.end_ms, text: right });
-
-  ed.selectedCue = index + 1;
-
-  markCuesDirty(ed);
-
-  renderEditor();
-
-}
-
-
-
-function mergeCueWithNext(index) {
-
-  const ed = state.editor;
-
-  if (!ed || !ed.cues[index] || !ed.cues[index + 1]) return;
-
-  const cue = ed.cues[index];
-
-  const next = ed.cues[index + 1];
-
-  ed.cues[index] = {
-
-    start_ms: Math.min(cue.start_ms, next.start_ms),
-
-    end_ms: Math.max(cue.end_ms, next.end_ms),
-
-    text: `${cue.text.trim()} ${next.text.trim()}`.trim() || "New caption",
-
-  };
-
-  ed.cues.splice(index + 1, 1);
-
-  ed.selectedCue = index;
-
-  markCuesDirty(ed);
-
-  renderEditor();
-
-}
-
-
-
-function addEditorCue() {
-
-  const ed = state.editor;
-
-  if (!ed) return;
-
-  const clip = ed.clip;
-
-  const duration = Math.max(500, clip.duration_ms || 0);
-
-  const playhead = editorPlayheadMs();
-
-  const last = ed.cues[ed.cues.length - 1];
-
-  let start = playhead !== null && playhead < duration - 200
-
-    ? playhead
-
-    : last
-
-      ? Math.min(last.end_ms, Math.max(0, duration - 500))
-
-      : 0;
-
-  start = Math.max(0, Math.min(Math.max(0, duration - 200), Math.round(start)));
-
-  let end = Math.min(duration, start + 1500);
-
-  if (end <= start) { start = Math.max(0, duration - 1000); end = duration; }
-
-  const cue = { start_ms: start, end_ms: end, text: "New caption" };
-
-  ed.cues.push(cue);
-
-  ed.cues.sort((a, b) => a.start_ms - b.start_ms);
-
-  ed.selectedCue = ed.cues.indexOf(cue);
-
-  markCuesDirty(ed);
-
-  renderEditor();
-
-}
-
-
-
-function replaceInCues() {
-
-  const ed = state.editor;
-
-  if (!ed) return;
-
-  const needle = String(ed.findText || "").trim();
-
-  if (!needle) { toast("Type the words to find first.", true); return; }
-
-  const replacement = String(ed.replaceText || "");
-
-  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-
-  let count = 0;
-
-  ed.cues.forEach((cue) => {
-
-    cue.text = String(cue.text || "").replace(pattern, () => { count += 1; return replacement; });
-
-  });
-
-  if (!count) { toast("No cues matched."); return; }
-
-  markCuesDirty(ed);
-
-  renderEditor();
-
-  toast(`Replaced ${count} match${count === 1 ? "" : "es"}.`);
-
-}
-
-
-
-async function resetEditorCues() {
-
-  const ed = state.editor;
-
-  if (!ed) return;
-
-  if (!confirm("Reset captions to the transcript? Hand edits will be lost.")) return;
-
-  const clipId = ed.clip.id;
-
-  try {
-
-    const data = await api(`/clips/${clipId}/captions`, { method: "PUT", body: { cues: null } });
-
-    const cur = state.editor;
-
-    if (!cur || cur.clip.id !== clipId) return;
-
-    cur.cueData = data;
-
-    cur.cuesEdited = false;
-
-    cur.cuesDirty = false;
-
-    cur.cuesError = "";
-
-    cur.cues = (data.editable_cues || []).map((c) => ({
-
-      start_ms: Math.max(0, Math.round(Number(c.start_ms) || 0)),
-
-      end_ms: Math.max(0, Math.round(Number(c.end_ms) || 0)),
-
-      text: String(c.text || ""),
-
-    }));
-
-    cur.selectedCue = cur.cues.length ? 0 : -1;
-
-    if (cur.clip.state) cur.clip.state.caption_cues = null;
-
-    toast("Captions reset to the transcript.");
-
-    renderEditor();
-
-  } catch (err) {
-
-    toast(err.message, true);
-
-  }
-
-}
-
-
-
-function renderEditor() {
-
-  const ed = state.editor;
-
-  if (!ed) return;
-
-  const clip = ed.clip;
-
-  const rendered = (clip.renders || []).find((r) => r.present);
-
-  const pc = (state.project?.clips || []).indexOf(clip);
-
-  const frame = `<div class="edframe r${ed.ratio.replace(":", "")}">
-
-      ${rendered
-
-        ? `<video src="${esc(rendered.url)}" poster="${API}/clips/${clip.id}/poster" playsinline preload="metadata"></video>`
-
-        : `<img src="${API}/clips/${clip.id}/poster" alt="" data-poster>`}
-
-      ${rendered ? `<button class="edfab" type="button" data-ed-play aria-label="Play">${ICON_PLAY}</button>` : ""}
-
-      ${ed.captions && ed.show_headline ? `<div class="caps-ov ${ed.template === "boxed" ? "boxed" : ""} ${["simple", "karaoke", "marker", "podcast"].includes(ed.template) ? "plain" : ""}" style="${ed.headline_position === "top" ? "top:8%;bottom:auto" : ed.headline_position === "center" ? "top:50%;bottom:auto;transform:translateY(-50%)" : "bottom:18%"};font-size:calc(clamp(12px,2.2vw,22px) * ${ed.headline_size})">${esc(ed.headline || "Your headline")}</div>` : ""}
-
-      ${ed.captions ? `<div class="cue-ov ${ed.template === "boxed" ? "boxed" : (["simple", "karaoke", "marker", "podcast"].includes(ed.template) ? "plain" : "")} ${ed.template === "impact" ? "impact" : ""}" data-cue-ov style="bottom:${Math.max(4, Math.min(70, 14 + Number(ed.offset_y) * 46))}%">${editorOverlayText(ed)}</div>` : ""}
-
-    </div>`;
-
-  const stage = `<div class="edstage-media">${frame}</div>
-
-    ${rendered
-
-      ? `<div class="edctl">
-
-          <button type="button" data-ed-play aria-label="Play or pause" class="edctl-play">${ICON_PLAY}</button>
-
-          <input type="range" min="0" max="1000" value="0" step="1" data-ed-seek aria-label="Seek">
-
-          <span class="t" data-ed-time>0:00 / 0:00</span>
-
-        </div>`
-
-      : `<div class="hint">Export this clip to play it here.</div>`}`;
-
-
-
-  const tabs = {
-
-    effects: `
-
-      <h4>Colour look</h4>
-
-      <div class="rowtog">${[["none", "None"], ["warm", "Warm"], ["cool", "Cool"], ["mono", "Mono"], ["vivid", "Vivid"]].map(([id, label]) => `<button class="opt ${ed.look === id ? "on" : ""}" data-ed-look="${id}">${label}</button>`).join("")}</div>
-
-      <h4>Polish</h4>
-
-      <div class="toggle" style="border-top:0;padding:8px 0">Vignette<span class="switch ${ed.vignette ? "on" : ""}" data-ed-toggle="vignette"></span></div>
-
-      <div class="field"><label for="ed-sharpen">Sharpen (0–1)</label><input id="ed-sharpen" type="number" step="0.05" min="0" max="1" value="${ed.sharpen}"></div>
-
-      <h4>Fades</h4>
-
-      <div class="grid-2">
-
-        <div class="field"><label for="ed-fadein">Fade in (s)</label><input id="ed-fadein" type="number" step="0.1" min="0" max="2" value="${ed.fadeIn}"></div>
-
-        <div class="field"><label for="ed-fadeout">Fade out (s)</label><input id="ed-fadeout" type="number" step="0.1" min="0" max="2" value="${ed.fadeOut}"></div>
-
-      </div>
-
-      <div class="hint">Export bakes these in. The look and polish cover the whole clip.</div>`,
-
-    captions: renderCaptionsTab(ed, clip),
-
-    framing: `
-
-      <h4>Ratio</h4>
-
-      <div class="rowtog">${(state.caps?.ratios || []).map((r) => `<button class="opt ${ed.ratio === r ? "on" : ""}" data-ed-ratio="${esc(r)}">${esc(r)}</button>`).join("")}</div>
-
-      <h4>Layout</h4>
-
-      <div class="rowtog">${LAYOUTS.map((l) => `<button class="opt ${ed.crop === l.id ? "on" : ""}" data-ed-crop="${esc(l.id)}">${esc(l.label)}</button>`).join("")}</div>
-
-      <h4>Zoom</h4>
-
-      <div class="field"><label for="ed-zoom">Zoom (1.0–3.0)</label><input id="ed-zoom" type="number" step="0.1" min="1" max="3" value="${ed.zoom}"></div>
-
-      <h4>Focus point (normalised 0–1)</h4>
-
-      <div class="grid-2">
-
-        <div class="field"><label for="ed-fx">X</label><input id="ed-fx" type="number" step="0.05" min="0" max="1" value="${ed.focusX}"></div>
-
-        <div class="field"><label for="ed-fy">Y</label><input id="ed-fy" type="number" step="0.05" min="0" max="1" value="${ed.focusY}"></div>
-
-      </div>
-
-      <div class="hint trim-readout">Drag the handles on the timeline to trim. In ${(ed.trim[0] / 1000).toFixed(1)}s · Out ${(ed.trim[1] / 1000).toFixed(1)}s · Length ${((ed.trim[1] - ed.trim[0]) / 1000).toFixed(1)}s</div>
-
-      <div class="hint">Trim keeps the clip's own content; the source itself is never cut.</div>`,
-
-    audio: `
-
-      <h4>Loudness</h4>
-
-      <div class="toggle" style="border-top:0;padding:8px 0">Normalise audio<span class="switch ${ed.normalize ? "on" : ""}" data-ed-toggle="normalize"></span></div>
-
-      <div class="field"><label for="ed-lufs">Target LUFS</label><input id="ed-lufs" type="number" step="1" min="-30" max="-6" value="${ed.lufs}"></div>
-
-      <h4>Mix</h4>
-
-      <div class="field"><label for="ed-gain">Original gain (dB)</label><input id="ed-gain" type="number" step="0.5" min="-24" max="24" value="${ed.gain}"></div>
-
-      <div class="field"><label for="ed-hp">High-pass (Hz, 0 off)</label><input id="ed-hp" type="number" step="10" min="0" max="400" value="${ed.highpass}"></div>
-
-      <div class="toggle" style="border-top:0;padding:8px 0">De-ess (6.5 kHz shelf)<span class="switch ${ed.deess ? "on" : ""}" data-ed-toggle="deess"></span></div>
-
-      <div class="toggle" style="border-top:0;padding:8px 0">Duck music under speech<span class="switch ${ed.duck ? "on" : ""}" data-ed-toggle="duck"></span></div>
-
-      <div class="toggle" style="border-top:0;padding:8px 0">Dub with a Windows voice<span class="switch ${ed.dub ? "on" : ""}" data-ed-toggle="dub"></span></div>
-
-      <div class="hint">One robot voice reads each caption at its time. Works offline. Pair it with Translate.</div>
-
-      <div class="field"><label for="ed-mg">Music bed gain (dB)</label><input id="ed-mg" type="number" step="1" min="-40" max="0" value="${ed.music_gain}"></div>
-
-      <h4>Background music</h4>
-
-      <div class="row" style="gap:8px;align-items:center">
-
-        <button class="btn small" type="button" data-action="upload-music">${ic("upload", 13)}Choose file</button>
-
-        <span class="hint" id="ed-music-name">${ed.music_name ? esc(ed.music_name) : "No music selected"}</span>
-
-        ${ed.music_asset ? `<button class="btn small ghost" type="button" data-action="clear-music">Remove</button>` : ""}
-
-      </div>
-
-      <input id="ed-music-file" type="file" accept="audio/*" hidden>
-
-      <div class="hint">The file is stored locally and looped under the clip. Ducking lowers it while speech plays.</div>
-
-      <div class="hint">Renders apply loudnorm, a high-pass filter and de-essing. −14 LUFS suits TikTok, Reels and Shorts.</div>`,
-
-    adjust: `
-
-      <h4>Speed</h4>
-
-      <div class="rowtog">${[0.5, 0.75, 1, 1.25, 1.5, 2].map((s) => `<button class="opt ${ed.speed === s ? "on" : ""}" data-ed-speed="${s}">${s}×</button>`).join("")}</div>
-
-      <div class="hint">Speed changes the clip length. Captions, fades and music follow it.</div>
-
-      <h4>Colour</h4>
-
-      <div class="field"><label for="ed-bright">Brightness (−0.3 to 0.3)</label><input id="ed-bright" type="number" step="0.05" min="-0.3" max="0.3" value="${ed.brightness}"></div>
-
-      <div class="field"><label for="ed-contrast">Contrast (0.6–1.6)</label><input id="ed-contrast" type="number" step="0.05" min="0.6" max="1.6" value="${ed.contrast}"></div>
-
-      <div class="field"><label for="ed-sat">Saturation (0–2)</label><input id="ed-sat" type="number" step="0.05" min="0" max="2" value="${ed.saturation}"></div>
-
-      <h4>Flip</h4>
-
-      <div class="toggle" style="border-top:0;padding:8px 0">Mirror the picture<span class="switch ${ed.mirror ? "on" : ""}" data-ed-toggle="mirror"></span></div>
-
-      <div class="hint">Export bakes these in. The preview shows the headline, not the colour change.</div>
-
-      <h4>Upscale</h4>
-
-      <div class="toggle" style="border-top:0;padding:8px 0">Upscale and sharpen<span class="switch ${ed.upscale ? "on" : ""}" data-ed-toggle="upscale"></span></div>
-
-      <div class="field"><label for="ed-upstrength">Sharpen strength (0–1)</label><input id="ed-upstrength" type="number" step="0.1" min="0" max="1" value="${ed.upscale_strength}"></div>
-
-      <div class="hint">Sharpens a small source when it is scaled up. It does not invent detail.</div>
-
-      <h4>B-roll</h4>
-
-      <div class="toggle" style="border-top:0;padding:8px 0">Cutaways from the source<span class="switch ${ed.broll ? "on" : ""}" data-ed-toggle="broll"></span></div>
-
-      <div class="grid-2">
-
-        <div class="field"><label for="ed-brollevery">Every (s)</label><input id="ed-brollevery" type="number" step="1" min="3" max="30" value="${ed.broll_every}"></div>
-
-        <div class="field"><label for="ed-brolllen">Length (s)</label><input id="ed-brolllen" type="number" step="0.2" min="0.8" max="5" value="${ed.broll_len}"></div>
-
-      </div>
-
-      <div class="hint">Shows other parts of the same video for a moment. Sound stays on the clip.</div>`,
-
-  };
-
-
-
-  document.getElementById("drawer-root").innerHTML = `
-
-    <div class="editor" role="dialog" aria-label="Clip editor">
-
-      <div class="edtop">
-
-        <button class="btn small ghost" data-action="close-editor">${ic("back", 15)}Back</button>
-
-        <span class="tt">Clip ${pc + 1} · ${esc(clip.title || "Untitled")}</span>
-
-        <span class="sp"></span>
-
-        <span class="badge">${esc(ed.ratio)}</span>
-
-        <span class="badge ${rendered ? "ok" : ""}">${rendered ? `${rendered.short_side}p rendered` : "not rendered"}</span>
-
-        <button class="btn small" data-action="editor-export">${ic("download", 14)}Export</button>
-
-        <button class="btn small primary" data-action="save-clip">Save</button>
-
-      </div>
-
-      <div class="edbody">
-
-        <div class="edstage">${stage}</div>
-
-        <div class="edpanel">
-
-          <div class="edrail">
-
-            <button class="${ed.tab === "captions" ? "on" : ""}" data-ed-tab="captions">${ic("cc", 16)}Captions</button>
-
-            <button class="${ed.tab === "framing" ? "on" : ""}" data-ed-tab="framing">${ic("crop", 16)}Framing</button>
-
-            <button class="${ed.tab === "audio" ? "on" : ""}" data-ed-tab="audio">${ic("audio", 16)}Audio</button>
-
-            <button class="${ed.tab === "effects" ? "on" : ""}" data-ed-tab="effects">${ic("sparkles", 16)}Effects</button>
-
-            <button class="${ed.tab === "adjust" ? "on" : ""}" data-ed-tab="adjust">${ic("sliders", 16)}Adjust</button>
-
-          </div>
-
-          <div class="edpane">${tabs[ed.tab]}</div>
-
-        </div>
-
-      </div>
-
-      <div class="timeline">
-
-        <div class="tl" id="ed-tl" style="position:relative;overflow:hidden;cursor:default">
-
-          <canvas id="ed-wave" width="900" height="60" style="position:absolute;inset:0;width:100%;height:100%;opacity:.55"></canvas>
-
-          <div class="in" id="ed-handle-in" style="left:${(ed.trim[0] / Math.max(1, clip.duration_ms)) * 100}%;width:${((ed.trim[1] - ed.trim[0]) / Math.max(1, clip.duration_ms)) * 100}%"></div>
-
-          <div class="handle" id="ed-h-in" data-handle="in" style="left:${(ed.trim[0] / Math.max(1, clip.duration_ms)) * 100}%;position:absolute;top:0;bottom:0;width:6px;margin-left:-3px;background:#fff;cursor:ew-resize;z-index:3;border-radius:2px"></div>
-
-          <div class="handle" id="ed-h-out" data-handle="out" style="left:${(ed.trim[1] / Math.max(1, clip.duration_ms)) * 100}%;position:absolute;top:0;bottom:0;width:6px;margin-left:-3px;background:#fff;cursor:ew-resize;z-index:3;border-radius:2px"></div>
-
-        </div>
-
-        <div class="bar-row">
-
-          <span>${mmss(clip.start_ms)}</span>
-
-          <input id="ed-scrub" type="range" min="${clip.start_ms}" max="${clip.end_ms}" value="${clip.start_ms}" step="100">
-
-          <span>${mmss(clip.end_ms)}</span>
-
-          <span class="hint trim-readout">Drag handles to trim · in ${(ed.trim[0] / 1000).toFixed(1)}s · out ${(ed.trim[1] / 1000).toFixed(1)}s</span>
-
-        </div>
-
-      </div>
-
-    </div>`;
-
-
-
-  document.querySelectorAll("[data-ed-tab]").forEach((b) => b.addEventListener("click", () => { state.editor.tab = b.dataset.edTab; renderEditor(); }));
-
-  document.querySelectorAll("[data-ed-tpl]").forEach((b) => b.addEventListener("click", () => { state.editor.template = b.dataset.edTpl; renderEditor(); }));
-
-  document.querySelectorAll("[data-ed-ratio]").forEach((b) => b.addEventListener("click", () => { state.editor.ratio = b.dataset.edRatio; renderEditor(); }));
-
-  document.querySelectorAll("[data-ed-crop]").forEach((b) => b.addEventListener("click", () => { state.editor.crop = b.dataset.edCrop; renderEditor(); }));
-
-  document.querySelectorAll("[data-ed-look]").forEach((b) => b.addEventListener("click", () => { state.editor.look = b.dataset.edLook; renderEditor(); }));
-
-  document.querySelectorAll("[data-ed-toggle]").forEach((b) => b.addEventListener("click", () => {
-
-    const key = b.dataset.edToggle;
-
-    state.editor[key] = !state.editor[key];
-
-    renderEditor();
-
-  }));
-
-  const headline = document.getElementById("ed-headline");
-
-  if (headline) headline.addEventListener("input", () => { state.editor.headline = headline.value; });
-
-  const font = document.getElementById("ed-font");
-
-  if (font) font.addEventListener("change", () => { state.editor.font = font.value; });
-
-  const simpleField = (id, key, parse = (v) => v) => {
-
-    const node = document.getElementById(id);
-
-    if (node) node.addEventListener("change", () => { state.editor[key] = parse(node.value); });
-
-  };
-
-  simpleField("ed-offsety", "offset_y", (v) => Number(v) || 0);
-
-  simpleField("ed-zoom", "zoom", (v) => Math.max(1, Math.min(3, Number(v) || 1)));
-
-  simpleField("ed-fx", "focusX", (v) => Math.max(0, Math.min(1, Number(v) || 0.5)));
-
-  simpleField("ed-fy", "focusY", (v) => Math.max(0, Math.min(1, Number(v) || 0.5)));
-
-  simpleField("ed-lufs", "lufs", (v) => Number(v) || -14);
-
-  simpleField("ed-gain", "gain", (v) => Math.max(-24, Math.min(24, Number(v) || 0)));
-
-  simpleField("ed-hp", "highpass", (v) => Math.max(0, Math.min(400, Number(v) || 0)));
-
-  simpleField("ed-mg", "music_gain", (v) => Math.max(-40, Math.min(0, Number(v) || -18)));
-
-  simpleField("ed-sharpen", "sharpen", (v) => Math.max(0, Math.min(1, Number(v) || 0)));
-
-  simpleField("ed-bright", "brightness", (v) => Math.max(-0.3, Math.min(0.3, Number(v) || 0)));
-
-  simpleField("ed-contrast", "contrast", (v) => Math.max(0.6, Math.min(1.6, Number(v) || 1)));
-
-  simpleField("ed-sat", "saturation", (v) => Math.max(0, Math.min(2, Number(v) || 1)));
-
-  simpleField("ed-hsize", "headline_size", (v) => Math.max(0.6, Math.min(1.6, Number(v) || 1)));
-
-  simpleField("ed-upstrength", "upscale_strength", (v) => Math.max(0, Math.min(1, Number(v) || 0)));
-
-  simpleField("ed-brollevery", "broll_every", (v) => Math.max(3, Math.min(30, Number(v) || 7)));
-
-  simpleField("ed-brolllen", "broll_len", (v) => Math.max(0.8, Math.min(5, Number(v) || 2)));
-
-  const lang = document.getElementById("ed-lang");
-
-  if (lang) lang.addEventListener("change", () => { state.editor.translate_to = lang.value; });
-
-  document.querySelectorAll("[data-ed-speed]").forEach((b) => b.addEventListener("click", () => { state.editor.speed = Number(b.dataset.edSpeed); renderEditor(); }));
-
-  document.querySelectorAll("[data-ed-hpos]").forEach((b) => b.addEventListener("click", () => { state.editor.headline_position = b.dataset.edHpos; renderEditor(); }));
-
-  simpleField("ed-fadein", "fadeIn", (v) => Math.max(0, Math.min(2, Number(v) || 0)));
-
-  simpleField("ed-fadeout", "fadeOut", (v) => Math.max(0, Math.min(2, Number(v) || 0)));
-
-  ["ed-in", "ed-out"].forEach((id) => {
-
-    const node = document.getElementById(id);
-
-    if (!node) return;
-
-    node.addEventListener("change", () => {
-
-      const inS = Number(document.getElementById("ed-in").value) * 1000;
-
-      const outS = Number(document.getElementById("ed-out").value) * 1000;
-
-      state.editor.trim = [Math.max(0, Math.round(inS)), Math.max(500, Math.round(outS))];
-
-      renderEditor();
-
-    });
-
-  });
-
-  const scrub = document.getElementById("ed-scrub");
-
-  if (scrub) scrub.addEventListener("input", () => {
-
-    const video = document.querySelector(".edframe video");
-
-    if (video) {
-
-      video.currentTime = (Number(scrub.value) - clip.start_ms) / 1000;
-
-      video.play().catch(() => {});
-
-    }
-
-  });
-
-
-  // Draw waveform from the audio envelope, sized to the container.
-  const canvas = document.getElementById("ed-wave");
-  const env = state.editor.waveform;
-  const tlBox = document.getElementById("ed-tl");
-  const drawWave = () => {
-    if (!canvas || !env || !env.values || !env.values.length || !tlBox) return;
-    const dpr = window.devicePixelRatio || 1;
-    const cssW = Math.max(1, Math.floor(tlBox.clientWidth));
-    const cssH = Math.max(1, Math.floor(tlBox.clientHeight));
-    canvas.style.width = cssW + "px";
-    canvas.style.height = cssH + "px";
-    canvas.width = Math.floor(cssW * dpr);
-    canvas.height = Math.floor(cssH * dpr);
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const w = cssW; const h = cssH;
-    ctx.clearRect(0, 0, w, h);
-    const hop = env.hop_ms; const start = env.start_ms;
-    const totalMs = clip.duration_ms;
-    const bars = w;
-    const vals = env.values;
-    let mn = Infinity, mx = -Infinity;
-    for (const v of vals) { if (v < mn) mn = v; if (v > mx) mx = v; }
-    const range = Math.max(1, mx - mn);
-    ctx.fillStyle = "rgba(255,255,255,.35)";
-    for (let i = 0; i < bars; i++) {
-      const t0 = (i / bars) * totalMs;
-      const t1 = ((i + 1) / bars) * totalMs;
-      let sum = 0, n = 0;
-      const i0 = Math.floor((start + t0) / hop);
-      const i1 = Math.ceil((start + t1) / hop);
-      for (let k = i0; k < i1 && k < vals.length; k++) { if (k >= 0) { sum += vals[k]; n++; } }
-      const avg = n ? sum / n : mn;
-      const norm = (avg - mn) / range;
-      const bh = Math.max(1, norm * h * 0.9);
-      ctx.fillRect(i, (h - bh) / 2, 1, bh);
-    }
-  };
-  drawWave();
-  if (tlBox) {
-    const ro = new ResizeObserver(() => drawWave());
-    ro.observe(tlBox);
-  }
-
-
-  // Draggable trim handles.
-  const tl = document.getElementById("ed-tl");
-  const hIn = document.getElementById("ed-h-in");
-  const hOut = document.getElementById("ed-h-out");
-  if (tl && hIn && hOut) {
-    const pxToMs = (px) => {
-      const rect = tl.getBoundingClientRect();
-      const frac = Math.max(0, Math.min(1, (px - rect.left) / rect.width));
-      return Math.round(frac * clip.duration_ms);
-    };
-    let dragging = null;
-    const paintTrim = () => {
-      const t0 = state.editor.trim[0]; const t1 = state.editor.trim[1];
-      const p0 = (t0 / Math.max(1, clip.duration_ms)) * 100;
-      const p1 = (t1 / Math.max(1, clip.duration_ms)) * 100;
-      if (hIn) hIn.style.left = p0 + "%";
-      if (hOut) hOut.style.left = p1 + "%";
-      const region = document.getElementById("ed-handle-in");
-      if (region) { region.style.left = p0 + "%"; region.style.width = (p1 - p0) + "%"; }
-      document.querySelectorAll(".trim-readout").forEach((el) => {
-        el.textContent = `Drag the handles on the timeline to trim. In ${(t0 / 1000).toFixed(1)}s · Out ${(t1 / 1000).toFixed(1)}s · Length ${((t1 - t0) / 1000).toFixed(1)}s`;
-      });
-    };
-    const onMove = (ev) => {
-      if (!dragging) return;
-      const ms = pxToMs(ev.clientX);
-      if (dragging === "in") {
-        state.editor.trim[0] = Math.max(0, Math.min(state.editor.trim[1] - 500, ms));
-      } else {
-        state.editor.trim[1] = Math.max(state.editor.trim[0] + 500, Math.min(clip.duration_ms, ms));
-      }
-      paintTrim();
-    };
-    const onUp = () => { dragging = null; window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); renderEditor(); };
-    const startDrag = (which) => (ev) => {
-      dragging = which;
-      ev.preventDefault();
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-    };
-    hIn.addEventListener("mousedown", startDrag("in"));
-    hOut.addEventListener("mousedown", startDrag("out"));
-  }
-
-
-  const keywordsInput = document.getElementById("ed-keywords");
-
-
-
-  if (keywordsInput) keywordsInput.addEventListener("input", () => {
-
-
-
-    state.editor.keywords = keywordsInput.value;
-
-
-
-    const v = document.querySelector(".edframe video");
-
-
-
-    syncCueOverlay(v && !v.paused ? (editorPlayheadMs() ?? undefined) : undefined);
-
-
-
-  });
-
-
-
-
-
-
-
-  const findInput = document.getElementById("ed-find");
-
-
-
-  if (findInput) findInput.addEventListener("input", () => { state.editor.findText = findInput.value; });
-
-
-
-  const replaceInput = document.getElementById("ed-replace");
-
-
-
-  if (replaceInput) replaceInput.addEventListener("input", () => { state.editor.replaceText = replaceInput.value; });
-
-
-
-
-
-
-
-  document.querySelectorAll("[data-cue-row]").forEach((row) => {
-
-
-
-    row.addEventListener("click", (ev) => {
-
-
-
-      if (ev.target.closest("button, input, textarea")) return;
-
-
-
-      selectCue(Number(row.dataset.cueRow), true);
-
-
-
-    });
-
-
-
-  });
-
-
-
-  document.querySelectorAll("[data-cue-play]").forEach((b) => b.addEventListener("click", (ev) => {
-
-
-
-    ev.stopPropagation();
-
-
-
-    selectCue(Number(b.dataset.cuePlay), true);
-
-
-
-    const video = document.querySelector(".edframe video");
-
-
-
-    if (video) video.play().catch(() => {});
-
-
-
-  }));
-
-
-
-  document.querySelectorAll("[data-cue-text]").forEach((ta) => {
-
-
-
-    const i = Number(ta.dataset.cueText);
-
-
-
-    ta.addEventListener("focus", () => { selectCue(i, false); });
-
-
-
-    ta.addEventListener("input", () => {
-
-
-
-      const ed = state.editor;
-
-
-
-      if (!ed || !ed.cues[i]) return;
-
-
-
-      ed.cues[i].text = ta.value;
-
-
-
-      ed.selectedCue = i;
-
-
-
-      markCuesDirty(ed);
-
-
-
-      const v = document.querySelector(".edframe video");
-
-
-
-      syncCueOverlay(v && !v.paused ? (editorPlayheadMs() ?? undefined) : undefined);
-
-
-
-    });
-
-
-
-  });
-
-
-
-  document.querySelectorAll("[data-cue-start]").forEach((inp) => {
-
-
-
-    const i = Number(inp.dataset.cueStart);
-
-
-
-    inp.addEventListener("change", () => {
-
-
-
-      const ed = state.editor;
-
-
-
-      if (!ed || !ed.cues[i]) return;
-
-
-
-      const cue = ed.cues[i];
-
-
-
-      const dur = Math.max(200, ed.clip.duration_ms || 0);
-
-
-
-      let v = Math.round((Number(inp.value) || 0) * 1000);
-
-
-
-      v = Math.max(0, Math.min(dur - 100, v));
-
-
-
-      if (v >= cue.end_ms) v = Math.max(0, cue.end_ms - 100);
-
-
-
-      cue.start_ms = v;
-
-
-
-      inp.value = (v / 1000).toFixed(2);
-
-
-
-      ed.selectedCue = i;
-
-
-
-      markCuesDirty(ed);
-
-
-
-      syncCueOverlay(undefined);
-
-
-
-    });
-
-
-
-  });
-
-
-
-  document.querySelectorAll("[data-cue-end]").forEach((inp) => {
-
-
-
-    const i = Number(inp.dataset.cueEnd);
-
-
-
-    inp.addEventListener("change", () => {
-
-
-
-      const ed = state.editor;
-
-
-
-      if (!ed || !ed.cues[i]) return;
-
-
-
-      const cue = ed.cues[i];
-
-
-
-      const dur = Math.max(200, ed.clip.duration_ms || 0);
-
-
-
-      let v = Math.round((Number(inp.value) || 0) * 1000);
-
-
-
-      v = Math.max(0, Math.min(dur, v));
-
-
-
-      if (v <= cue.start_ms) v = Math.min(dur, cue.start_ms + 100);
-
-
-
-      cue.end_ms = v;
-
-
-
-      inp.value = (v / 1000).toFixed(2);
-
-
-
-      ed.selectedCue = i;
-
-
-
-      markCuesDirty(ed);
-
-
-
-      syncCueOverlay(undefined);
-
-
-
-    });
-
-
-
-  });
-
-
-
-  document.querySelectorAll("[data-cue-split]").forEach((b) => b.addEventListener("click", (ev) => {
-
-
-
-    ev.stopPropagation();
-
-
-
-    splitCueAt(Number(b.dataset.cueSplit));
-
-
-
-  }));
-
-
-
-  document.querySelectorAll("[data-cue-merge]").forEach((b) => b.addEventListener("click", (ev) => {
-
-
-
-    ev.stopPropagation();
-
-
-
-    mergeCueWithNext(Number(b.dataset.cueMerge));
-
-
-
-  }));
-
-
-
-  document.querySelectorAll("[data-cue-del]").forEach((b) => b.addEventListener("click", (ev) => {
-
-
-
-    ev.stopPropagation();
-
-
-
-    const ed = state.editor;
-
-
-
-    const i = Number(b.dataset.cueDel);
-
-
-
-    if (!ed || !ed.cues[i]) return;
-
-
-
-    ed.cues.splice(i, 1);
-
-
-
-    ed.selectedCue = Math.max(0, Math.min(i, ed.cues.length - 1));
-
-
-
-    markCuesDirty(ed);
-
-
-
-    renderEditor();
-
-
-
-  }));
-
-
-
-  const addCueBtn = document.querySelector("[data-cue-add]");
-
-
-
-  if (addCueBtn) addCueBtn.addEventListener("click", addEditorCue);
-
-
-
-  const resetCueBtn = document.querySelector("[data-cue-reset]");
-
-
-
-  if (resetCueBtn) resetCueBtn.addEventListener("click", resetEditorCues);
-
-
-
-  const replaceCueBtn = document.querySelector("[data-cue-replace]");
-
-
-
-  if (replaceCueBtn) replaceCueBtn.addEventListener("click", replaceInCues);
-
-
-
-
-
-
-
-  wireEditorVideo();
-
-
-
-  const musicFile = document.getElementById("ed-music-file");
-
-  const uploadMusicBtn = document.querySelector('[data-action="upload-music"]');
-
-  if (uploadMusicBtn && musicFile) uploadMusicBtn.addEventListener("click", () => musicFile.click());
-
-  if (musicFile) musicFile.addEventListener("change", async () => {
-
-    const f = musicFile.files?.[0];
-
-    if (!f) return;
-
-    toast(`Uploading ${f.name} (${mb(f.size)})…`);
-
-    try {
-
-      const fd = new FormData();
-
-      fd.append("file", f, f.name);
-
-      const res = await api("/assets", { method: "POST", form: fd });
-
-      state.editor.music_asset = res.path;
-
-      state.editor.music_name = res.name || f.name;
-
-      toast("Music added.");
-
-      renderEditor();
-
-    } catch (err) { toast(err.message, true); }
-
-    musicFile.value = "";
-
-  });
-
-  const clearMusicBtn = document.querySelector('[data-action="clear-music"]');
-
-  if (clearMusicBtn) clearMusicBtn.addEventListener("click", () => {
-
-    state.editor.music_asset = "";
-
-    state.editor.music_name = "";
-
-    renderEditor();
-
-  });
-
-}
-
-
-
-function wireEditorVideo() {
-
-  const video = document.querySelector(".edframe video");
-
-  if (!video) return;
-
-  const buttons = Array.from(document.querySelectorAll("[data-ed-play]"));
-
-  const seek = document.querySelector("[data-ed-seek]");
-
-  const time = document.querySelector("[data-ed-time]");
-
-  const clock = (s) => {
-
-    if (!Number.isFinite(s) || s < 0) s = 0;
-
-    const m = Math.floor(s / 60);
-
-    const r = Math.floor(s % 60).toString().padStart(2, "0");
-
-    return `${m}:${r}`;
-
-  };
-
-  const paint = () => {
-
-    buttons.forEach((b) => { b.innerHTML = video.paused ? ICON_PLAY : ICON_PAUSE; });
-
-    syncCueOverlay(video.paused ? undefined : (editorPlayheadMs() ?? undefined));
-
-    if (seek && Number.isFinite(video.duration) && video.duration > 0) {
-
-      seek.value = String(Math.round((video.currentTime / video.duration) * 1000));
-
-    }
-
-    if (time) time.textContent = `${clock(video.currentTime)} / ${clock(video.duration)}`;
-
-  };
-
-  const toggle = (e) => {
-
-    if (e) { e.preventDefault(); e.stopPropagation(); }
-
-    if (video.paused) video.play().catch(() => {});
-
-    else video.pause();
-
-  };
-
-  buttons.forEach((b) => b.addEventListener("click", toggle));
-
-  video.addEventListener("click", toggle);
-
-  ["play", "pause", "timeupdate", "loadedmetadata", "seeked"].forEach((ev) => video.addEventListener(ev, paint));
-
-  if (seek) seek.addEventListener("input", () => {
-
-    if (Number.isFinite(video.duration) && video.duration > 0) {
-
-      video.currentTime = (Number(seek.value) / 1000) * video.duration;
-
-    }
-
-  });
-
-  paint();
-
-}
-
-
+const editor = createEditor({
+  api, API, esc, ic, toast, confirmAction, openExport,
+  caps: () => state.caps,
+  source: () => state.project?.source,
+  otherClips: (id) => (state.project?.clips || []).filter((c) => c.id !== id),
+  onSaved: (clip) => {
+    const clips = state.project?.clips || [];
+    const i = clips.findIndex((c) => c.id === clip.id);
+    if (i >= 0) clips[i] = clip;
+  },
+  onClosed: (changed) => {
+    if (changed && state.project && location.hash.startsWith(`#/project/${state.project.id}`)) renderResults(state.project);
+  },
+});
+
+const openEditor = (clip) => editor.open(clip);
 
 function openTimeline() {
 
@@ -4052,125 +2167,13 @@ function openTimeline() {
 
         toast("Clip moved.");
 
-      } catch (err) { toast(err.message, true); }
+      } catch (err) { toast(err, true); }
 
     });
 
   });
 
 }
-
-
-async function saveClip() {
-
-  const ed = state.editor;
-
-  if (!ed) return;
-
-  const clip = ed.clip;
-
-  const prev = clip.state || {};
-
-  const next = {
-
-    ...prev,
-
-    ratio: ed.ratio,
-
-    trim: [Math.max(0, ed.trim[0]), Math.max(500, ed.trim[1])],
-
-    show_headline: ed.show_headline,
-
-    crop: { ...(prev.crop || {}), mode: ed.crop, zoom: ed.zoom, focus_x: ed.focusX, focus_y: ed.focusY },
-
-    captions: { ...(prev.captions || {}), enabled: ed.captions, template: ed.template, uppercase: ed.uppercase, offset_y: ed.offset_y, font: ed.font || null, highlight: ed.highlight, headline_position: ed.headline_position, headline_size: ed.headline_size, translate_to: ed.translate_to || "", keywords: parseKeywordList(ed.keywords) },
-
-    audio: { ...(prev.audio || {}), normalize: ed.normalize, target_lufs: ed.lufs, original_gain_db: ed.gain, highpass_hz: ed.highpass, deess: ed.deess, music_asset: ed.music_asset || null, music_gain_db: ed.music_gain, duck: ed.duck, dub: ed.dub },
-
-    effects: { look: ed.look, vignette: ed.vignette, sharpen: ed.sharpen, fade_in: ed.fadeIn, fade_out: ed.fadeOut, brightness: ed.brightness, contrast: ed.contrast, saturation: ed.saturation, mirror: ed.mirror, speed: ed.speed, upscale: ed.upscale, upscale_strength: ed.upscale_strength, broll: ed.broll, broll_every_s: ed.broll_every, broll_len_s: ed.broll_len },
-
-  };
-
-  try {
-
-    const updated = await api(`/clips/${clip.id}`, {
-
-      method: "PATCH",
-
-      body: { title: clip.title, headline: ed.headline, state: next },
-
-    });
-
-    const idx = (state.project.clips || []).findIndex((c) => c.id === clip.id);
-
-    if (idx >= 0) state.project.clips[idx] = updated;
-
-    state.editor.clip = updated;
-
-
-
-    if (ed.cuesDirty) {
-
-      if (!ed.cues.length) throw new Error("Add at least one caption cue, or reset to the transcript.");
-
-      const duration = Math.max(200, clip.duration_ms || 0);
-
-      const cues = ed.cues.map((c) => {
-
-        const start = Math.max(0, Math.min(duration - 100, Math.round(Number(c.start_ms) || 0)));
-
-        let end = Math.max(0, Math.min(duration, Math.round(Number(c.end_ms) || 0)));
-
-        if (end <= start) end = Math.min(duration, start + 100);
-
-        return { start_ms: start, end_ms: end, text: String(c.text || "").trim() };
-
-      }).sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
-
-      const blank = cues.find((c) => !c.text);
-
-      if (blank) throw new Error("Every caption cue needs some text. Delete the empty one first.");
-
-      const capData = await api(`/clips/${clip.id}/captions`, { method: "PUT", body: { cues } });
-
-      const cur = state.editor;
-
-      if (cur && cur.clip.id === clip.id) {
-
-        cur.cueData = capData;
-
-        cur.cuesEdited = true;
-
-        cur.cuesDirty = false;
-
-        cur.cuesError = "";
-
-        cur.cues = cues;
-
-        if (cur.clip.state) cur.clip.state.caption_cues = cues;
-
-      }
-
-      const projectClip = (state.project.clips || []).find((c) => c.id === clip.id);
-
-      if (projectClip && projectClip.state) projectClip.state.caption_cues = cues;
-
-    }
-
-
-
-    toast("Saved. Export to see it.");
-
-    renderEditor();
-
-  } catch (err) {
-
-    toast(err.message, true);
-
-  }
-
-}
-
 
 
 // --------------------------------------------------------------------------
@@ -4199,7 +2202,7 @@ function openExport(clipIds = []) {
 
       <h2>Export ${clipIds.length ? `${clipIds.length} clip${clipIds.length === 1 ? "" : "s"}` : "clips"}</h2>
 
-      <div class="sub">A render is a pure function of its plan. The same settings return the cached file.</div>
+      <div class="sub">If nothing changed since your last export, you get the same file right away.</div>
 
       <div class="res-grid">
 
@@ -4235,11 +2238,19 @@ function paintMatrix() {
 
   const h = state.exporting.short_side;
 
-  const ratio = state.project?.options?.ratio || "9:16";
+  // The number is the short side: 1080p tall video is 1080×1920.
 
-  const w = ratio === "9:16" ? Math.round((h * 9) / 16) : ratio === "16:9" ? Math.round((h * 16) / 9) : h;
+  const only = state.exporting.clipIds.length === 1 ? state.project?.clips?.find((c) => c.id === state.exporting.clipIds[0]) : null;
 
-  m.textContent = `${w}×${h} · H.264 high · CRF 20 · AAC 192k · ${state.project?.options?.captions ? "burned word captions" : "no captions"} · loudness −14 LUFS`;
+  const ratio = only?.state?.ratio || state.project?.options?.ratio || "9:16";
+
+  const [a, b] = ratio.split(":").map(Number);
+
+  const even = (n) => Math.round(n / 2) * 2;
+
+  const [w, tall] = a <= b ? [h, even((h * b) / a)] : [even((h * a) / b), h];
+
+  m.textContent = `Video size: ${w}×${tall}`;
 
 }
 
@@ -4362,7 +2373,7 @@ async function openPublish(clipId) {
 
     <div class="sub">Uploads the rendered clip and creates the post in Postiz.</div>
 
-    <label class="field"><span>Accounts</span><div id="pub-accounts" class="rowtog" style="flex-wrap:wrap">${integrations.map((i) => `<label style="display:inline-flex;align-items:center;gap:6px;margin:4px"><input type="checkbox" value="${esc(i.id)}" data-type="${esc(i.type || "")}" onchange="renderPublishSettings()"> ${esc(i.name || i.id)} (${esc(i.type || "")})</label>`).join("")}</div></label>
+    <label class="field"><span>Accounts</span><div id="pub-accounts" class="rowtog" style="flex-wrap:wrap">${integrations.map((i) => `<label style="display:inline-flex;align-items:center;gap:6px;margin:4px"><input type="checkbox" value="${esc(i.id)}" data-type="${esc(i.type || "")}"> ${esc(i.name || i.id)} (${esc(i.type || "")})</label>`).join("")}</div></label>
 
     <div id="pub-settings"></div>
 
@@ -4381,6 +2392,26 @@ async function openPublish(clipId) {
     </div>
 
   </div></div>`;
+
+  document.getElementById("pub-accounts").addEventListener("change", renderPublishSettings);
+
+  fillPublishText(clipId);
+
+}
+
+
+
+async function fillPublishText(clipId) {
+
+  try {
+
+    const clip = await api(`/clips/${clipId}`);
+
+    const box = document.getElementById("pub-text");
+
+    if (box && !box.value && clip.post) box.value = postAsText(clip.post);
+
+  } catch (e) { /* the box can be filled in by hand */ }
 
 }
 
@@ -4440,7 +2471,7 @@ async function doPublish(clipId) {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
   }
 
@@ -4594,6 +2625,189 @@ function closeModal() {
 }
 
 
+function postAsText(post) {
+
+  return [post?.description, (post?.hashtags || []).map((t) => `#${t}`).join(" ")].filter(Boolean).join("\n\n");
+
+}
+
+
+
+function rememberPost(clipId, post) {
+
+  const clip = state.project?.clips?.find((c) => c.id === clipId);
+
+  if (!clip) return;
+
+  clip.post = post.description || post.hashtags.length ? post : null;
+
+  document.querySelectorAll(`[data-action="post-text"][data-clip="${clipId}"]`).forEach((b) => { b.innerHTML = `${ic("copy", 13)}${clip.post ? "Post text" : "Write post"}`; });
+
+}
+
+
+
+async function showPostText(clipId) {
+
+  const root = document.getElementById("modal-root");
+
+  const clip = state.project?.clips?.find((c) => c.id === clipId);
+
+  if (!root || !clip) return;
+
+  root.innerHTML = `<div class="modal-back"><div class="modal" style="max-width:560px" role="dialog" aria-modal="true" aria-label="Post text">
+
+    <h2>Post text</h2>
+
+    <div class="sub" style="margin:4px 0 12px">${esc(clip.title || "Untitled clip")}</div>
+
+    <div class="field"><label for="pt-desc">Description</label><textarea id="pt-desc" rows="4" maxlength="600" style="width:100%"></textarea></div>
+
+    <div class="field"><label for="pt-tags">Hashtags</label><textarea id="pt-tags" rows="2" style="width:100%"></textarea></div>
+
+    <div class="hint" id="pt-status" role="status" style="min-height:20px"></div>
+
+    <div class="foot">
+
+      <button class="btn ghost" type="button" data-action="close-modal">Close</button>
+
+      <button class="btn" type="button" id="pt-write"></button>
+
+      <button class="btn" type="button" id="pt-save">Save</button>
+
+      <button class="btn primary" type="button" id="pt-copy">${ic("copy", 14)}Copy</button>
+
+    </div></div></div>`;
+
+  const desc = document.getElementById("pt-desc");
+
+  const tags = document.getElementById("pt-tags");
+
+  const status = document.getElementById("pt-status");
+
+  const writeBtn = document.getElementById("pt-write");
+
+  const buttons = [writeBtn, document.getElementById("pt-save"), document.getElementById("pt-copy")];
+
+  const fill = (post) => {
+
+    desc.value = post?.description || "";
+
+    tags.value = (post?.hashtags || []).map((t) => `#${t}`).join(" ");
+
+    writeBtn.innerHTML = `${ic("sparkles", 14)}${post ? "Write again" : "Write with AI"}`;
+
+  };
+
+  const run = async (busyText, request, doneText) => {
+
+    buttons.forEach((b) => { b.disabled = true; });
+
+    status.innerHTML = `<span class="inline-load"><span class="spinner sm"></span>${esc(busyText)}</span>`;
+
+    let post = null;
+
+    try {
+
+      post = await request();
+
+      rememberPost(clipId, post);
+
+      if (desc.isConnected) { fill(clip.post); status.textContent = doneText; }
+
+    } catch (err) {
+
+      if (status.isConnected) status.innerHTML = `${esc(err.message)}${err.code === "llm_not_configured" ? ` <a href="#/settings/ai" data-action="close-modal">Open AI setup</a>` : ""}`;
+
+    }
+
+    buttons.forEach((b) => { b.disabled = false; });
+
+    return post;
+
+  };
+
+  const write = (fresh) => run("Writing… this can take a minute.", () => api(`/clips/${clipId}/post`, { method: "POST", body: { fresh } }), "Saved with this clip. Read it before you post.");
+
+  const save = () => run("Saving…", () => api(`/clips/${clipId}/post`, { method: "PUT", body: { description: desc.value, hashtags: tags.value } }), "Saved.");
+
+  writeBtn.addEventListener("click", () => write(!!clip.post));
+
+  document.getElementById("pt-save").addEventListener("click", save);
+
+  document.getElementById("pt-copy").addEventListener("click", async () => {
+
+    const post = await save();
+
+    if (!post) return;
+
+    const text = postAsText(post);
+
+    if (text) await copyText(text);
+
+    else status.textContent = "There is nothing to copy yet.";
+
+  });
+
+  fill(clip.post);
+
+  if (!clip.post) write(false);
+
+}
+
+
+
+async function writeAllPosts(button) {
+
+  const project = state.project;
+
+  const chosen = (project?.clips || []).filter((c) => !state.picked.size || state.picked.has(c.id));
+
+  const todo = chosen.filter((c) => !c.post);
+
+  if (!todo.length) { toast("These clips already have post text. Open one to write it again."); return; }
+
+  button.disabled = true;
+
+  let done = 0;
+
+  let failed = 0;
+
+  // One at a time: free models refuse several requests at once.
+  for (const clip of todo) {
+
+    button.textContent = `Writing ${done + failed + 1} of ${todo.length}…`;
+
+    try {
+
+      rememberPost(clip.id, await api(`/clips/${clip.id}/post`, { method: "POST", body: {} }));
+
+      done += 1;
+
+    } catch (err) {
+
+      failed += 1;
+
+      if (err.code === "llm_not_configured") { toast(err, true); break; }
+
+    }
+
+    if (state.project?.id !== project.id) break;
+
+  }
+
+  if (done) toast(`Post text written for ${done} clip${done === 1 ? "" : "s"}.${failed ? ` ${failed} did not work; try those again.` : ""}`, !!failed);
+
+  else if (failed) toast("The AI could not write the post text. Try again in a minute.", true);
+
+  button.disabled = false;
+
+  button.textContent = state.picked.size ? "Write posts for selected" : "Write posts for all";
+
+}
+
+
+
 async function showExplain(clipId) {
 
   const root = document.getElementById("modal-root");
@@ -4612,7 +2826,7 @@ async function showExplain(clipId) {
 
     root.innerHTML = "";
 
-    toast(err.message || "Could not load explanation.", true);
+    toast(err, true);
 
     return;
 
@@ -5049,13 +3263,193 @@ async function renderHealth() {
 
 
 
+function paintBumpers(kit) {
+
+  const root = document.getElementById("b-bumpers");
+
+  if (!root) return;
+
+  root.innerHTML = [["intro", "Intro (plays first)"], ["outro", "Outro (plays last)"]].map(([kind, label]) => {
+
+    const saved = kit.extras?.[kind];
+
+    return `<div class="field" data-bumper="${kind}"><label for="b-${kind}-file">${label}</label>
+
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+
+        <button class="btn small" type="button" data-bumper-pick>${ic("upload", 13)} ${saved ? "Change" : "Choose video"}</button>
+
+        <span class="hint">${saved ? `${esc(saved.name)} · ${(saved.duration_ms / 1000).toFixed(1)}s` : "None"}</span>
+
+        ${saved ? `<button class="btn small ghost" type="button" data-bumper-remove>Remove</button>` : ""}
+
+      </div>
+
+      ${saved ? `<video src="${API}/assets/${encodeURIComponent(saved.file)}" controls playsinline preload="metadata" style="margin-top:8px;max-width:100%;max-height:180px;border-radius:10px;background:#000"></video>` : ""}
+
+      <input id="b-${kind}-file" type="file" accept="video/*" hidden></div>`;
+
+  }).join("");
+
+  root.querySelectorAll("[data-bumper]").forEach((row) => {
+
+    const kind = row.dataset.bumper;
+
+    const input = row.querySelector("input");
+
+    const save = async (request, done) => {
+
+      row.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+
+      try {
+
+        // Only these rows are redrawn, so unsaved changes in the form survive.
+        kit.extras = (await request()).extras;
+
+        toast(done);
+
+      } catch (err) { toast(err, true); }
+
+      paintBumpers(kit);
+
+    };
+
+    row.querySelector("[data-bumper-pick]").addEventListener("click", () => input.click());
+
+    row.querySelector("[data-bumper-remove]")?.addEventListener("click", () => save(() => api(`/brand/${kind}`, { method: "DELETE" }), `Your ${kind} is off.`));
+
+    input.addEventListener("change", () => {
+
+      const file = input.files?.[0];
+
+      if (!file) return;
+
+      toast(`Uploading ${file.name}…`);
+
+      const form = new FormData();
+
+      form.append("file", file, file.name);
+
+      save(() => api(`/brand/${kind}`, { method: "POST", form }), `Your ${kind} is saved.`);
+
+    });
+
+  });
+
+}
+
+
+
+// Zero is a real choice in these fields; only an empty or bad value falls back.
+function brandNumber(id, fallback) {
+
+  const raw = document.getElementById(id).value.trim();
+
+  return raw === "" || !Number.isFinite(Number(raw)) ? fallback : Number(raw);
+
+}
+
+
+
+// Mirrors the renderer: branding.py picks the logo or the text, captions.py and
+// plans.py place them. Sizes are shares of the frame, so cqh/cqw match a real clip.
+function updateBrandPreview(kit) {
+
+  const val = (id) => document.getElementById(id)?.value ?? "";
+
+  const frame = document.getElementById("b-prev");
+
+  if (!frame) return;
+
+  const size = Math.max(0.5, Math.min(4, Number(val("b-wm-size")) || 1));
+
+  document.getElementById("b-wm-size-out").textContent = `${size.toFixed(1)}×`;
+
+  const useLogo = document.getElementById("b-wm-use-logo").checked;
+
+  const text = useLogo ? "" : val("b-watermark").trim();
+
+  const wmPos = val("b-wm-pos");
+
+  const place = (el, pos, edgeY) => {
+
+    const [v, h] = pos.split("-");
+
+    el.style.inset = "auto";
+
+    el.style.transform = "";
+
+    if (pos === "center") {
+
+      el.style.left = "50%";
+
+      el.style.top = "50%";
+
+      el.style.transform = "translate(-50%,-50%)";
+
+      return;
+
+    }
+
+    el.style[v] = `${edgeY}cqh`;
+
+    el.style[h] = "4cqw";
+
+  };
+
+  frame.style.background = val("b-bg");
+
+  const cap = document.getElementById("b-prev-cap");
+
+  cap.hidden = document.getElementById("b-hide-caps").checked;
+
+  cap.style.color = val("b-primary");
+
+  const logoIsMark = useLogo || !kit.logo_path;
+
+  const showLogo = !!kit.logo_path || useLogo || !text;
+
+  const logoPos = logoIsMark ? wmPos : val("b-pos");
+
+  const logoWidth = Math.min(100, Math.max(1, (Number(val("b-scale")) || 0.12) * (logoIsMark ? size : 1) * 100));
+
+  const logo = document.getElementById("b-prev-logo");
+
+  logo.hidden = !showLogo;
+
+  logo.style.width = `${logoWidth}cqw`;
+
+  logo.style.opacity = val(logoIsMark ? "b-wm-opacity" : "b-logo-opacity");
+
+  place(logo, logoPos, logoPos.startsWith("bottom") ? 6 : 4);
+
+  const wm = document.getElementById("b-prev-wm");
+
+  wm.textContent = text;
+
+  wm.style.opacity = val("b-wm-opacity");
+
+  wm.style.fontSize = `${2.7 * size}cqh`;
+
+  place(wm, wmPos, 4);
+
+  if (showLogo && logoPos === wmPos && wmPos !== "center") wm.style[wmPos.split("-")[0]] = `calc(9cqh + ${logoWidth}cqw)`;
+
+  const room = frame.clientWidth * 0.9;
+
+  if (wm.offsetWidth > room) wm.style.fontSize = `${(2.7 * size * room) / wm.offsetWidth}cqh`;
+
+}
+
+
+
 async function renderBrand() {
 
   navTo("brand");
 
   let kit = null;
 
-  try { kit = await api("/brand"); } catch (err) { toast(err.message, true); }
+  try { kit = await api("/brand"); } catch (err) { toast(err, true); }
 
   if (!kit) return;
 
@@ -5100,7 +3494,7 @@ async function renderBrand() {
           <h4 style="margin:14px 0 8px">Colour panel</h4>
 
           <div id="b-swatch-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            ${["#FFFFFF","#000000","#FFD400","#FF3B30","#34C759","#007AFF","#AF52DE","#FF9500"].map((c) => `<button type="button" class="b-swatch" data-color="${c}" onclick="var p=document.getElementById('b-primary'),k=document.getElementById('b-primary-c');if(p)p.value='${c}';if(k)k.value='${c}'" style="width:28px;height:28px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:${c};cursor:pointer" title="${c}"></button>`).join("")}
+            ${["#FFFFFF","#000000","#FFD400","#FF3B30","#34C759","#007AFF","#AF52DE","#FF9500"].map((c) => `<button type="button" class="b-swatch" data-color="${c}" style="width:28px;height:28px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:${c};cursor:pointer" title="${c}"></button>`).join("")}
           </div>
 
           <div class="hint" style="margin-bottom:10px">Click a swatch to apply it to the primary colour. Use the pickers above for exact values.</div>
@@ -5135,7 +3529,7 @@ async function renderBrand() {
 
             </div>
 
-            <div class="field"><label for="b-scale">Logo scale</label><input id="b-scale" type="number" step="0.01" min="0.02" max="1" value="${kit.logo_scale}"></div>
+            <div class="field"><label for="b-scale">Logo size (0.02–1 of the width)</label><input id="b-scale" type="number" step="0.01" min="0.02" max="1" value="${kit.logo_scale}"></div>
 
           </div>
 
@@ -5145,9 +3539,13 @@ async function renderBrand() {
 
           <h4 style="margin:14px 0 8px">Watermark</h4>
 
-          <div class="field"><label for="b-watermark">Watermark text</label><input id="b-watermark" value="${esc(kit.watermark_text || "")}" placeholder="Shown on free-plan renders"></div>
+          <div class="field"><label for="b-watermark">Watermark text</label><input id="b-watermark" value="${esc(kit.watermark_text || "")}" placeholder="@yourname" maxlength="80"></div>
 
-          <div class="field"><label><input id="b-wm-use-logo" type="checkbox" ${ex.wm_use_logo ? "checked" : ""}> Use logo as watermark image</label></div>
+          <div class="hint" style="margin:-4px 0 10px">Your text shows on every clip in place of the TWISTCLIP logo. Leave it empty to keep the logo.</div>
+
+          <div class="field"><label for="b-wm-size">Watermark size: <b id="b-wm-size-out"></b></label><input id="b-wm-size" type="range" min="0.5" max="4" step="0.1" value="${ex.wm_size ?? 1}" style="width:100%;padding:0;accent-color:var(--accent)"></div>
+
+          <div class="field"><label style="display:flex;align-items:center;gap:10px;cursor:pointer"><input id="b-wm-use-logo" style="width:18px;height:18px;flex:none;margin:0;accent-color:var(--accent)" type="checkbox" ${ex.wm_use_logo ? "checked" : ""}> Use logo as watermark image</label></div>
 
           <div class="grid-2">
 
@@ -5163,7 +3561,17 @@ async function renderBrand() {
 
 
 
+          <h4 style="margin:14px 0 8px">Intro and outro</h4>
+
+          <div id="b-bumpers"></div>
+
+          <div class="hint" style="margin:-4px 0 10px">Your own short video, up to 30 seconds, at the start or end of every clip you export. It is saved as soon as you choose it. Export a clip again to add it.</div>
+
           <h4 style="margin:14px 0 8px">Caption styling</h4>
+
+          <div class="field"><label style="display:flex;align-items:center;gap:10px;cursor:pointer"><input id="b-hide-caps" style="width:18px;height:18px;flex:none;margin:0;accent-color:var(--accent)" type="checkbox" ${ex.hide_captions ? "checked" : ""}> Hide captions on every video</label></div>
+
+          <div class="hint" style="margin:-4px 0 10px">The watermark, headline, handle and call to action still show. To hide captions on one clip only, open it and turn off Captions.</div>
 
           <div class="grid-2">
 
@@ -5209,19 +3617,23 @@ async function renderBrand() {
 
         </div>
 
-        <div>
+        <div style="align-self:stretch">
 
-          <div class="card">
+          <div class="card" style="position:sticky;top:16px">
 
             <h4 style="margin:0 0 12px;font-family:var(--display);color:var(--fg)">Preview</h4>
 
-            <div style="aspect-ratio:9/16;max-height:420px;margin:0 auto;border-radius:14px;overflow:hidden;background:${esc(kit.background)};display:grid;place-items:center;position:relative">
+            <div id="b-prev" style="width:236px;height:420px;max-width:100%;margin:0 auto;border-radius:14px;overflow:hidden;position:relative;container-type:size">
 
-              <div style="position:absolute;left:12px;right:12px;bottom:14%;text-align:center;color:${esc(kit.primary)};font-family:'Sora',sans-serif;font-weight:800;font-size:18px;text-transform:uppercase;line-height:1.2">Your caption<br>looks like this</div>
+              <div id="b-prev-cap" style="position:absolute;left:12px;right:12px;bottom:22%;text-align:center;font-family:'Sora',sans-serif;font-weight:800;font-size:18px;text-transform:uppercase;line-height:1.2">Your caption<br>looks like this</div>
 
-              <span style="position:absolute;bottom:8px;left:50%;transform:translateX(-50%);color:${esc(kit.accent)};font-size:11px;font-weight:700">${esc(kit.watermark_text || "")}</span>
+              <img id="b-prev-logo" alt="" src="${kit.logo_path ? `${API}/assets/${encodeURIComponent(kit.logo_path.split(/[\\/]/).pop())}` : "/static/logo.png"}" style="position:absolute">
+
+              <span id="b-prev-wm" style="position:absolute;white-space:nowrap;color:#fff;font-weight:700;line-height:1.2;text-shadow:0 1px 2px rgba(0,0,0,.6)"></span>
 
             </div>
+
+            <div class="hint" style="margin-top:10px;text-align:center">Changes here as you edit. Press Save kit to use it on your clips.</div>
 
           </div>
 
@@ -5230,6 +3642,12 @@ async function renderBrand() {
       </div>
 
     </div>`;
+
+  paintBumpers(kit);
+
+  view().querySelector(".page").addEventListener("input", () => updateBrandPreview(kit));
+
+  updateBrandPreview(kit);
 
   // logo upload wiring
   const logoFile = document.getElementById("b-logo-file");
@@ -5245,12 +3663,12 @@ async function renderBrand() {
       await api("/brand", { method: "PUT", body: { logo_path: res.path } });
       toast("Logo uploaded.");
       renderBrand();
-    } catch (err) { toast(err.message, true); }
+    } catch (err) { toast(err, true); }
     logoFile.value = "";
   });
   const clearLogo = document.querySelector('[data-action="brand-clear-logo"]');
   if (clearLogo) clearLogo.addEventListener("click", async () => {
-    try { await api("/brand", { method: "PUT", body: { logo_path: null } }); renderBrand(); } catch (err) { toast(err.message, true); }
+    try { await api("/brand", { method: "PUT", body: { logo_path: null } }); renderBrand(); } catch (err) { toast(err, true); }
   });
 
   // colour picker <-> text sync
@@ -5269,6 +3687,8 @@ async function renderBrand() {
       const col = document.getElementById("b-primary-c");
       if (txt) txt.value = c;
       if (col) col.value = c;
+      updateBrandPreview(kit);
+
     });
   });
 
@@ -5336,7 +3756,7 @@ async function showDiagnostics() {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
   }
 
@@ -5518,6 +3938,8 @@ const FACELESS_CAPTION_PREVIEW = {
   neon: { fg: "#00FFCC", hi: "#FF00FF", bg: "#070D11", sample: "NEON GLOW", upper: true, emph: "last" },
   karaoke: { fg: "#FFFFFF", hi: "#FFB300", bg: "#101214", sample: "Karaoke captions fill in", upper: false, emph: "karaoke" },
   clean: { fg: "#FFFFFF", hi: "#FFFFFF", bg: "#101214", sample: "Clean subtitles", upper: false, emph: "none" },
+
+  none: { fg: "#8A8F98", hi: "#8A8F98", bg: "#101214", sample: "No captions", upper: false, emph: "none" },
 };
 
 function facelessCaptionPreviewHtml(styleId) {
@@ -5856,7 +4278,7 @@ function facelessPreviewHtml(st) {
         <div class="fl-topic">${esc(topic || "Your topic appears here")}</div>
       </div>
       <div class="fl-frame-caption">
-        <div class="fl-cap-preview ${capClass}">${capHtml}</div>
+        ${spec.caption_style === "none" ? "" : `<div class="fl-cap-preview ${capClass}">${capHtml}</div>`}
       </div>
       <div class="fl-frame-bottom">
         <span class="fl-tag subtle">${ic("audio", 11)} ${esc(musicLabel)}</span>
@@ -6184,7 +4606,7 @@ function facelessAttachInputs() {
       } catch (err) {
         st.busy = false;
         st.error = err.message;
-        toast(err.message, true);
+        toast(err, true);
       }
       facelessPaintPage();
     });
@@ -6316,7 +4738,7 @@ async function renderFaceless() {
     st.error = err.message;
     if (facelessPageActive()) {
       facelessPaintPage();
-      toast(err.message, true);
+      toast(err, true);
     } else {
       view().innerHTML = `<div class="page"><div class="card alert">${esc(err.message)}</div></div>`;
     }
@@ -6955,7 +5377,7 @@ async function saveKey(kind) {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
     btns.forEach((b, i) => restoreButton(b, olds[i]));
 
@@ -7011,7 +5433,7 @@ async function testKey(kind) {
 
     paintKeyStatus(kind);
 
-    toast(err.message, true);
+    toast(err, true);
 
   } finally {
 
@@ -7051,7 +5473,7 @@ async function clearKey(kind) {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
     btns.forEach((b, i) => restoreButton(b, olds[i]));
 
@@ -7397,7 +5819,7 @@ function startSpeechPoll() {
 
     try { st = await api("/speech/install"); }
 
-    catch (err) { stopSpeechPoll(); toast(err.message, true); return; }
+    catch (err) { stopSpeechPoll(); toast(err, true); return; }
 
     paintSpeechInstall(st);
 
@@ -7461,7 +5883,7 @@ async function installSpeech() {
 
     buttons.forEach((b, i) => restoreButton(b, olds[i]));
 
-    toast(err.message, true);
+    toast(err, true);
 
   }
 
@@ -7645,7 +6067,7 @@ async function tabSettingsProjects(box) {
 
         ? data.items.map((p) => `<div class="jobrow">
 
-            <div><div class="t">${esc(p.title || p.id)}</div><div class="d">${esc(p.status)} · ${p.counts?.clips || 0} clips · ${p.counts?.rendered || 0} exported · ${esc(ago(p.updated_at || p.created_at))}</div></div>
+            <div><div class="t">${esc(p.title || p.id)}</div><div class="d">${esc(p.status)} · ${p.counts?.clips || 0} clip${p.counts?.clips === 1 ? "" : "s"} · ${p.counts?.rendered || 0} exported · ${esc(ago(p.updated_at || p.created_at))}</div></div>
 
             <button class="btn small" data-action="settings-delete" data-id="${esc(p.id)}" data-title="${esc(p.title || "Untitled")}">Delete</button>
 
@@ -7779,7 +6201,7 @@ function paintLogs() {
 
       paintLog();
 
-    } catch (err) { toast(err.message, true); }
+    } catch (err) { toast(err, true); }
 
   });
 
@@ -8768,7 +7190,7 @@ async function runJob(path, body) {
 
   } catch (err) {
 
-    toast(err.message, true);
+    toast(err, true);
 
   }
 
@@ -8820,7 +7242,7 @@ document.addEventListener("click", async (event) => {
 
           window.open(r.url, "_blank", "noopener");
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err, true); }
 
         return;
 
@@ -8876,7 +7298,7 @@ document.addEventListener("click", async (event) => {
 
           paintSettingsTab();
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err, true); }
 
         return;
 
@@ -8885,6 +7307,10 @@ document.addEventListener("click", async (event) => {
       case "close-drawer": document.getElementById("drawer-root").innerHTML = ""; return;
 
       case "close-modal": closeModal(); return;
+      case "post-text": showPostText(target.dataset.clip); return;
+
+      case "bulk-post-text": writeAllPosts(target); return;
+
       case "explain-clip": {
         const id = target.dataset.clip || clip?.id;
         if (id) showExplain(id);
@@ -9114,7 +7540,7 @@ document.addEventListener("click", async (event) => {
           st.busy = false;
           st.error = err.message;
           if (facelessPageActive()) facelessPaintPage();
-          toast(err.message, true);
+          toast(err, true);
         }
         return;
       }
@@ -9175,7 +7601,7 @@ document.addEventListener("click", async (event) => {
           if (row.job && st.activeJob && st.activeJob.id === row.job.id) st.activeJob = null;
           toast("Video deleted.");
         } catch (err) {
-          toast(err.message, true);
+          toast(err, true);
         }
         if (facelessPageActive()) facelessPaintPage();
         return;
@@ -9219,7 +7645,7 @@ document.addEventListener("click", async (event) => {
           img.error = err.message;
           if (previewBox) previewBox.innerHTML = facelessImagePreviewHtml(img.current);
           if (msg) msg.innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
-          toast(err.message, true);
+          toast(err, true);
         } finally {
           img.busy = false;
           btn.disabled = false;
@@ -9289,7 +7715,7 @@ document.addEventListener("click", async (event) => {
 
           if (preview) preview.innerHTML = `<div class="key-status hint bad">${ic("close", 14)}<span>${esc(err.message)}</span></div>`;
 
-          toast(err.message, true);
+          toast(err, true);
 
         } finally {
 
@@ -9319,7 +7745,7 @@ document.addEventListener("click", async (event) => {
 
         } catch (err) {
 
-          toast(err.message, true);
+          toast(err, true);
 
         } finally {
 
@@ -9351,7 +7777,7 @@ document.addEventListener("click", async (event) => {
 
           await loadSocialAccounts();
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err, true); }
 
         return;
 
@@ -9404,7 +7830,7 @@ document.addEventListener("click", async (event) => {
 
           try { await api(`/jobs/${state.job.id}/cancel`, { method: "POST" }); toast("Cancelling after this stage."); }
 
-          catch (err) { toast(err.message, true); }
+          catch (err) { toast(err, true); }
 
         }
 
@@ -9432,7 +7858,7 @@ document.addEventListener("click", async (event) => {
 
           }
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err, true); }
 
         return;
 
@@ -9573,7 +7999,7 @@ document.addEventListener("click", async (event) => {
 
           toast("Clip split in half.");
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err, true); }
 
         return;
 
@@ -9589,21 +8015,11 @@ document.addEventListener("click", async (event) => {
 
           toast("Joining the timeline. Watch the job list.");
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err, true); }
 
         return;
 
       }
-
-      case "close-editor": state.editor = null; document.getElementById("drawer-root").innerHTML = ""; return;
-
-      case "save-clip": await saveClip(); return;
-
-      case "editor-export":
-
-        if (state.editor) openExport([state.editor.clip.id]);
-
-        return;
 
       case "delete-project":
 
@@ -9623,7 +8039,7 @@ document.addEventListener("click", async (event) => {
 
           toast("Deleted.");
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err, true); }
 
         return;
 
@@ -9643,7 +8059,7 @@ document.addEventListener("click", async (event) => {
 
         });
 
-        if (state.editor) { state.editor = null; document.getElementById("drawer-root").innerHTML = ""; }
+        editor.close(true);
 
         return;
 
@@ -9673,17 +8089,21 @@ document.addEventListener("click", async (event) => {
 
             extras: {
 
-              logo_opacity: Number(document.getElementById("b-logo-opacity").value) || 1,
+              logo_opacity: brandNumber("b-logo-opacity", 1),
 
-              wm_opacity: Number(document.getElementById("b-wm-opacity").value) || 0.35,
+              wm_opacity: brandNumber("b-wm-opacity", 0.35),
 
               wm_position: document.getElementById("b-wm-pos").value,
+
+              wm_size: Number(document.getElementById("b-wm-size").value) || 1,
+
+              hide_captions: document.getElementById("b-hide-caps").checked,
 
               wm_use_logo: !!document.getElementById("b-wm-use-logo")?.checked,
 
               cap_size: Number(document.getElementById("b-cap-size").value) || 1,
 
-              cap_outline: Number(document.getElementById("b-cap-outline").value) || 2.5,
+              cap_outline: brandNumber("b-cap-outline", 2.5),
 
               cap_shadow: Number(document.getElementById("b-cap-shadow").value) || 0,
 
@@ -9707,7 +8127,7 @@ document.addEventListener("click", async (event) => {
 
           toast("Brand kit saved.");
 
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err, true); }
 
         return;
 

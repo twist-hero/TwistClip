@@ -388,16 +388,22 @@ def _decode_audio_to_array(media_path: Path, *, timeout_s: float | None = None):
     return audio
 
 
+# importlib.invalidate_caches() changes a cache shared by every thread: two page
+# loads at the same moment could raise KeyError. Every caller takes this lock.
+import_lock = threading.RLock()
+
+
 def faster_whisper_available() -> bool:
     import importlib
     import importlib.util
 
-    importlib.invalidate_caches()
-    try:
-        if importlib.util.find_spec("faster_whisper") is None:
+    with import_lock:
+        importlib.invalidate_caches()
+        try:
+            if importlib.util.find_spec("faster_whisper") is None:
+                return False
+        except (ImportError, ValueError):
             return False
-    except (ImportError, ValueError):
-        return False
     # Speech no longer depends on a compatible PyAV: audio is decoded through
     # ffmpeg and av.open is patched to tolerate removed kwargs.
     _patch_av_open()

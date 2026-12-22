@@ -322,7 +322,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     transcript = repo.get_transcript(source.id) if source else None
     brand = repo.get_brand_kit(workspace)
     ents = for_plan(args.plan or settings.get().default_plan)
-    watermark = "TWISTCLIP" if ents.watermark and not branding.logo_asset(brand) else None
+    watermark = branding.watermark_text(brand, plan_watermark=ents.watermark)
 
     written: list[Path] = []
     for i, clip in enumerate(clips[: args.render]):
@@ -452,7 +452,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     transcript = repo.get_transcript(source.id) if source else None
     brand = repo.get_brand_kit(workspace)
     ents = for_plan(args.plan or settings.get().default_plan)
-    watermark = "TWISTCLIP" if ents.watermark and not branding.logo_asset(brand) else None
+    watermark = branding.watermark_text(brand, plan_watermark=ents.watermark)
 
     written = []
     for i, clip in enumerate(clips[: args.render]):

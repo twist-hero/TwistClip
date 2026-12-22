@@ -90,12 +90,22 @@ def join_renders(
 
     parts: list[str] = []
     labels: list[str] = []
-    for i, _ in enumerate(usable):
+    for i, render in enumerate(usable):
+        # One video gets one intro and one outro, not one around every clip in it.
+        skip_s = render.intro_ms / 1000.0 if i > 0 else 0.0
+        cut_v = cut_a = ""
+        if skip_s or (render.outro_ms and i < len(usable) - 1):
+            end_ms = int(probe.probe(render.path)["duration_ms"])
+            if i < len(usable) - 1:
+                end_ms -= render.outro_ms
+            span = f"start={skip_s:.3f}:end={end_ms / 1000.0:.3f}"
+            cut_v = f"trim={span},setpts=PTS-STARTPTS,"
+            cut_a = f"atrim={span},asetpts=PTS-STARTPTS,"
         parts.append(
-            f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,"
+            f"[{i}:v]{cut_v}scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,"
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps={JOIN_FPS}[v{i}]"
         )
-        parts.append(f"[{i}:a]aresample={JOIN_SR},aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}]")
+        parts.append(f"[{i}:a]{cut_a}aresample={JOIN_SR},aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}]")
         labels.append(f"[v{i}][a{i}]")
 
     parts.append(f"{''.join(labels)}concat=n={len(usable)}:v=1:a=1[vout][aout]")

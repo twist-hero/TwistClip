@@ -486,7 +486,7 @@ def _validate_url(url: str) -> str:
             for info in socket.getaddrinfo(host, None):
                 addresses.append(info[4][0])
         except socket.gaierror:
-            raise ValidationError("That host could not be found.", code="url_host")
+            raise ValidationError("That website could not be found. Check the link for typing mistakes and check your internet.", code="url_host")
     for raw in addresses:
         try:
             addr = ipaddress.ip_address(raw)

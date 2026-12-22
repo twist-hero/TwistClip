@@ -333,3 +333,22 @@ def test_zip_bytes_are_the_bytes_on_disk(analysed):
         inside = bundle.read(name)
     on_disk = Path(result.path).read_bytes()
     assert hashlib.sha256(inside).hexdigest() == hashlib.sha256(on_disk).hexdigest()
+
+
+@needs_ffmpeg
+def test_a_good_export_clears_an_earlier_error(analysed):
+    project, clips, _, _ = analysed
+    quiet = lambda stage, value, message: None  # noqa: E731
+
+    def break_it():
+        repo.update_project(project.id, status=ProjectStatus.FAILED, error_code="internal", error_message="It broke.")
+
+    break_it()
+    runner.render_job(project, {"clip_ids": [clips[0].id], "short_side": 360}, on_stage=quiet)
+    after = repo.get_project_any(project.id)
+    assert (after.status, after.error_code, after.error_message) == (ProjectStatus.EXPORTED, None, None)
+
+    break_it()
+    runner.package_job(project, {"mode": "zip"}, on_stage=quiet)
+    after = repo.get_project_any(project.id)
+    assert (after.status, after.error_code) == (ProjectStatus.EXPORTED, None)
