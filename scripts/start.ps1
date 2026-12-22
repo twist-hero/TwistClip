@@ -1757,7 +1757,18 @@ function Invoke-Main {
     if ($LASTEXITCODE -eq 0) { $clipsaiOk = $true }
   } catch {}
   $clipsaiLabel = ''
-  if (-not $clipsaiOk) {
+  # A failed install fails the same way until Python changes, so do not repeat it on every start.
+  $clipsaiFailed = Join-Path $venvDir '.twistclip-clipsai-failed'
+  $clipsaiPy = Get-PythonVersion $venvPy
+  $clipsaiSkip = $false
+  if (-not $clipsaiOk -and (Test-Path -LiteralPath $clipsaiFailed -PathType Leaf)) {
+    try { $clipsaiSkip = ((Get-Content -LiteralPath $clipsaiFailed -Raw -ErrorAction Stop).Trim() -eq $clipsaiPy) } catch {}
+  }
+  if ($clipsaiSkip) {
+    Warn "ClipsAI did not install on Python $clipsaiPy before; using the heuristic scorer."
+    Say "    To try again, delete: $clipsaiFailed" 'DarkGray'
+    $clipsaiLabel = 'not installed - heuristic scorer'
+  } elseif (-not $clipsaiOk) {
     Write-Host ''
     Write-UiBoxTop 'Cyan'
     Write-UiBoxTitle 'CLIPSAI  -  optional smart clip finder' 'Cyan'
@@ -1798,6 +1809,7 @@ function Invoke-Main {
       $clipsaiLabel = 'installed'
     } else {
       Warn "ClipsAI could not be installed; the heuristic scorer will be used."
+      try { Set-Content -LiteralPath $clipsaiFailed -Value $clipsaiPy -Encoding ASCII } catch {}
       $diag = @()
       if ($clipsaiStdErr) { $diag += @($clipsaiStdErr | Where-Object { ([string]$_).Trim().Length -gt 0 }) }
       if ($clipsaiStdOut) { $diag += @($clipsaiStdOut | Where-Object { ([string]$_).Trim().Length -gt 0 }) }

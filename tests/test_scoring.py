@@ -7,11 +7,15 @@ a product that refuses to work when a provider is down.
 
 from __future__ import annotations
 
+import pytest
+
 from twistclip.domain.models import ProjectOptions, Segment, Transcript, Word
 from twistclip.media.audio import Envelope
 from twistclip.pipeline.score import (
     Candidate,
     _select,
+    _title_from,
+    _words_of,
     dedup_candidates,
     score_flow,
     score_hook,
@@ -66,6 +70,47 @@ def test_hook_rewards_a_strong_opener():
     strong = score_hook("Nobody tells you this about editing.", None, 0, 4_000)
     weak = score_hook("Editing takes a certain amount of practice.", None, 0, 4_000)
     assert strong > weak
+
+
+def test_hook_rewards_digits_in_the_opening():
+    with_number = score_hook("Exactly 300 dollars vanished from the account.", None, 0, 4_000)
+    without = score_hook("Exactly some dollars vanished from the account.", None, 0, 4_000)
+    assert with_number > without
+
+
+def test_title_keeps_numbers():
+    assert _title_from("300 dollars vanished today").startswith("300 dollars")
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("Вот почему большинство людей терпят неудачу", 6),
+        ("هذا هو السبب الذي يجعل معظم الناس يفشلون", 8),
+        ("यही कारण है कि ज्यादातर लोग असफल होते हैं", 9),
+        ("c'est très créé", 3),
+        ("这就是原因", 5),
+        ("don't stop well-known things", 4),
+    ],
+)
+def test_words_are_counted_in_every_script(text, count):
+    assert len(_words_of(text)) == count
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Вот почему большинство людей терпят неудачу когда начинают новый бизнес.",
+        "هذا هو السبب الذي يجعل معظم الناس يفشلون عندما يبدأون مشروعا جديدا.",
+        "यही कारण है कि ज्यादातर लोग नया काम शुरू करते समय असफल होते हैं।",
+    ],
+)
+def test_other_languages_get_clips_from_the_words(sentence):
+    span = 5_000
+    transcript = make_transcript([(sentence, i * span, i * span + 4_800) for i in range(40)])
+    clips = select_clips(transcript=transcript, env=None, options=ProjectOptions(), count=3)
+    assert len(clips) == 3
+    assert all(c.text for c in clips)
 
 
 def test_hook_uses_early_energy():

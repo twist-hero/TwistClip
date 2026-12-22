@@ -81,7 +81,7 @@ TIMESTAMP = re.compile(
 TAGS = re.compile(r"<[^>]+>|\{[^}]*\}")
 SIDECAR_SUFFIXES = (".srt", ".vtt", ".json")
 
-SENTENCE_END = ".!?…"
+SENTENCE_END = ".!?…。！？؟।"
 CLAUSE_END = ",;:—–"
 
 

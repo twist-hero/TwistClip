@@ -88,6 +88,7 @@ def _docs_token() -> str:
     token = secrets.token_urlsafe(24)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
         path.write_text(token, encoding="utf-8")
         settings.lock_file(path)
     except OSError:

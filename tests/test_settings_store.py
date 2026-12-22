@@ -153,6 +153,30 @@ def test_clear_removes_a_key() -> None:
     assert settings.keys_ready()["speech"] is False
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows file permissions")
+def test_the_lock_names_the_user_and_not_the_computer(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("USERNAME", "SAME")
+    monkeypatch.setenv("USERDOMAIN", "SAME")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(settings.subprocess, "run", lambda args, **kw: calls.append(args))
+    settings.lock_file(tmp_path / "file")
+    assert calls[0][-1] == "SAME\\SAME:F"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file permissions")
+def test_a_save_recovers_from_an_unreadable_temp_file(data_dir) -> None:
+    stuck = data_dir / "settings.json.tmp"
+    stuck.write_text("{}", encoding="utf-8")
+    settings.subprocess.run(
+        ["icacls", str(stuck), "/inheritance:r", "/grant:r", "*S-1-5-18:F"],
+        capture_output=True,
+        check=True,
+    )
+    assert settings.save_values({"groq_key": "gsk_after_stuck_1234"}) == {}
+    settings.refresh()
+    assert settings.saved("groq_key") == "gsk_after_stuck_1234"
+
+
 def test_a_blank_model_means_automatic() -> None:
     settings.save_values({"or_model": ""})
     assert settings.configured("or_model") == ""

@@ -23,7 +23,7 @@ from typing import Any, Sequence
 
 from twistclip.domain.models import ProjectOptions, Segment, Transcript, Word
 from twistclip.media.audio import Envelope, loudest_windows
-from twistclip.pipeline.transcribe import segment_words
+from twistclip.pipeline.transcribe import SENTENCE_END, segment_words
 
 WEIGHTS = {"hook": 0.34, "flow": 0.20, "value": 0.30, "trend": 0.16}
 
@@ -65,7 +65,14 @@ STOPWORDS = {
     "who", "which", "than", "then", "too", "very", "really", "well", "okay", "ok", "got",
 }
 
-_WORD = re.compile(r"[A-Za-z][A-Za-z'-]*")
+# Vowel signs and accents that ``\w`` leaves out; without them Hindi or Arabic
+# words break into pieces.
+_MARKS = r"\u0300-\u036f\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u0900-\u0963\u0966-\u0dff\u0e31-\u0e4e\u200c\u200d"
+# Chinese and Japanese have no spaces, so each character counts as a word.
+_CJK = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+_WORD = re.compile(rf"[{_CJK}]|[^\W\d_{_CJK}](?:[^\W\d_{_CJK}]|[{_MARKS}'-])*")
+_NUMBER = re.compile(r"\b\d[\d,.]*\b")
+_TITLE_WORD = re.compile(rf"{_NUMBER.pattern}|{_WORD.pattern}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,7 +139,7 @@ def score_hook(text: str, env: Envelope | None, start_ms: int, end_ms: int) -> f
         score += 15
     if any(head.startswith(op) for op in STRONG_OPENERS):
         score += 15
-    if re.search(r"\b\d[\d,.]*\b", " ".join(_words_of(text)[:12])):
+    if _NUMBER.search(" ".join(text.split()[:12])):
         score += 8
     if re.search(r"\b(you|your|you're)\b", head):
         score += 7
@@ -179,7 +186,7 @@ def score_flow(
         score += 4
 
     stripped = text.strip()
-    if stripped.endswith((".", "!", "?", "…")):
+    if stripped.endswith(tuple(SENTENCE_END)):
         score += 9
     elif stripped.endswith((",", ";")):  # a cut landing mid-clause
         score -= 7
@@ -209,7 +216,7 @@ def score_value(text: str, word_count: int, span_ms: int) -> float:
     # Lexical variety is a weak proxy: six distinct vague words score as high as
     # six distinct facts. So it contributes less than specificity does.
     score = 20.0 + density * 30.0
-    numbers = re.findall(r"\b\d[\d,.]*\b", text)
+    numbers = _NUMBER.findall(text)
     score += min(18.0, len(numbers) * 6.0)
 
     vague = sum(1 for w in words if w in VAGUE)
@@ -269,11 +276,12 @@ def _text_of(segments: Sequence[Segment]) -> str:
 
 
 def _title_from(text: str, max_chars: int = 62) -> str:
-    words = _words_of(text)[:10]
+    spoken = [w.lower() for w in _TITLE_WORD.findall(text)]
+    words = spoken[:10]
     while words and words[0] in STOPWORDS:
         words.pop(0)
     if not words:
-        words = _words_of(text)[:6]
+        words = spoken[:6]
     title = " ".join(words).strip()
     if not title:
         return "Untitled clip"

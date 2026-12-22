@@ -300,6 +300,11 @@ def lock_file(path: Path) -> None:
     user = os.environ.get("USERNAME") or ""
     if not user:
         return
+    # A bare name resolves to the computer when the PC and the user share a name,
+    # which locks the user out of their own file.
+    domain = os.environ.get("USERDOMAIN") or ""
+    if domain:
+        user = f"{domain}\\{user}"
     try:
         subprocess.run(
             ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
@@ -406,7 +411,10 @@ def _write_saved(doc: dict[str, str]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / SAVED_FILE
     tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(_encrypt_doc(doc), indent=2), encoding="utf-8")
+    text = json.dumps(_encrypt_doc(doc), indent=2)
+    # An interrupted save can leave a temp file that can be deleted but not reopened.
+    tmp.unlink(missing_ok=True)
+    tmp.write_text(text, encoding="utf-8")
     lock_file(tmp)
     tmp.replace(target)
     lock_file(target)
