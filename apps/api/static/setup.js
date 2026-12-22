@@ -1,19 +1,21 @@
-// AI setup: the four jobs TwistClip can do with help, in plain words. Each job
-// says whether it is ready, and opens to three steps: get a key, paste it, check it.
+// AI setup: one picture of a finished clip, with a line from each part of it to
+// the helper that makes that part. Any key goes in the box on top; opening a
+// helper shows how to get its key, change it or remove it.
 
+// In the order their parts sit on the clip, from top to bottom.
 const JOBS = [
-  { id: "groq", key: "groq_key", title: "Write down the words", who: "Groq", home: "https://console.groq.com/keys", starts: ["gsk_"], sample: "gsk_…",
-    does: "Turns the voice in your video into words with the exact time of each one. Captions and clips are made from them.",
-    without: "Without this, a video needs its own subtitle file (.srt or .vtt)." },
-  { id: "or", key: "or_key", title: "Pick the best moments", who: "OpenRouter", home: "https://openrouter.ai/keys", starts: ["sk-or-"], sample: "sk-or-…",
+  { id: "or", key: "or_key", title: "Finds the best part and writes the title", part: "the title", who: "OpenRouter", home: "https://openrouter.ai/keys", starts: ["sk-or-"], sample: "sk-or-…",
     does: "Reads everything that was said, chooses the parts people will watch, and writes a title and headline for each clip.",
     without: "Without this, built-in rules choose the clips. That works, but the AI understands the story better.",
     more: [["or_model", "Model", "Chosen for you", "Leave this empty to use the free models in turn."]] },
-  { id: "pollinations", key: "pollinations_key", title: "Make faceless videos", who: "Pollinations", home: "https://enter.pollinations.ai/keys", starts: ["sk_", "pk_"], sample: "sk_…",
+  { id: "pollinations", key: "pollinations_key", title: "Draws pictures for faceless videos", part: "faceless pictures", who: "Pollinations", home: "https://enter.pollinations.ai/keys", starts: ["sk_", "pk_"], sample: "sk_…",
     does: "Writes the story, draws the pictures and speaks the voice for videos without a camera.",
     without: "Without this, the Faceless page cannot make videos. Nothing else needs it.",
     more: [["pollinations_model", "Picture model", "flux", ""], ["pollinations_base", "Address", "https://gen.pollinations.ai", "Change this only if you run your own copy."]] },
-  { id: "postiz", key: "postiz_key", title: "Post to social media", who: "Postiz", home: "https://app.postiz.com", starts: [], sample: "Your Postiz key",
+  { id: "groq", key: "groq_key", title: "Listens and writes the captions", part: "the captions", who: "Groq", home: "https://console.groq.com/keys", starts: ["gsk_"], sample: "gsk_…",
+    does: "Turns the voice in your video into words with the exact time of each one. Captions and clips are made from them.",
+    without: "Without this, a video needs its own subtitle file (.srt or .vtt)." },
+  { id: "postiz", key: "postiz_key", title: "Posts it for you", part: "posting", who: "Postiz", home: "https://app.postiz.com", starts: ["pos_"], sample: "Your Postiz key",
     does: "Sends finished clips to TikTok, YouTube, Instagram and more, now or at a time you choose.",
     without: "Without this, you download your clips and post them yourself.",
     more: [["postiz_base", "Address", "https://api.postiz.com", "Change this only if you run your own Postiz."], ["postiz_client_id", "Client ID", "pca_…", "Only for signing in with Postiz."],
@@ -34,23 +36,25 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
   const checks = (state.keyChecks ||= {});
   let data = null;
   let install = null;
+  let lit = ""; // the part that lights up because its key was just added
   const job = (id) => JOBS.find((j) => j.id === id);
   const saved = (j) => data.keys?.[j.key] || { set: false };
   const local = () => Boolean(data.asr?.faster_whisper || install?.installed);
 
   function status(j) {
     if (checks[j.id]?.ok === false && saved(j).set) return ["bad", "The key does not work"];
-    if (saved(j).set) return ["ok", `Ready with ${j.who}`];
-    if (j.id === "groq" && local()) return ["ok", "Ready on this computer"];
+    if (saved(j).set) return ["ok", `${j.who} ${checks[j.id]?.ok ? "works" : "is ready"}`];
+    if (j.id === "groq" && local()) return ["ok", "Works on this computer"];
     if (j.id === "or") return ["soft", "Works, better with a key"];
     return ["", "Needs a key"];
   }
 
   function said(id) {
     const c = checks[id];
-    if (!c) return "";
+    if (!c) return id === "any" ? `<p class="su-hint">TwistClip sees whose key it is, checks it and saves it in the right place.</p>` : "";
     if (c.busy) return `<p class="su-said"><span class="spinner"></span>${esc(c.text || "Checking the key")}</p>`;
-    return `<p class="su-said ${c.ok ? "ok" : "bad"}">${ic(c.ok ? "check" : "close", 17)}<span>${esc(c.text)}${c.move ? ` <button type="button" class="su-link" data-su="move" data-to="${c.move}">Put it there for me</button>` : ""}${c.force ? ` <button type="button" class="su-link" data-su="force">Save it anyway</button>` : ""}</span></p>`;
+    const link = (act, to, label) => ` <button type="button" class="su-link" data-su="${act}" data-to="${to}">${label}</button>`;
+    return `<p class="su-said ${c.ask ? "" : c.ok ? "ok" : "bad"}">${c.ask ? "" : ic(c.ok ? "check" : "close", 17)}<span>${esc(c.text)}${c.move ? link("move", c.move, "Put it there for me") : ""}${c.force ? link("force", c.force, "Save it anyway") : ""}</span></p>${c.pick ? `<div class="fv-acts su-pick">${JOBS.map((j) => `<button type="button" class="fv-btn" data-su="for" data-to="${j.id}">${j.who}</button>`).join("")}</div>` : ""}`;
   }
 
   function keyForm(j) {
@@ -94,38 +98,66 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     return "";
   }
 
-  function panel(j) {
-    const [tone, text] = status(j);
-    const side = here(j);
-    return `<details class="su-job ${tone}" name="setup" data-job="${j.id}" ${state.setupOpen === j.id ? "open" : ""}>
-      <summary><i aria-hidden="true">${tone === "ok" ? ic("check", 16) : tone === "bad" ? ic("close", 16) : ""}</i><b>${j.title}</b><span>${text}</span>${ic("right", 18)}</summary>
-      <div class="su-body"><p class="su-does">${j.does}${saved(j).set || (j.id === "groq" && local()) ? "" : ` ${j.without}`}</p>
-        <div class="su-cols ${side ? "two" : ""}">${keyForm(j)}${side}</div></div>
-    </details>`;
+  // ---- the clip ------------------------------------------------------------
+
+  // Every part takes the state of its helper: full colour, or grey and dotted.
+  function clip(open) {
+    const tone = Object.fromEntries(JOBS.map((j) => [j.id, status(j)[0] || "no"]));
+    const part = (id, art) => `<g class="cp ${tone[id]}${lit === id ? " lit" : ""}${open && open !== id ? " off" : ""}" data-su="open" data-to="${id}">${art}</g>`;
+    const line = (id, d, y) => `<g class="cp ln ${tone[id]}"><path d="${d}"/><circle cx="268" cy="${y}" r="5"/></g>`;
+    return `<svg class="su-clip" viewBox="0 0 276 416" aria-hidden="true">
+      <clipPath id="su-cut"><rect width="226" height="416" rx="20"/></clipPath>
+      <g clip-path="url(#su-cut)">${part("pollinations", `<rect class="c1" width="226" height="416"/><circle class="c2" cx="158" cy="146" r="34"/>
+        <path class="c3" d="M0 236L58 160L104 214L150 176L226 246V416H0Z"/><path class="c4" d="M0 286C60 246 150 300 226 258V416H0Z"/>
+        <path class="c5" d="M84 416C84 350 90 332 112 332C134 332 142 350 142 416Z"/><circle class="c5" cx="113" cy="312" r="17"/>`)}<rect y="322" width="226" height="94" fill="#08090A"/></g>
+      <rect class="su-edge" x="1" y="1" width="224" height="414" rx="19"/>
+      ${part("or", `<rect class="bx" x="20" y="26" width="186" height="52" rx="8"/>${tone.or === "ok" ? `<text x="113" y="48">He quit his job</text><text x="113" y="67">for this one idea</text>` : `<text x="113" y="57">Clip 1</text>`}`)}
+      ${part("groq", tone.groq === "ok" ? `<rect class="hit" x="14" y="238" width="198" height="44"/><text class="w" x="44" y="269">and</text><text class="w" x="103" y="269">then</text><text class="w" x="172" y="269">it hit</text>` : `<rect class="bx" x="20" y="238" width="186" height="44" rx="8"/><text x="113" y="265">No captions yet</text>`)}
+      ${part("postiz", `<rect class="bx" x="18" y="338" width="190" height="52" rx="12"/><g class="so"><path d="M74 356v12.500a5 5 0 1 1-4-4.900M74 356c.6 3.200 2.800 5.200 6 5.500"/><rect x="100" y="356" width="26" height="18" rx="5"/><path d="M110.500 361.500v7l6-3.500z"/><rect x="146" y="354" width="21" height="21" rx="6"/><circle cx="156.500" cy="364.500" r="4.600"/></g>`)}
+      ${open ? "" : line("or", "M206 52H262", 52) + line("pollinations", "M192 156H262", 156) + line("groq", "M212 260H262", 260) + line("postiz", "M208 364H262", 364)}
+    </svg>`;
   }
 
-  function headline(ready) {
-    const words = JOBS[0];
-    if (status(words)[0] !== "ok") return "Start with the first one. Without it TwistClip cannot hear what is said in your videos.";
-    if (ready === JOBS.length) return "Everything is ready.";
-    return "You can already make clips. Each one you add lets TwistClip do more.";
+  function row(j) {
+    const [tone, text] = status(j);
+    return `<li><button type="button" class="su-row ${tone}" data-su="open" data-to="${j.id}"><b>${j.title}</b>
+      <span class="su-is">${tone === "ok" ? ic("check", 15) : tone === "bad" ? ic("close", 15) : ""}${text}</span>${tone === "" || tone === "soft" ? `<em>Get ${j.id === "or" ? "an" : "a"} ${j.who} key</em>` : ic("right", 18)}</button></li>`;
+  }
+
+  function panel(j) {
+    const [tone, text] = status(j);
+    return `<section class="su-one" aria-labelledby="su-t"><button type="button" class="su-back" data-su="open" data-to="">${ic("back", 16)}All helpers</button>
+      <h1 id="su-t" tabindex="-1">${j.title}</h1><p class="su-is ${tone}">${tone === "ok" ? ic("check", 15) : tone === "bad" ? ic("close", 15) : ""}${text}</p>
+      <p class="su-does">${j.does}${saved(j).set || (j.id === "groq" && local()) ? "" : ` ${j.without}`}</p>
+      ${keyForm(j)}${here(j)}</section>`;
+  }
+
+  const list = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0]);
+
+  function headline() {
+    const broken = JOBS.filter((j) => status(j)[0] === "bad");
+    const missing = JOBS.filter((j) => status(j)[0] !== "ok");
+    if (broken.length) return ["A key stopped working", `Look at ${list(broken.map((j) => j.who))} below to fix it.`];
+    if (!missing.length) return ["Your clip is complete", "Every helper is ready, from the first word to the post."];
+    if (status(job("groq"))[0] !== "ok") return ["Start with the captions", "Without them TwistClip cannot hear what is said in your videos."];
+    return [missing.length === 1 ? "Your clip is almost complete" : "Your clip is coming together", `Each helper makes one part of it. Still to add: ${list(missing.map((j) => j.part))}.`];
   }
 
   function paint(box) {
-    const ready = JOBS.filter((j) => status(j)[0] === "ok").length;
+    const open = job(state.setupOpen);
+    const [title, lead] = headline();
     box.innerHTML = `<div class="su">
-      <header><h1>AI setup</h1><p>${headline(ready)}</p>
-        <div class="su-meter" role="img" aria-label="${ready} of ${JOBS.length} ready">${JOBS.map((j) => `<i class="${status(j)[0]}"></i>`).join("")}<span>${ready} of ${JOBS.length} ready</span></div></header>
-      <div class="su-jobs">${JOBS.map(panel).join("")}</div>
+      ${open ? "" : `<header><h1>${title}</h1><p>${lead}</p></header>
+      <form class="su-form su-any" data-kind="any" autocomplete="off">
+        <div class="su-paste"><label class="su-key"><span class="sr">Any key</span><input type="password" data-main spellcheck="false" autocomplete="off" placeholder="Paste any key here"><button type="button" data-su="show" aria-pressed="false">Show</button></label><button class="fv-make" type="submit">Add key</button></div>
+        <div role="status" data-su-said="any">${said("any")}</div></form>`}
+      <div class="su-board ${open ? "one" : ""}">${clip(open?.id)}${open ? panel(open) : `<ul class="su-jobs">${JOBS.map(row).join("")}</ul>`}</div>
       <footer><div><h2>Your keys stay here</h2><p>They are saved in a file on this computer that only your Windows account can read, and are sent only to the service they belong to.</p><code>${esc(data.data_dir)}\\settings.json</code></div>
         <div class="fv-acts"><button type="button" class="fv-btn" data-action="check">Test everything</button><a class="fv-btn" href="#/agents">Connect AI agents</a></div></footer>
     </div>`;
-    box.querySelectorAll(".su-job").forEach((d) => d.addEventListener("toggle", () => {
-      if (d.open) state.setupOpen = d.dataset.job;
-      else if (state.setupOpen === d.dataset.job) state.setupOpen = "";
-    }));
+    lit = "";
     box.querySelectorAll(".su-form").forEach((f) => {
-      f.addEventListener("submit", (e) => { e.preventDefault(); connect(f.dataset.kind, f); });
+      f.addEventListener("submit", (e) => { e.preventDefault(); if (f.dataset.kind === "any") add(f); else connect(f.dataset.kind, f); });
       f.addEventListener("input", (e) => { if (e.target.matches("[data-main]")) recognise(f, e.target.value); });
     });
     const root = box.querySelector(".su");
@@ -133,12 +165,28 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
       const b = e.target.closest("[data-su]");
       if (!b) return;
       const form = b.closest(".su-form");
-      const act = { show, check: () => check(form.dataset.kind), clear: () => clear(form.dataset.kind, b), move: () => move(form, b.dataset.to), force: () => connect(form.dataset.kind, form, true), accounts }[b.dataset.su];
+      const own = form?.dataset.kind;
+      const act = { show, accounts, open: () => visit(b.dataset.to), check: () => check(own), clear: () => clear(own, b), move: () => move(form, b.dataset.to), for: () => add(form, b.dataset.to),
+        force: () => (own === "any" ? add(form, b.dataset.to, true) : connect(own, form, true)) }[b.dataset.su];
       act(b);
     });
     paintSpeechInstall(install || {});
     if (install?.running) startSpeechPoll();
     accounts();
+  }
+
+  // Open one helper beside the clip, or go back to all of them.
+  async function visit(id) {
+    const from = state.setupOpen;
+    if (id === from) return;
+    state.setupOpen = id;
+    delete checks.any;
+    if (id === "groq") install = await api("/speech/install").catch(() => install);
+    const box = document.getElementById("stab");
+    if (state.setupOpen !== id || !box?.querySelector(".su")) return;
+    paint(box);
+    (id ? box.querySelector("#su-t") : box.querySelector(`.su-row[data-to="${from}"]`))?.focus({ preventScroll: true });
+    box.closest(".pg").scrollIntoView({ block: "start" });
   }
 
   function show(b) {
@@ -155,60 +203,79 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     document.querySelectorAll(`.su-form[data-kind="${kind}"] button`).forEach((b) => { b.disabled = Boolean(check?.busy); });
   }
 
-  // A key pasted in the wrong place is the most common slip, so say where it goes.
+  // Say whose key it is while it is typed. In a helper's own form, a key that
+  // belongs to another helper is the most common slip.
   function recognise(form, value) {
     const kind = form.dataset.kind;
+    if (checks[kind]?.busy) return;
     const owner = keyOwner(value);
-    if (owner && owner !== kind) tell(kind, { ok: false, text: `This is a key from ${job(owner).who}. It belongs under “${job(owner).title}”.`, move: owner });
+    if (kind === "any") tell(kind, owner ? { ask: true, text: `This is a key for ${job(owner).who}.${saved(job(owner)).set ? " It will take the place of the one you have." : ""}` } : null);
+    else if (owner && owner !== kind) tell(kind, { ok: false, text: `This is a key for ${job(owner).who}, not ${job(kind).who}.`, move: owner });
     else tell(kind, null);
   }
 
-  function move(form, to) {
-    const from = form.querySelector("[data-main]");
-    const value = from.value.trim();
-    from.value = "";
+  async function move(form, to) {
+    const value = form.querySelector("[data-main]").value.trim();
     tell(form.dataset.kind, null);
-    state.setupOpen = to;
-    const target = document.querySelector(`.su-job[data-job="${to}"]`);
-    target.open = true;
-    const input = target.querySelector("[data-main]");
-    const fold = input.closest("details:not(.su-job)");
+    await visit(to);
+    const input = document.querySelector(`.su-form[data-kind="${to}"] [data-main]`);
+    if (!input) return;
+    const fold = input.closest("details");
     if (fold) fold.open = true;
     input.value = value;
     input.focus();
   }
 
+  // The box on top: find out whose key it is, then save it there.
+  async function add(form, to, force = false) {
+    if (checks.any?.busy) return;
+    const input = form.querySelector("[data-main]");
+    const key = input.value.trim();
+    if (!key) { tell("any", { ok: false, text: "Paste a key first." }); input.focus(); return; }
+    const kind = to || keyOwner(key);
+    if (!kind) { tell("any", { ask: true, pick: true, text: "Which helper is this key for?" }); return; }
+    await store(kind, key, {}, force, "any");
+  }
+
   async function connect(kind, form, force = false) {
     if (checks[kind]?.busy) return;
-    const j = job(kind);
     const key = form.querySelector("[data-main]").value.trim();
     const body = {};
     form.querySelectorAll(".su-more [data-key]").forEach((input) => {
       const value = input.value.trim();
       if (value !== (input.dataset.was || "")) body[input.dataset.key] = value;
     });
-    const extra = Object.keys(body).length > 0;
-    if (!key && !extra) {
+    if (!key && !Object.keys(body).length) {
       tell(kind, { ok: false, text: "Paste the key first." });
       form.querySelector("[data-main]").focus();
       return;
     }
+    await store(kind, key, body, force, kind);
+  }
+
+  // Check a key, then save it. ``at`` is the form that shows how it goes.
+  async function store(kind, key, body, force, at) {
+    const j = job(kind);
+    const extra = Object.keys(body).length > 0;
     let result = null;
     try {
       if (key && !extra && !force) {
-        tell(kind, { busy: true, text: `Asking ${j.who} about the key` });
+        tell(at, { busy: true, text: `Asking ${j.who} about the key` });
         result = await api("/settings/keys/test", { method: "POST", body: { name: kind, key } });
-        if (!result.ok) { tell(kind, { ok: false, text: result.detail || "The key did not work.", force: true }); return; }
+        if (!result.ok) { tell(at, { ok: false, text: result.detail || "The key did not work.", force: kind }); return; }
       }
-      tell(kind, { busy: true, text: "Saving" });
+      tell(at, { busy: true, text: "Saving" });
       if (key) body[j.key] = key;
       await api("/settings/keys", { method: "POST", body });
       if (extra && (key || saved(j).set) && !force) result = await api("/settings/keys/test", { method: "POST", body: { name: kind } });
       checks[kind] = result ? { ok: Boolean(result.ok), text: result.detail || "The key works." } : { ok: true, text: "Saved on this computer." };
+      const good = checks[kind].ok;
+      if (at === "any") checks.any = { ok: good, text: checks[kind].text };
+      if (key && good) lit = kind;
       await reload();
-      toast(`${j.title}: ${checks[kind].ok ? "ready" : "saved, but the key does not work"}.`, !checks[kind].ok);
+      toast(good ? `${j.who} is ready.` : `${j.who} was saved, but the key does not work.`, !good);
     } catch (err) {
-      tell(kind, { ok: false, text: err.message });
+      tell(at, { ok: false, text: err.message });
     }
   }
 
@@ -273,9 +340,12 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
 
   async function render(box) {
     await load();
-    if (state.setupOpen === undefined) state.setupOpen = JOBS.find((j) => status(j)[0] !== "ok")?.id || "";
+    delete checks.any;
     paint(box);
   }
 
-  return { render };
+  // Coming to the page starts at the whole clip, not at the helper opened last.
+  const home = () => { state.setupOpen = ""; };
+
+  return { render, home };
 }

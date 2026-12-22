@@ -216,6 +216,7 @@ export function createSettings({ view, api, API, esc, ic, mb, ago, toast, copyTe
   function open(id) {
     tab = TABS.some(([t]) => t === id) ? id : "overview";
     stopLog();
+    if (tab === "ai") setup.home();
     nav(tab === "ai" ? "ai" : "settings");
     view().querySelectorAll(".st-tabs [data-stab]").forEach((b) => b.toggleAttribute("aria-current", b.dataset.stab === tab));
     view().querySelector(`.st-tabs [data-stab="${tab}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });

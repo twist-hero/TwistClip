@@ -8,7 +8,7 @@ const STEPS = [
   { at: "projects", on: [".hm-grid", ".pg-empty"], title: "Your clips are kept here", body: "Open a project to play each clip, see its score, and save it. Press Edit to cut words, move captions, add music and undo any change." },
   { at: "brand", on: [".br-phone", "#b-prev"], title: "Make it yours", body: "Set your caption colours, watermark, logo, intro and outro once. The phone shows every change straight away, and all new exports use it." },
   { at: "faceless", on: [".fv-topic", ".fv-steps"], title: "Videos without a camera", body: "Give a topic, pick a voice, music and a look, and TwistClip writes and makes the video. This part needs a Pollinations key." },
-  { at: "settings/ai", on: [".su-jobs"], title: "Add your free keys", body: "Each line is one job. Open it, get the key from the website it names, paste it and press Save and check. TwistClip tells you straight away if it works." },
+  { at: "settings/ai", on: [".su-any", ".su-board"], title: "Add your free keys", body: "Paste any key here. TwistClip sees whose it is, checks it and saves it. The clip below shows what each helper makes, and you can open a helper to find out how to get its key." },
   { at: "home", on: [".rail-help"], title: "That is all you need", body: "This button opens the setup guide whenever you get stuck, and you can take the tour again from there. Now add your first video." },
 ];
 
@@ -186,8 +186,8 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
       </ol>
       <h3>If something is not right</h3>
       <div class="gd-ask">
-        ${ask("It cannot hear my video", "Open AI setup and look at the first line. Add a Groq key, or press Install it here to use this computer.")}
-        ${ask("A key is refused", "Copy the whole key again and paste it on the line of the website it came from. If it belongs to a different line, TwistClip offers to move it.")}
+        ${ask("It cannot hear my video", "Open AI setup and choose Listens and writes the captions. Add a Groq key, or press Install it here to use this computer.")}
+        ${ask("A key is refused", "Copy the whole key again and paste it in the box at the top of AI setup. TwistClip finds out which helper it belongs to.")}
         ${ask("A video stopped halfway", "Open the project and press Try again. The Health page says what went wrong.")}
         ${ask("How do I make a faceless video?", "Add a Pollinations key in AI setup. Then open Faceless videos in the left bar and answer the questions.")}
         ${ask("How do I post to TikTok or YouTube?", "Connect Postiz in AI setup and add your accounts there. Each finished video then has a Post button in the Asset library.")}
