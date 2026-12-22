@@ -345,3 +345,45 @@ def test_hf_download_timeout_is_bounded(monkeypatch):
         assert float(os.environ["HF_HUB_DOWNLOAD_TIMEOUT"]) == 20.0
     finally:
         os.environ.pop("HF_HUB_DOWNLOAD_TIMEOUT", None)
+
+
+def test_a_graphics_card_without_its_library_is_not_used(monkeypatch):
+    import ctypes
+    import sys
+    import types
+
+    from twistclip.pipeline import transcribe as T
+
+    def missing(*args, **kwargs):
+        raise OSError("cublas64_12.dll not found")
+
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(get_cuda_device_count=lambda: 1))
+    monkeypatch.setattr(ctypes, "WinDLL", missing, raising=False)
+    monkeypatch.setattr(ctypes, "CDLL", missing)
+    T.cuda_ready.cache_clear()
+    try:
+        assert T.cuda_ready() is False
+    finally:
+        T.cuda_ready.cache_clear()
+
+
+def test_a_failing_graphics_card_is_retried_on_the_processor(monkeypatch, tmp_path):
+    from twistclip.domain.models import Segment
+    from twistclip.pipeline import transcribe as T
+
+    tried = []
+
+    def fake_local(path, *, language, model_size, device, compute_type, on_progress=None):
+        tried.append((device, compute_type))
+        if device == "cuda":
+            raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+        return [Word(text="hello", start_ms=0, end_ms=400)], [Segment(text="hello", start_ms=0, end_ms=400, index=0)], "en"
+
+    media = tmp_path / "clip.mp4"
+    media.write_bytes(b"graphics card test")
+    monkeypatch.setenv("TWISTCLIP_ASR_DEVICE", "cuda")
+    monkeypatch.setenv("TWISTCLIP_ASR_COMPUTE", "int8")
+    monkeypatch.setattr(T, "faster_whisper_available", lambda: True)
+    monkeypatch.setattr(T, "_transcribe_local", fake_local)
+    assert T.transcribe(media, language="en", backend="faster-whisper").words[0].text == "hello"
+    assert tried == [("cuda", "int8"), ("cpu", "int8")]

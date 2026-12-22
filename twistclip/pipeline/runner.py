@@ -101,7 +101,7 @@ def emit(job_id: str, stage: str, progress: float, message: str = "") -> None:
     log.info("[job %s] %s %d%% %s", job_id, stage, round(progress * 100), message)
 
 
-def _clip_state(project: Project) -> ClipState:
+def clip_state(project: Project) -> ClipState:
     opts = project.options
     return ClipState(
         ratio=opts.ratio,
@@ -117,7 +117,7 @@ def _clip_state(project: Project) -> ClipState:
 
 def _candidates_to_clips(project: Project, candidates: list[score.Candidate], existing: list[Clip]) -> list[Clip]:
     """Turn ranked windows into clip rows, preserving user edits by span."""
-    state = _clip_state(project)
+    state = clip_state(project)
     edited = {(c.start_ms, c.end_ms): c for c in existing}
     out: list[Clip] = []
     for idx, cand in enumerate(candidates):
@@ -566,7 +566,7 @@ def split_job(
         raise MediaError("The source is too short for that many parts.", code="source_too_short")
 
     on_stage("split", 0.5, f"Splitting into {count} parts")
-    state = _clip_state(project)
+    state = clip_state(project)
     clips: list[Clip] = []
     for i in range(count):
         start = i * per

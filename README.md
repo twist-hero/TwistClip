@@ -17,6 +17,23 @@ python -m twistclip.cli serve
 # open http://localhost:8080
 ```
 
+### The screens
+
+| Page | What it does |
+|---|---|
+| Home | Paste a link or upload a file, then **Make clips**. Shows the last project and anything still running. |
+| Make clips | Shape, length, number of clips, genre and captions, with a phone preview drawn to scale. |
+| My projects | Every clip with its score and the reason it was picked. |
+| Editor | Cut words, move captions, change layout, add music, undo. |
+| Faceless videos | Topic to finished video. Needs a Pollinations key. |
+| Brand style | Caption colours, watermark, logo, intro and outro, previewed on a phone. |
+| Settings | AI setup, exports, storage, this PC, projects and the live log. |
+| Health | What works, what does not, and what to do about it. |
+| Connect AI agents | Ready-made config for each MCP client. |
+
+New users get a short tour over the real pages. The **?** button in the left bar opens the setup guide and
+can start the tour again.
+
 ### Share it with a friend (Windows one-click)
 
 Double-click **`Make-Share-Zip.bat`**. It builds a clean zip in `dist\` (for example
@@ -55,11 +72,9 @@ Friends' copies check the repository configured in `scripts\update-source.json` 
 So the workflow is just: make your changes, commit them, and `git push` to `main`. Friends get the update the
 next time they start TwistClip (if the app is already open, close the TWISTCLIP window first).
 
-**Important:** automatic updates need the GitHub repository to be **public** (or the friend's copy must have
-git access to it). `github.com/twist-hero/TwistClip` is currently private, so `Make-Share-Zip.bat` warns about
-this. Make it public on GitHub (`Settings → General → Danger Zone → Change visibility → Public`) before
-sharing. The share zip needs to include the updated launcher only once; after that, future updates arrive
-automatically.
+**Important:** automatic updates need the GitHub repository to stay **public** (or the friend's copy must
+have git access to it). The share zip needs to include the updated launcher only once; after that, future
+updates arrive automatically.
 
 No API keys required. The heuristic scorer produces clips, transcripts come from a sidecar SRT or a
 local ASR engine when one is installed, and renders run through ffmpeg. Adding a model key upgrades
@@ -67,9 +82,11 @@ the selection quality; it does not gate the product. That is a deliberate invers
 which refuses to create a project until two provider keys are configured.
 
 The same two free keys the reference asks for also work here, and you can paste them in the app:
-**Settings → AI setup**. Groq writes the speech with word timestamps, OpenRouter picks the moments.
+**Settings → AI setup**. Each line there is one job: Groq writes down the words, OpenRouter picks the
+moments, Pollinations makes faceless videos and Postiz posts to social accounts. Paste a key and press
+**Save and check** to store it and test it in one go.
 They are saved in `<data dir>/settings.json`, which only your user account can read, and the browser
-ever gets the value back, only a mask. A saved key wins over `GROQ_API_KEY` /
+never gets the value back, only a mask. A saved key wins over `GROQ_API_KEY` /
 `OPENROUTER_API_KEY` in the environment. Remove a key in the same page and the app falls back to
 the local scorer and any sidecar transcript.
 
@@ -99,6 +116,7 @@ twistclip/
 ├── llm/             model gateway with prompt cache; heuristic fallback
 apps/
 ├── api/             FastAPI service: REST v1 + SSE job events + the app shell
+│   └── static/      the app itself: plain JavaScript modules, one per page, no build step
 └── web/             Next.js client (production front end)
 tests/               golden-file renders, plan-compiler units, scoring, tenancy
 infra/               Dockerfiles and compose
@@ -154,7 +172,7 @@ and prints the output path. It needs nothing but ffmpeg.
 
 `tools/mcp_server.py` is an MCP server with two transports: stdio and HTTP. It exposes
 projects, clips, renders, auto-edit, packaging, jobs and a status check as 16 tools.
-Start TWISTCLIP first. The **Agents** page in the app shows a ready-made config for every
+Start TWISTCLIP first. The **Connect AI agents** page in the app shows a ready-made config for every
 client below, with a Copy button.
 
 HTTP (Streamable): `http://127.0.0.1:8080/api/v1/mcp` - `POST` one JSON-RPC message.

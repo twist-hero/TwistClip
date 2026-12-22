@@ -203,7 +203,7 @@ def test_energy_only_path_works_without_words():
         transcript=Transcript(), env=flat_envelope(30), options=options, count=2
     )
     assert clips
-    assert "energy" in clips[0].rationale.lower()
+    assert "no speech was found" in clips[0].rationale.lower()
 
 
 def test_no_words_and_no_energy_returns_nothing():
@@ -271,7 +271,7 @@ def test_heuristic_prefilter_limits_candidates(monkeypatch):
     import twistclip.pipeline.score as S
     seen = {}
 
-    def fake_refine(candidates, gateway, *, count):
+    def fake_refine(candidates, gateway, *, count, genre):
         seen["n"] = len(candidates)
         return list(candidates)
 

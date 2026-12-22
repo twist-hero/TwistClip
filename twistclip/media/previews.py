@@ -77,16 +77,16 @@ def clip_preview(clip: Clip, source: Source) -> Path:
         return _make(target, args, timeout=max(180.0, seconds * 6 + 60))
 
 
-def source_frame(source: Source, index: int) -> Path:
+def source_frame(source: Source, index: int, *, height: int = 200) -> Path:
     """One of a few evenly spaced stills from the whole video."""
     index = max(0, min(FRAMES - 1, index))
-    target = _folder("frames") / f"{source.id}-{index}.jpg"
+    target = _folder("frames") / f"{source.id}-{index}{'' if height == 200 else f'-{height}'}.jpg"
     with _lock_for(target.name):
         if target.is_file():
             return target
         at = source.duration_ms / 1000.0 * (index + 0.5) / FRAMES
         args = ["-ss", f"{at:.3f}", "-i", source.storage_path, "-frames:v", "1"]
-        args += ["-vf", "scale=-2:200", "-q:v", "5"]
+        args += ["-vf", f"scale=-2:{height}", "-q:v", "5"]
         return _make(target, args, timeout=60)
 
 

@@ -410,6 +410,29 @@ def faster_whisper_available() -> bool:
     return True
 
 
+@lru_cache(maxsize=1)
+def cuda_ready() -> bool:
+    """True when there is an NVIDIA card *and* the maths library the model needs on it.
+
+    A card without that library is counted by ctranslate2 all the same. The first
+    try then fails and the next one never returns, so the job would hang for good.
+    """
+    import ctypes
+
+    try:
+        import ctranslate2  # type: ignore[import-not-found]
+
+        if ctranslate2.get_cuda_device_count() < 1:
+            return False
+        if os.name == "nt":
+            ctypes.WinDLL("cublas64_12.dll", winmode=0)
+        else:
+            ctypes.CDLL("libcublas.so.12")
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
 @lru_cache(maxsize=4)
 def _load_whisper_model(model_size: str, device: str, compute_type: str, cpu_threads: int):
     """Load (and cache) a faster-whisper model. Cached so repeat jobs skip loading."""
@@ -950,12 +973,7 @@ def transcribe(
     _model_size = os.environ.get("TWISTCLIP_ASR_MODEL", DEFAULT_ASR_MODEL)
     _device = os.environ.get("TWISTCLIP_ASR_DEVICE", "auto")
     if _device == "auto":
-        try:
-            import ctranslate2  # type: ignore[import-not-found]
-
-            _device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
-        except Exception:  # noqa: BLE001
-            _device = "cpu"
+        _device = "cuda" if cuda_ready() else "cpu"
     _compute = os.environ.get(
         "TWISTCLIP_ASR_COMPUTE", "float16" if _device == "cuda" else "int8"
     )
@@ -1039,14 +1057,14 @@ def transcribe(
                 return Transcript(language=language or "en", provider="none", model="none")
             except Exception as exc:  # noqa: BLE001 - a model failure must not fail the job
                 log.warning("faster-whisper failed: %s", exc)
-                if compute == "int8":
+                if device == "cpu" and compute == "int8":
                     return Transcript(language=language or "en", provider="none", model="none")
                 try:
                     words, segments, lang = _transcribe_local(
                         path,
                         language=language,
                         model_size=model_size,
-                        device=device,
+                        device="cpu",  # a graphics card that failed once can hang on a second try
                         compute_type="int8",
                         on_progress=on_progress,
                     )

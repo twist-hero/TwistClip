@@ -88,6 +88,16 @@ class AnalyseRequest(BaseModel):
     scoring_only: bool = False
 
 
+class LookRequest(BaseModel):
+    """The choices on the Make clips screen, before a project exists."""
+
+    options: ProjectOptions = Field(default_factory=ProjectOptions)
+    mode: Literal["clips", "shorten", "split"] = "clips"
+    source_id: str | None = None
+    # Brand style that is being edited and is not saved yet.
+    brand: BrandPatch | None = None
+
+
 class CaptionDraft(BaseModel):
     """The editor's unsaved state, to see its captions before saving."""
 

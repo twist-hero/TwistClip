@@ -25,11 +25,11 @@ from typing import Any, AsyncIterator
 from fastapi import (APIRouter, File, Request, UploadFile)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse)
-from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, CaptionDraft, ClipPatch, ClipPostPut, ClipPostWrite, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
+from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, CaptionDraft, ClipPatch, ClipPostPut, ClipPostWrite, LookRequest, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
 from twistclip import logs, settings
 from twistclip.domain.entitlements import for_plan
 from twistclip.domain.errors import MediaError, NotFound, ValidationError
-from twistclip.domain.models import (SHORT_SIDES, BrandKit, CaptionCue, Clip, ClipPost, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, new_id)
+from twistclip.domain.models import (SHORT_SIDES, BrandKit, CaptionCue, Clip, ClipPost, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, Source, Transcript, Word, new_id)
 from twistclip.media import captions as cap
 from twistclip.media import branding, plans, previews, probe
 from twistclip.pipeline import (ingest, render, runner, transcribe)
@@ -476,6 +476,67 @@ def _compile_caption_plan(clip: Clip, project: Project, *, watermark: str | None
     except Exception as exc:
         raise ValidationError('Captions could not be built for this clip. Check that it has a transcript.', code='captions_unavailable') from exc
 
+def _logo_view(plan: Any) -> dict[str, Any] | None:
+    logo = next((o for o in plan.overlays if o.kind == 'logo' and Path(o.asset).is_file()), None)
+    if logo is None:
+        return None
+    return {'url': f'/brand/stamp?v={Path(logo.asset).stat().st_mtime_ns}', 'position': logo.position, 'opacity': logo.opacity, 'scale': logo.scale}
+
+def _look_view(plan: Any) -> dict[str, Any]:
+    return {'play_w': plan.play_w, 'play_h': plan.play_h, 'styles': {name: style.model_dump(mode='json') for name, style in plan.styles.items()}, 'cues': [cue.model_dump(mode='json') for cue in plan.cues if cue.style not in {'text', 'textbox'}]}
+
+def _patched_kit(kit: BrandKit, patch: BrandPatch, *, clearable: set[str]) -> BrandKit:
+    # A null clears the logo or the watermark text; elsewhere it means "no change".
+    update = {k: v for k, v in patch.model_dump(exclude_unset=True).items() if v is not None or k in clearable}
+    if isinstance(update.get('extras'), dict):
+        update['extras'] = {**(kit.extras or {}), **update['extras']}
+    return kit.model_copy(update=update)
+
+@router.post('/look')
+def options_look(request: Request, body: LookRequest) -> dict[str, Any]:
+    '''How captions, headline and logo will sit on a video made with these choices.
+
+    Sample words go through the same compiler as an export, so the picture on the
+    Make clips screen and the finished file cannot disagree. Nothing is stored.
+    '''
+
+    ws = workspace_id(request)
+    brand = repo.get_brand_kit(ws)
+    if body.brand is not None:
+        # The logo file is stored the moment it is chosen, so the saved one is right.
+        brand = _patched_kit(brand or BrandKit(workspace_id=ws), body.brand.model_copy(update={'logo_path': None}), clearable={'watermark_text'})
+    source = repo.get_source(ws, body.source_id) if body.source_id else None
+    if source is None:
+        source = Source(workspace_id=ws, storage_path='', sha256='', duration_ms=60_000, width=1920, height=1080, fps=30, has_audio=True)
+    spoken = 'This is how your captions will look in the finished video'.split()
+    words = [Word(text=w, start_ms=i * 300, end_ms=(i + 1) * 300) for i, w in enumerate(spoken)]
+    if body.mode == 'shorten':
+        # Shorten keeps the video's own shape and adds captions only.
+        if not body.options.captions or branding.captions_hidden(brand):
+            return {'look': None, 'logo': None}
+        k = min(1.0, 1080 / max(1, min(source.width, source.height)))
+        plan = cap.build_caption_plan(words, template=body.options.caption_template, play_w=max(2, round(source.width * k)), play_h=max(2, round(source.height * k)), relative_start_ms=0, relative_end_ms=3300)
+        return {'look': _look_view(plan) if plan else None, 'logo': None}
+    source = source.model_copy(update={'duration_ms': max(source.duration_ms, 3300)})
+    project = Project(workspace_id=ws, options=body.options)
+    # Without the AI, a headline is one of the clip's own sentences, and an export
+    # leaves it out while the captions already print those words.
+    ai_writes = body.options.scorer != 'heuristic' and bool(settings.get().llm_api_key)
+    headline = body.mode != 'split' and (ai_writes or not body.options.captions)
+    clip = Clip(project_id=project.id, idx=0, start_ms=0, end_ms=3300, headline='Your headline here' if headline else '')
+    mark = branding.watermark_text(brand, plan_watermark=for_plan(_plan(request)).watermark)
+    plan = render.compile_for(clip=clip, source=source, transcript=Transcript(words=words), project=project, brand=brand, state=runner.clip_state(project), watermark_text=mark)
+    return {'look': _look_view(plan.captions) if plan.captions else None, 'logo': _logo_view(plan)}
+
+@router.get('/sources/{source_id}/frames/{index}')
+def source_still(request: Request, source_id: str, index: int) -> FileResponse:
+    '''One of eight stills from a video that has no project yet.'''
+
+    source = repo.get_source(workspace_id(request), source_id)
+    if source is None:
+        raise NotFound(f'No source {source_id}.', code='source_not_found')
+    return FileResponse(previews.source_frame(source, index, height=540), media_type='image/jpeg')
+
 def _captions_payload(clip: Clip, project: Project, *, watermark: str | None=None) -> dict[str, Any]:
     plan = _compile_caption_plan(clip, project, watermark=watermark)
     caption_plan = plan.captions
@@ -494,14 +555,14 @@ def _captions_payload(clip: Clip, project: Project, *, watermark: str | None=Non
             end = max(start, min(clip.duration_ms, trim_offset + plans.before_cuts(cue.end_ms * speed, plan.keep, is_end=True)))
             editable.append({'start_ms': start, 'end_ms': end, 'text': cap.cue_line(cue)})
     payload = {'cues': [], 'srt': '', 'vtt': '', 'template': st.captions.template, 'plan_hash': plan.plan_hash(), 'edited': st.caption_cues is not None, 'editable_cues': editable, 'keywords': list(st.captions.keywords), 'keep': plan.keep, 'body_ms': plan.body_ms}
-    logo = next((o for o in plan.overlays if o.kind == 'logo' and Path(o.asset).is_file()), None)
-    if logo is not None:
-        payload['logo'] = {'url': f'/brand/stamp?v={Path(logo.asset).stat().st_mtime_ns}', 'position': logo.position, 'opacity': logo.opacity, 'scale': logo.scale}
+    logo = _logo_view(plan)
+    if logo:
+        payload['logo'] = logo
     if caption_plan is None or not caption_plan.cues:
         return payload
     payload['cues'] = [{'start_ms': cue.start_ms, 'end_ms': cue.end_ms, 'text': cap.cue_line(cue), 'style': cue.style} for cue in caption_plan.cues]
     # The same text with its colours and look, so the editor can draw what the export burns in.
-    payload['look'] = {'play_w': caption_plan.play_w, 'play_h': caption_plan.play_h, 'styles': {name: style.model_dump(mode='json') for name, style in caption_plan.styles.items()}, 'cues': [cue.model_dump(mode='json') for cue in caption_plan.cues if cue.style not in {'text', 'textbox'}]}
+    payload['look'] = _look_view(caption_plan)
     payload['srt'] = cap.to_srt(caption_plan)
     payload['vtt'] = cap.to_vtt(caption_plan)
     return payload
@@ -769,12 +830,12 @@ def download(render_id: str, request: Request) -> FileResponse:
 @router.get('/exports')
 def list_exports(request: Request, project_id: str | None=None) -> dict[str, Any]:
     ws = workspace_id(request)
-    rows = db.query('SELECT r.* FROM renders r JOIN clips c ON c.id = r.clip_id JOIN projects p ON p.id = c.project_id WHERE p.workspace_id = ? ORDER BY r.created_at DESC LIMIT 200', (ws,))
+    rows = db.query('SELECT r.*, c.title AS clip_title, c.start_ms, c.end_ms, p.id AS project_id, p.title AS project_title FROM renders r JOIN clips c ON c.id = r.clip_id JOIN projects p ON p.id = c.project_id WHERE p.workspace_id = ? ORDER BY r.created_at DESC LIMIT 200', (ws,))
     items = []
     for row in rows:
-        if project_id and repo.project_of_clip(row['clip_id']) != project_id:
+        if project_id and row['project_id'] != project_id:
             continue
-        items.append({'id': row['id'], 'clip_id': row['clip_id'], 'bytes': row['bytes'], 'short_side': row['short_side'], 'created_at': row['created_at'], 'url': f'/api/v1/files/{row['id']}' if Path(row['path']).is_file() else None})
+        items.append({'id': row['id'], 'clip_id': row['clip_id'], 'title': row['clip_title'], 'project_id': row['project_id'], 'project_title': row['project_title'], 'duration_ms': row['end_ms'] - row['start_ms'], 'bytes': row['bytes'], 'short_side': row['short_side'], 'created_at': row['created_at'], 'url': f'/api/v1/files/{row['id']}' if Path(row['path']).is_file() else None})
     return {'items': items}
 
 @router.get('/projects/{project_id}/exports')
@@ -841,13 +902,7 @@ def brand_stamp(request: Request) -> FileResponse:
 def put_brand(request: Request, body: BrandPatch) -> dict[str, Any]:
     ws = workspace_id(request)
     kit = repo.get_brand_kit(ws) or BrandKit(workspace_id=ws, created_at=db.now_ms())
-    # A null clears the logo or the watermark text; elsewhere it means "no change".
-    clearable = {'logo_path', 'watermark_text'}
-    update = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in clearable}
-    if 'extras' in update and isinstance(update['extras'], dict):
-        merged_extras = {**(kit.extras or {}), **update['extras']}
-        update['extras'] = merged_extras
-    merged = kit.model_copy(update=update)
+    merged = _patched_kit(kit, body, clearable={'logo_path', 'watermark_text'})
     stored = repo.upsert_brand_kit(merged)
     return stored.model_dump(mode='json')
 
@@ -1266,14 +1321,12 @@ def system_info(request: Request) -> dict[str, Any]:
     ram = _ram_gb()
     from twistclip.media import ffmpeg
     hardware = bool(ffmpeg.encoders_matching('nvenc') + ffmpeg.encoders_matching('qsv') + ffmpeg.encoders_matching('videotoolbox'))
-    if cores >= 8:
-        if ram is None or ram >= 15.5:
-            tier = 'strong'
-        elif not cores < 4:
-            if ram is not None and ram < 7.5:
-                tier = 'weak'
-            else:
-                tier = 'medium'
+    if cores < 4 or (ram is not None and ram < 7.5):
+        tier = 'weak'
+    elif cores >= 8 and (ram is None or ram >= 15.5):
+        tier = 'strong'
+    else:
+        tier = 'medium'
     return {'tier': tier, 'cores': cores, 'ram_gb': ram, 'hw': hardware, 'cpu': platform.processor() or platform.machine() or 'unknown', 'os': f'{platform.system()} {platform.release()}', 'uptime_seconds': round(time.time() - logs.STARTED), **_disk()}
 
 @router.get('/usage')
@@ -1493,41 +1546,40 @@ def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
     if step == 'tools':
         from twistclip.media import ffmpeg
         if not cfg.ffmpeg or not cfg.ffprobe:
-            return {'ok': False, 'detail': 'ffmpeg or ffprobe is missing, so no clip can be cut.', 'fix': 'Set TWISTCLIP_FFMPEG and TWISTCLIP_FFPROBE to the full paths, then restart.'}
-        version = ffmpeg.version_line()
+            return {'ok': False, 'detail': 'ffmpeg or ffprobe is missing, so no clip can be cut.', 'fix': 'Close TwistClip and open Start-TwistClip.bat again. It downloads the missing tools.'}
         ytdlp = ingest.ytdlp_available()
-        detail = f'{version}. ffprobe is present.'
+        detail = 'Ready to cut and export.'
         if not ytdlp:
-            return {'ok': True, 'warn': True, 'detail': detail + ' yt-dlp is missing, so link import is off.', 'fix': 'Set TWISTCLIP_YTDLP, or drop a yt-dlp.exe next to the app, to import links.'}
-        return {'ok': True, 'detail': detail + ' yt-dlp is present.'}
+            return {'ok': True, 'warn': True, 'detail': detail + ' The link downloader (yt-dlp) is missing, so you can only upload files.', 'fix': 'Close TwistClip and open Start-TwistClip.bat again.'}
+        return {'ok': True, 'detail': detail + ' Links work too.'}
     if step == 'speech':
         local = transcribe.faster_whisper_available()
         if cfg.groq_api_key:
             result = _probe_groq(cfg.groq_api_key, cfg.groq_base_url)
             if not result.get('ok'):
                 if local:
-                    result = {**result, 'detail': str(result.get('detail') or '') + ' faster-whisper is installed, so local speech can be used instead.'}
+                    result = {**result, 'detail': str(result.get('detail') or '') + ' Speech can still be read on this computer.'}
                     return result
-                result = {**result, 'fix': 'Install faster-whisper with the button below to transcribe on this computer instead of Groq.'}
+                result = {**result, 'fix': 'Press Install it here to read speech on this computer instead.'}
             return result
         if local:
-            return {'ok': True, 'detail': 'faster-whisper is installed, so speech becomes words on this computer.'}
-        return {'ok': True, 'warn': True, 'detail': 'No local speech model is installed. Clips still work when a .srt, .vtt or .json transcript sits next to the video.', 'fix': 'Install faster-whisper with the button below (pip install faster-whisper) to write the transcript from the audio itself.'}
+            return {'ok': True, 'detail': 'Speech is read on this computer. A free Groq key makes it faster.'}
+        return {'ok': True, 'warn': True, 'detail': 'Not set up, so TwistClip cannot hear your videos. It still works with a subtitle file (.srt or .vtt) next to the video.', 'fix': 'Add a free Groq key in AI setup, or press Install it here.'}
     if step == 'model':
         if not cfg.llm_api_key:
-            return {'ok': True, 'skipped': True, 'detail': 'No OpenRouter key is saved. The local scorer ranks the windows; no key is needed.'}
+            return {'ok': True, 'skipped': True, 'detail': 'No OpenRouter key yet, so simpler rules choose the clips. You can still make clips.'}
         from twistclip.llm.gateway import Gateway
         try:
             result = Gateway().test()
         except Exception as exc:
-            return {'ok': False, 'detail': f'The model check failed: {exc}'}
+            return {'ok': False, 'detail': f'The test failed: {exc}'}
         if result.get('ok'):
             return {'ok': True, 'detail': f'{result.get('model')} answered, so the key works.'}
-        return {'ok': False, 'detail': str(result.get('reason') or 'The model did not answer.'), 'fix': 'Check the OpenRouter key in Settings, AI setup. If the key is fine, turn Model scoring off and use the local scorer.'}
+        return {'ok': False, 'detail': str(result.get('reason') or 'OpenRouter did not answer.'), 'fix': 'Check your OpenRouter key in AI setup. If the key is fine, wait a minute and test again.'}
     if step == 'disk':
         space = _disk()
         if space['free_gb'] < 2:
-            return {'ok': False, 'detail': f'Only {space['free_gb']} GB free on the data disk.', 'fix': 'Free space, or point TWISTCLIP_DATA at a larger disk.'}
+            return {'ok': False, 'detail': f'Only {space['free_gb']} GB is free on this disk.', 'fix': 'Delete projects you no longer need, or move other files off this disk.'}
         return {'ok': True, 'detail': f'{space['free_gb']} GB free of {space['total_gb']} GB.'}
     raise ValidationError(f'Unknown check step {step!r}.', code='unknown_check')
 

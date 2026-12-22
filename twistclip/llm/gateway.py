@@ -194,7 +194,7 @@ class Gateway:
 
         if not self.api_key:
             raise ProviderUnavailable(
-                "No model key is saved. Add an OpenRouter key in Settings, AI setup.",
+                "This needs a free OpenRouter key. You can add it in AI setup.",
                 code="llm_not_configured",
             )
 

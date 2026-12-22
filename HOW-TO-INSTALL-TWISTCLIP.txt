@@ -37,43 +37,57 @@ WINDOWS
    the packages and ffmpeg. Later runs skip the installs and start in a few
    seconds.
 
-3. Get your two free API keys
-   - Groq (speech to text): https://console.groq.com/keys
-   - OpenRouter (finds the best moments): https://openrouter.ai/keys
-   - Pollinations (generate faceless video): https://enter.pollinations.ai/keys
-   - Postiz (connect TikTok, YouTube and more, then publish on a schedule):
-     https://docs.postiz.com
+3. Take the quick tour
+   The first time TWISTCLIP opens, a small window offers two free keys that
+   make better clips. Choose one:
+   - Add the keys: opens the AI setup page (step 4 below).
+   - Show me around first: a one-minute tour of the real pages.
+   - Not now: you can do both later.
 
-   Sign in on each site, click Create key, and copy it.
-   Groq and OpenRouter are the two keys the first-run pop-up asks for.
-   Pollinations is optional and only needed for Faceless videos.
-   Postiz is optional and only needed for publishing to social accounts.
+   You can take the tour again at any time. Click the ? button at the bottom
+   of the left bar, then "Take the quick tour". The same button opens the
+   setup guide, with answers to common problems.
 
-4. Add the keys
-   TWISTCLIP opens in your browser. A pop-up asks for the keys: click
-   Open Settings (later, open Settings -> AI setup from the top bar, or the
-   lightning icon in the left bar).
+4. Add your free keys
+   Open Settings in the top bar, then AI setup (or click the lightning icon in
+   the left bar). Every line on that page is one job:
 
-   - Groq API key: paste under "Groq - speech to text", then click Save key.
-   - OpenRouter API key: paste under "OpenRouter - best moments", then click
-     Save key.
-   - Pollinations API key: paste under "Pollinations - faceless images",
-     then click Save key.
-   - Postiz API key: paste under "Postiz - social scheduling", then click
-     Save.
+   - Write down the words
+     Groq: https://console.groq.com/keys
+     Turns speech into words. No key? Press "Install it here" to do this on
+     your own computer instead. It is slower but needs no account.
+   - Pick the best moments
+     OpenRouter: https://openrouter.ai/keys
+     Chooses the strongest parts and writes your post texts. Without it
+     TWISTCLIP still finds clips, with simpler rules.
+   - Make faceless videos (optional)
+     Pollinations: https://enter.pollinations.ai/keys
+   - Post to social media (optional)
+     Postiz: https://app.postiz.com
+     Sends finished videos to TikTok, YouTube and more.
 
-   Click "Check key" next to any key to test it, or "Test my AI setup" to
-   check everything. Keys are saved only on this computer in
-   %LOCALAPPDATA%\TWISTCLIP and are never shared.
+   To add a key: open the line, open the website it names, sign in and create
+   a key, copy it, paste it on that line, then press "Save and check".
+   TWISTCLIP tells you straight away if the key works.
 
-5. Start clipping
-   Paste a video link (for example a YouTube link) or click Upload to pick a
-   video file, choose your options, then click "Get clips in 1 click". Your
-   clips appear when the job finishes, ready to play, download or publish.
+   Keys are saved only on this computer in %LOCALAPPDATA%\TWISTCLIP and are
+   never included when you share the app.
 
-   To make a faceless video: open Faceless videos in the left bar, answer the
-   7 steps (topic and length, voice and language, soundtrack, visual look,
-   caption style, extras, review), then click Generate faceless video.
+5. Make your first clips
+   - On Home, paste a video link or upload a file, then press "Make clips".
+   - Choose the shape, length, number of clips and captions. The phone
+     preview shows how big the video will look, with your captions and logo.
+   - Press "Make clips" again. The page shows how far it has got.
+   - Open the project to play each clip and see its score. Press "Edit" to
+     cut words, move captions, add music or undo a change.
+   - Press "Save" or "Export" to get the finished video. Finished videos are
+     kept in the Asset library.
+
+   To set your own look: open Brand style and choose caption colours,
+   watermark, logo, intro and outro. The phone beside them shows every change.
+
+   To make a faceless video: open Faceless videos in the left bar and follow
+   the steps. This needs a Pollinations key.
 
 6. Updates
    Close TWISTCLIP's Command Prompt window and run Start-TwistClip.bat again.
@@ -89,8 +103,11 @@ TROUBLESHOOTING
 - Port already in use? TWISTCLIP picks the next free port automatically
   (8080, 8081, and so on).
 - "Windows protected your PC"? Click More info, then Run anyway.
-- App not working right? Open Health in the top bar to see what is missing
-  (Python, ffmpeg, keys).
+- App not working right? Open Health in the top bar. It says what is wrong
+  and what to do.
+- It cannot hear your video? Open AI setup and look at the first line. Add a
+  Groq key, or press "Install it here".
+- The app looks strange after an update? Press Ctrl+F5 in the browser.
 - Sharing with a friend? Send the whole unzipped TwistClip folder, or the
   zip built by Make-Share-Zip.bat. Do not send only the .bat file.
 

@@ -449,6 +449,7 @@ def _solve_captions(
                 uppercase=state.captions.uppercase or None,
                 highlight=state.captions.highlight,
                 keywords=state.captions.keywords,
+                brand=brand,
             )
             if not text:
                 continue

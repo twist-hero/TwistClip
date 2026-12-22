@@ -266,6 +266,54 @@ def score_trend(text: str) -> float:
     return _clamp(score)
 
 
+# What each genre listens for. The words are English; the question rules and the
+# model's advice work in any language.
+_STORY = ("i remember", "one time", "the first time", "back then", "honestly", "i think", "i felt",
+          "i realized", "i realised", "we were", "he said", "she said", "they said", "my dad", "my mom",
+          "true story", "to be honest", "never told")
+_DRIVE = ("believe", "dream", "never give up", "keep going", "don't quit", "discipline", "fear",
+          "failure", "your life", "you can", "work hard", "get up", "excuses", "no one is coming",
+          "greatness", "success", "become", "start today")
+_STEPS = ("first", "second", "next", "step", "then you", "how to", "make sure", "you need to", "click",
+          "for example", "the trick", "all you have to", "you want to", "let me show", "here's how", "finally")
+GENRE_ADVICE = {
+    "qa": "This is a Q&A. Prefer clips that open with a question and contain its answer.",
+    "podcast": "This is a podcast. Prefer complete stories, strong opinions and honest moments.",
+    "motivational": "This is a motivational speech. Prefer punchy, emotional lines that stand alone.",
+    "tutorial": "This is a tutorial. Prefer clips that teach one complete, usable step.",
+}
+
+
+def _hits(text: str, phrases: Sequence[str]) -> int:
+    return sum(1 for p in phrases if re.search(rf"\b{re.escape(p)}\b", text))
+
+
+def for_genre(cand: Candidate, genre: str) -> Candidate:
+    """Lift the clips that fit the chosen genre. ``auto`` changes nothing."""
+    lower = _lower(cand.text)
+    hook, flow, value, trend = cand.hook, cand.flow, cand.value, cand.trend
+    if genre == "qa":
+        asked = re.search(r"[?\uff1f\u061f]", cand.text)
+        if asked:
+            opens = asked.start() <= 160
+            answered = len(cand.text) - asked.end() >= 60
+            hook += 16 if opens else 4
+            value += 14 if answered else 0
+            flow -= 0 if answered else 16
+    elif genre == "podcast":
+        value += min(18.0, 6.0 * _hits(lower, _STORY))
+        flow += min(8.0, 4.0 * _hits(lower, _STORY))
+    elif genre == "motivational":
+        hook += min(12.0, 4.0 * _hits(lower, _DRIVE))
+        trend += min(24.0, 8.0 * _hits(lower, _DRIVE))
+    elif genre == "tutorial":
+        value += min(22.0, 5.0 * _hits(lower, _STEPS))
+        hook += 8 if re.search(r"\bhow (?:to|you|i)\b", lower[:160]) else 0
+    else:
+        return cand
+    return cand.with_scores(hook=_clamp(hook), flow=_clamp(flow), value=_clamp(value), trend=_clamp(trend))
+
+
 # --------------------------------------------------------------------------- #
 # Candidate generation
 # --------------------------------------------------------------------------- #
@@ -441,6 +489,7 @@ def _from_transcript(
             rationale="",
             text=text,
         )
+        cand = for_genre(cand, opts.genre)
         out.append(replace(cand, rationale=_rationale(cand)))
 
     return _select(out, count=max(count * 6, 12))
@@ -474,7 +523,7 @@ def _from_energy(env: Envelope, opts: ProjectOptions, count: int) -> list[Candid
             trend=trend,
             title=f"Loud stretch at {_mmss(start)}",
             headline=f"{_mmss(start)} — {_mmss(end)}",
-            rationale="Selected from audio energy only: no transcript was available, so this is a level-based pick rather than a content judgement.",
+            rationale="No speech was found here, so this part was picked because its sound is the loudest.",
         )
         out.append(cand)
     return _select(out, count=count)
@@ -499,6 +548,7 @@ def refine_with_model(
     gateway: Any,
     *,
     count: int,
+    genre: str = "auto",
 ) -> list[Candidate]:
     """Rescore the shortlist with a model. Any failure returns the input unchanged."""
     if not candidates:
@@ -524,6 +574,8 @@ def refine_with_model(
         "Judge only the text given. Answer with a JSON array and nothing else: "
         '[{"i":0,"hook":0,"flow":0,"value":0,"trend":0,"title":"","headline":"","why":""}]'
     )
+    if genre in GENRE_ADVICE:
+        system = f"{system} {GENRE_ADVICE[genre]}"
     user = f"Rank these {len(payload)} candidates.\n{_json(payload)}"
 
     try:
@@ -716,7 +768,7 @@ def select_clips(
             if options.scorer != "heuristic" and gateway is not None and getattr(gateway, "available", False):
                 # Heuristic pre-filter: keep only the top candidates to cut LLM cost and time.
                 ranked = sorted(ranked, key=lambda c: -c.score)[: max(count * 3, count)]
-                ranked = refine_with_model(ranked, gateway, count=count)
+                ranked = refine_with_model(ranked, gateway, count=count, genre=options.genre)
             # Analytics feedback loop: nudge candidates that echo high-performing clips.
             if analytics_boost_terms:
                 terms = {t.lower() for t in analytics_boost_terms if t}

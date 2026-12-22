@@ -54,6 +54,9 @@ def parse_ass_time(value: str) -> int:
     return ((h * 3600 + mm * 60 + ss) * 1000) + cc * 10
 
 
+STANDARD_HIGHLIGHT = "&H0000D7FF"  # what every clip starts with
+
+
 def ass_color(value: str, alpha: int = 0x00) -> str:
     """Accept ``#RRGGBB`` or an already-formed ``&HAABBGGRR`` and emit ASS form."""
     v = (value or "").strip()
@@ -602,6 +605,7 @@ def format_cue_text(
     uppercase: bool | None = None,
     highlight: str | None = None,
     keywords: Iterable[str] | None = None,
+    brand: Any = None,
 ) -> str:
     """Style hand-edited plain cue text for ASS.
 
@@ -612,9 +616,10 @@ def format_cue_text(
     """
     tpl = resolve_template(template)
     use_upper = tpl.uppercase if uppercase is None else uppercase
-    primary_ass = ass_color(tpl.primary)
+    own_primary, own_accent = brand_colours(brand)
+    primary_ass = ass_color(own_primary or tpl.primary)
     try:
-        highlight_ass = ass_color(highlight or tpl.highlight)
+        highlight_ass = ass_color(_highlight(highlight, own_accent) or tpl.highlight)
     except ValueError:
         highlight_ass = ass_color(tpl.highlight)
     # Backslashes, braces and newlines are ordinary text in an edit box and
@@ -632,6 +637,25 @@ def format_cue_text(
         uppercase=use_upper,
         keywords=keyword_set(keywords),
     )
+
+
+def brand_colours(brand: Any) -> tuple[str | None, str | None]:
+    """The caption and highlight colours the person chose, or None for the template's own.
+
+    A kit starts out white and yellow. Those two mean "not chosen", so a template
+    such as Neon keeps its colours until the person picks others.
+    """
+    out: list[str | None] = []
+    for name, standard in (("primary", "#FFFFFF"), ("accent", "#FFD400")):
+        value = str(getattr(brand, name, None) or "").strip()
+        chosen = re.fullmatch(r"#[0-9A-Fa-f]{6}", value) and value.upper() != standard
+        out.append(value.upper() if chosen else None)
+    return out[0], out[1]
+
+
+def _highlight(clip: str | None, accent: str | None) -> str | None:
+    """A colour picked for one clip wins over the brand; the standard yellow is not a pick."""
+    return accent if accent and (clip or STANDARD_HIGHLIGHT).upper() == STANDARD_HIGHLIGHT else clip
 
 
 def build_caption_plan(
@@ -720,8 +744,9 @@ def build_caption_plan(
         _cta = merged_extras.get("cta")
 
     use_upper = tpl.uppercase if uppercase is None else uppercase
-    primary_hex = tpl.primary
-    highlight_hex = highlight or tpl.highlight
+    own_primary, own_accent = brand_colours(brand)
+    primary_hex = own_primary or tpl.primary
+    highlight_hex = _highlight(highlight, own_accent) or tpl.highlight
     primary_ass = ass_color(primary_hex)
     try:
         highlight_ass = ass_color(highlight_hex)
