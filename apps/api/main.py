@@ -20,6 +20,7 @@ Boundary decisions that are deliberate:
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import secrets
@@ -618,7 +619,7 @@ if STATIC_DIR.is_dir():
         return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
 
 
-    def _sign_in_page(title, message, status=200):
+    def _sign_in_page(title, message, status=200, home=""):
         import html
 
         from fastapi.responses import HTMLResponse
@@ -632,6 +633,9 @@ if STATIC_DIR.is_dir():
 
         title = html.escape(str(title))
         message = html.escape(str(message))
+        # The script closes the tab. When the browser does not allow that, the link opens TWISTCLIP.
+        # The desktop app has its own window, so there the button only closes.
+        link = f" href='{html.escape(home)}'" if home else " role='button' tabindex='0'"
         return HTMLResponse(
             "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -642,10 +646,13 @@ if STATIC_DIR.is_dir():
             "padding:40px 28px;text-align:center}"
             ".logo{margin:0 auto 20px;display:block}"
             "h1{margin:0 0 8px;font-size:20px;font-weight:600}p{margin:0 0 24px;color:#9a9a9a;font-size:14px;line-height:1.5}"
+            "a{display:block;padding:13px 18px;border-radius:10px;background:#fff;color:#0a0a0a;font-size:14px;font-weight:600;"
+            "text-decoration:none;cursor:pointer}a:hover{background:#e4e4e4}a:focus-visible{outline:2px solid #fff;outline-offset:3px}"
             "</style></head><body><div class='card'>"
             + LOGO +
-            "<h1>" + title + "</h1><p>" + message + "</p>"
-            "</div></body></html>",
+            "<h1>" + title + "</h1><p id='says'>" + message + "</p>"
+            "<a id='back'" + link + ">Close and go back to TWISTCLIP</a>"
+            "</div><script src='/static/signed-in.js'></script></body></html>",
             status_code=status,
         )
 
@@ -656,21 +663,26 @@ if STATIC_DIR.is_dir():
         from twistclip import settings
         from twistclip.publish import direct
 
-        page = _sign_in_page
+        desktop = getattr(request.app.state, "desktop_token", "") or _desktop_token()
+        home = "" if desktop else f"http://localhost:{request.url.port or settings.get().port}/#/social"
+        page = functools.partial(_sign_in_page, home=home)
         if platform not in direct.NAMES:
             return page("Page not found", "Go back to TWISTCLIP and connect again.", status=404)
         name = direct.NAMES[platform]
         asked = request.query_params
         if asked.get("error"):
             why = asked.get("error_description") or asked["error"].replace("_", " ")
+            if asked["error"] == "access_denied":
+                why = f"The sign-in was cancelled, or {name} did not allow this account. Connect again to retry."
             return page(f"{name} was not connected", why, status=400)
         if not asked.get("code"):
             return page(f"{name} was not connected", f"{name} did not finish the sign-in. Connect again.", status=400)
         try:
             account = direct.finish_sign_in(platform, asked["code"], asked.get("state") or "")
         except (direct.DirectError, settings.SettingsError) as exc:
+            logs.get_logger().warning("%s sign-in failed: %s", name, exc)
             return page(f"{name} was not connected", str(exc), status=400)
-        return page(f"{name} is connected", f"Signed in as {account}. Close this tab and go back to TWISTCLIP.")
+        return page(f"{name} is connected", f"Signed in as {account}. You can post to it now.")
 
 @app.get("/api/v1/entitlements", include_in_schema=False)
 def entitlements() -> dict[str, object]:

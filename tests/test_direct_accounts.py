@@ -148,6 +148,7 @@ def clean():
         settings.refresh()
         direct._ACCESS.clear()
         direct._STATES.clear()
+        direct._ENDED.clear()
         direct._SITE.clear()
 
     wipe()
@@ -207,9 +208,11 @@ def test_tiktok_challenge_is_hex(platform):
 
 
 def test_a_sign_in_works_once_and_only_for_its_platform(platform):
-    query, _ = _sign_in("youtube")
+    query, name = _sign_in("youtube")
+    assert direct.finish_sign_in("youtube", "again", query["state"]) == name  # a refreshed page
+    assert len(platform.of("/yt_token")) == 1  # the code itself is never used twice
     with pytest.raises(direct.DirectError):
-        direct.finish_sign_in("youtube", "again", query["state"])
+        direct.finish_sign_in("tiktok", "again", query["state"])
     _codes("tiktok")
     other = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(direct.authorize_url("tiktok", 8080)).query))
     with pytest.raises(direct.DirectError):
@@ -220,8 +223,25 @@ def test_an_unticked_upload_box_is_explained(platform):
     platform.scope = "https://www.googleapis.com/auth/youtube.readonly"
     with pytest.raises(direct.DirectError) as err:
         _sign_in("youtube")
-    assert "leave every box ticked" in str(err.value)
+    assert "did not allow uploads" in str(err.value) and "tick every box" in str(err.value)
+    platform.scope = direct.YT_UPLOAD
+    with pytest.raises(direct.DirectError) as err:
+        _sign_in("youtube")
+    assert "tick every box" in str(err.value)
     assert not direct.connected("youtube")
+
+
+def test_a_refreshed_page_keeps_the_real_reason(platform, client):
+    platform.scope = direct.YT_READ
+    query, page = _one_press_youtube(client)
+    again = client.get("/callback/youtube/", params={"code": "c", "state": query["state"]})
+    for got in (page, again):
+        assert got.status_code == 400 and "did not allow uploads" in got.text
+        assert "href='http://localhost:" in got.text and "/#/social'" in got.text and "/static/signed-in.js" in got.text
+    assert len(platform.of("/yt_site_token")) == 1
+    lines = [row["text"] for row in client.get("/api/v1/logs").json()["items"]]
+    assert any("YouTube sign-in failed: YouTube did not allow uploads" in line for line in lines)
+    assert not any(query["state"] in line for line in lines)
 
 
 def test_wrong_codes_and_api_off_are_explained(platform):

@@ -59,8 +59,9 @@ SITE = "site"  # how a sign-in made with TwistClip's own app is marked
 SITE_ASK_S = 600
 SHORT = {"youtube": "yt", "tiktok": "tt"}
 YT_UPLOAD = "https://www.googleapis.com/auth/youtube.upload"
+YT_READ = "https://www.googleapis.com/auth/youtube.readonly"
 SCOPES = {
-    "youtube": f"{YT_UPLOAD} https://www.googleapis.com/auth/youtube.readonly",
+    "youtube": f"{YT_UPLOAD} {YT_READ}",
     "tiktok": "user.info.basic,video.upload",
 }
 TT_PROFILE = "video.publish"  # asked for only when the person wants posts straight on their profile
@@ -76,6 +77,7 @@ STATE_LIFE_S = 600
 RETRIES = 5
 
 _STATES: dict[str, dict[str, Any]] = {}
+_ENDED: dict[str, dict[str, Any]] = {}  # sign-in -> {platform, name or problem, at}, so a refreshed page says the same
 _ACCESS: dict[str, tuple[str, float]] = {}
 _SITE: dict[str, dict[str, Any]] = {}  # platform -> {at, doc}
 _LOCK = threading.RLock()
@@ -273,12 +275,34 @@ def authorize_url(platform: str, port: int | str, *, own: bool = True, profile: 
 
 
 def finish_sign_in(platform: str, code: str, state: str) -> str:
-    """Trade the code from the sign-in page for a lasting sign-in. Returns the account's name."""
+    """Trade the code from the sign-in page for a lasting sign-in. Returns the account's name.
+
+    A code works once. Loading the page again repeats what happened the first time.
+    """
     _check(platform)
     with _LOCK:
-        started = _STATES.pop(state, None)
+        for old in [k for k, v in _ENDED.items() if time.time() - v["at"] > STATE_LIFE_S]:
+            _ENDED.pop(old, None)
+        started, ended = _STATES.pop(state, None), _ENDED.get(state)
+    if ended and ended["platform"] == platform:
+        if ended.get("problem"):
+            raise DirectError(ended["problem"])
+        return ended["name"]
     if not started or started["platform"] != platform or time.time() - started["at"] > STATE_LIFE_S:
         raise DirectError("This sign-in took too long or was already used. Go back to TwistClip and connect again.")
+    done: dict[str, str] = {}
+    try:
+        done = {"name": _trade(platform, code, started)}
+    except DirectError as exc:
+        done = {"problem": str(exc)}
+        raise
+    finally:
+        with _LOCK:
+            _ENDED[state] = {"platform": platform, "at": time.time()} | (done or {"problem": "The sign-in did not finish. Connect again."})
+    return done["name"]
+
+
+def _trade(platform: str, code: str, started: dict[str, Any]) -> str:
     own = started["own"]
     fields = {
         "grant_type": "authorization_code",
@@ -296,7 +320,10 @@ def finish_sign_in(platform: str, code: str, state: str) -> str:
         raise DirectError(f"Could not reach {NAMES[platform]}. Check the internet connection.") from exc
     granted = str(doc.get("scope") or "")
     if (YT_UPLOAD if platform == "youtube" else "video.upload") not in granted:
-        raise DirectError(f"{NAMES[platform]} did not allow uploads. Connect again and leave every box ticked.")
+        tick = "tick every box Google shows" if platform == "youtube" else "leave every box ticked"
+        raise DirectError(f"{NAMES[platform]} did not allow uploads. Connect again and {tick}.")
+    if platform == "youtube" and YT_READ not in granted:
+        raise DirectError("YouTube did not allow TwistClip to see your channel's name. Connect again and tick every box Google shows.")
     profile = platform == "tiktok" and TT_PROFILE in granted
     if started["profile"] and not profile:
         first = "Turn on Direct Post in your TikTok app, then try" if own else "Try"
