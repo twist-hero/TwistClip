@@ -297,6 +297,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     youtube: {
       name: "YouTube", id: "youtube_client_id", secret: "youtube_client_secret", idName: "Client ID", secretName: "Client secret",
       says: "Post to your channel, now or at a time you choose.",
+      testing: "Google has not checked TwistClip yet, so it shows a warning before you sign in, and only a limited number of people can connect. You can also use your own YouTube app.",
       steps: [
         ["Make a sign-in at Google", "Use the Google account that owns your channel. Choose <b>Desktop app</b>, tick the terms and press Continue. Google shows the secret only once, so keep that page open.",
           away("https://console.cloud.google.com/auth/overview/personal", "Open Google's sign-in setup")],
@@ -307,6 +308,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     tiktok: {
       name: "TikTok", id: "tiktok_client_key", secret: "tiktok_client_secret", idName: "Client key", secretName: "Client secret",
       says: "Send clips to your TikTok inbox, or straight to your profile.",
+      testing: "This is still being tested, so TikTok only lets in accounts that TwistClip has added. If TikTok refuses yours, use your own TikTok app.",
       steps: [
         ["Make a TikTok app", "Sign in and create an app. Switch it to <b>Sandbox</b> and create a sandbox. No review is needed.",
           away("https://developers.tiktok.com/apps/", "Open TikTok for Developers")],
@@ -317,7 +319,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     },
   };
 
-  // TwistClip's own TikTok app, once twistclip.site offers it: { tiktok, approved }.
+  // TwistClip's own apps, as far as twistclip.site offers them: { youtube: { approved }, tiktok: { approved } }.
   let onePress = {};
   const opened = new Set(); // the platforms whose setup steps are open
 
@@ -329,7 +331,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
 
   function places(p, now) {
     if (p === "youtube") return place(true, "Your channel", "Public, unlisted or private, now or at a time you choose.");
-    const limit = now.one_press && onePress.approved ? "" : ` Until TikTok approves ${now.one_press ? "TwistClip" : "your app"}, only you can see these videos and your TikTok account must be private.`;
+    const limit = now.one_press && onePress.tiktok?.approved ? "" : ` Until TikTok approves ${now.one_press ? "TwistClip" : "your app"}, only you can see these videos and your TikTok account must be private.`;
     // One press needs twistclip.site for this step, so there is no button while it is out of reach.
     const act = now.profile || (now.one_press && !onePress.tiktok) ? "" : `
       ${now.one_press ? "" : `<p>First open <b>Content Posting API</b> in your TikTok app, turn on <b>Direct Post</b> and press Apply changes.</p>`}
@@ -350,11 +352,12 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
   function directCard(p, now) {
     const d = DIRECT[p];
     // Someone connected with their own app keeps that card, so "Connect again" stays with their app.
-    const quick = p === "tiktok" && (now.one_press || (onePress.tiktok && !now.connected));
+    const offer = onePress[p];
+    const quick = now.one_press || (offer && !now.connected);
     const name = now.connected ? now.name || d.name : d.name;
     const main = !now.connected;
     const connect = quick
-      ? (onePress.tiktok ? connectButton(p, main ? `Connect ${d.name}` : "Connect again", { quick, profile: now.profile, main }) : "")
+      ? (offer ? connectButton(p, main ? `Connect ${d.name}` : "Connect again", { quick, profile: now.profile, main }) : "")
       : now.configured ? connectButton(p, main ? `Connect ${d.name}` : "Connect again", { profile: now.profile, main }) : "";
     const own = quick && now.configured ? connectButton(p, "Connect with my own app") : "";
     const words = now.configured ? "Change the codes" : quick ? `Use your own ${d.name} app` : `Set up ${d.name}`;
@@ -364,7 +367,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
         <div><h2 dir="auto">${esc(name)}</h2><p class="so-is${now.connected ? " on" : ""}">${now.connected ? `Connected to ${d.name}` : now.configured ? "Ready to connect" : "Not connected"}</p></div>
       </div>
       ${now.connected ? `<ul class="so-to">${places(p, now)}</ul>` : `<p class="so-says">${d.says}</p>`}
-      ${quick && onePress.tiktok && !onePress.approved && !now.connected ? `<p class="so-says">This is still being tested, so TikTok only lets in accounts that TwistClip has added. If TikTok refuses yours, use your own TikTok app.</p>` : ""}
+      ${quick && offer && !offer.approved && !now.connected ? `<p class="so-says">${d.testing}</p>` : ""}
       <div class="so-acts">${connect}
         ${now.connected ? `<button type="button" class="so-quiet" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}
         ${own}<button type="button" class="${main && !connect ? "fv-make" : "so-quiet"}" data-action="direct-setup" data-platform="${p}" aria-expanded="${open}" aria-controls="so-${p}-setup">${words}</button></div>
@@ -396,10 +399,12 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
   /** Ask twistclip.site without holding the page up. Nothing changes when it cannot be reached. */
   async function offerOnePress() {
     const got = await api("/direct/one-press").catch(() => ({}));
-    const changed = Boolean(got.tiktok) !== Boolean(onePress.tiktok) || Boolean(got.approved) !== Boolean(onePress.approved);
+    const old = onePress;
     onePress = got;
-    const typing = [...document.querySelectorAll("#so-tiktok input")].some((i) => i.value || i === document.activeElement);
-    if (changed && !typing) await paintDirect("tiktok");
+    for (const p of Object.keys(DIRECT)) {
+      const typing = [...document.querySelectorAll(`#so-${p} input`)].some((i) => i.value || i === document.activeElement);
+      if (JSON.stringify(got[p]) !== JSON.stringify(old[p]) && !typing) await paintDirect(p);
+    }
   }
 
   // Signing in happens in another tab, so ask until it is done.

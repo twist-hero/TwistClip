@@ -3,9 +3,9 @@
 Each person makes their own small app at Google or TikTok and signs in once.
 The sign-in is kept encrypted with the other keys (see ``twistclip.settings``).
 
-TikTok can also be connected with TwistClip's own app, with nothing to paste.
-TikTok wants that app's secret with every sign-in, and this program is public,
-so twistclip.site adds the secret (``SITE``). Videos never go through it.
+Both can also be connected with TwistClip's own app, with nothing to paste.
+They want that app's secret with every sign-in, and this program is public, so
+twistclip.site adds the secret (``SITE``). Videos never go through it.
 
 * YouTube uploads the video, public, unlisted or private, now or at a set time.
 * TikTok takes the video in one of two ways. To the person's TikTok inbox, where
@@ -49,12 +49,15 @@ URLS = {
     "tt_creator": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/",
     "tt_direct": "https://open.tiktokapis.com/v2/post/publish/video/init/",
     "tt_status": "https://open.tiktokapis.com/v2/post/publish/status/fetch/",
-    "site": "https://twistclip.site/api/tiktok",
-    "site_token": "https://twistclip.site/api/tiktok/token",
-    "site_revoke": "https://twistclip.site/api/tiktok/revoke",
+    "tt_site": "https://twistclip.site/api/tiktok",
+    "tt_site_token": "https://twistclip.site/api/tiktok/token",
+    "tt_site_revoke": "https://twistclip.site/api/tiktok/revoke",
+    "yt_site": "https://twistclip.site/api/youtube",
+    "yt_site_token": "https://twistclip.site/api/youtube/token",
 }
 SITE = "site"  # how a sign-in made with TwistClip's own app is marked
 SITE_ASK_S = 600
+SHORT = {"youtube": "yt", "tiktok": "tt"}
 YT_UPLOAD = "https://www.googleapis.com/auth/youtube.upload"
 SCOPES = {
     "youtube": f"{YT_UPLOAD} https://www.googleapis.com/auth/youtube.readonly",
@@ -74,7 +77,7 @@ RETRIES = 5
 
 _STATES: dict[str, dict[str, Any]] = {}
 _ACCESS: dict[str, tuple[str, float]] = {}
-_SITE: dict[str, Any] = {"at": 0.0, "doc": {}}
+_SITE: dict[str, dict[str, Any]] = {}  # platform -> {at, doc}
 _LOCK = threading.RLock()
 
 
@@ -118,7 +121,7 @@ def _http(
 
 
 def _site(url: str, fields: dict[str, str]) -> dict[str, Any]:
-    """Ask twistclip.site to pass a TikTok sign-in on, with the secret added."""
+    """Ask twistclip.site to pass a sign-in on, with the secret added."""
     body = json.dumps(fields).encode("utf-8")
     doc, _ = _http("POST", url, data=body, headers={"content-type": "application/json", "user-agent": "TwistClip"}, timeout=30)
     return doc
@@ -127,28 +130,29 @@ def _site(url: str, fields: dict[str, str]) -> dict[str, Any]:
 def _token(platform: str, own: bool, fields: dict[str, str]) -> dict[str, Any]:
     """Get a token, with the person's own app or with TwistClip's."""
     if not own:
-        return _site(URLS["site_token"], fields)
+        return _site(URLS[f"{SHORT[platform]}_site_token"], fields)
     id_key, secret_key = APP_KEYS[platform]
     codes = {
         ("client_id" if platform == "youtube" else "client_key"): settings.configured(id_key),
         "client_secret": settings.configured(secret_key),
     }
-    return _form(URLS["yt_token" if platform == "youtube" else "tt_token"], codes | fields)
+    return _form(URLS[f"{SHORT[platform]}_token"], codes | fields)
 
 
-def one_press() -> dict[str, Any]:
-    """TwistClip's own TikTok app, when the site has it: {client_key, approved}. Else {}."""
+def one_press(platform: str) -> dict[str, Any]:
+    """TwistClip's own app at the platform, when the site has it: {client_key, approved}. Else {}."""
     with _LOCK:
-        if time.time() - _SITE["at"] < (SITE_ASK_S if _SITE["doc"] else 30):
-            return _SITE["doc"]
+        known = _SITE.get(platform)
+        if known and time.time() - known["at"] < (SITE_ASK_S if known["doc"] else 30):
+            return known["doc"]
     try:
-        doc, _ = _http("GET", URLS["site"], headers={"user-agent": "TwistClip"}, timeout=8)
+        doc, _ = _http("GET", URLS[f"{SHORT[_check(platform)]}_site"], headers={"user-agent": "TwistClip"}, timeout=8)
     except (_HttpError, OSError):
         doc = {}
     key = doc.get("client_key") if isinstance(doc, dict) and doc.get("ready") is True else ""
     found = {"client_key": key, "approved": doc.get("approved") is True} if isinstance(key, str) and key else {}
     with _LOCK:
-        _SITE.update(at=time.time(), doc=found)
+        _SITE[platform] = {"at": time.time(), "doc": found}
     return found
 
 
@@ -242,11 +246,10 @@ def authorize_url(platform: str, port: int | str, *, own: bool = True, profile: 
         raise DirectError("Only TikTok asks for this.")
     if own and not configured(platform):
         raise DirectError(f"Save the two {NAMES[platform]} codes first.")
-    if not own and platform != "tiktok":
-        raise DirectError(f"{NAMES[platform]} needs your own two codes. Follow the steps on the Social profiles page.")
-    client = settings.configured(APP_KEYS[platform][0]) if own else one_press().get("client_key")
+    client = settings.configured(APP_KEYS[platform][0]) if own else one_press(platform).get("client_key")
     if not client:
-        raise DirectError("TwistClip's TikTok sign-in cannot be reached right now. Try again later, or use your own TikTok app.")
+        name = NAMES[platform]
+        raise DirectError(f"TwistClip's {name} sign-in cannot be reached right now. Try again later, or use your own {name} app.")
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     back = redirect_uri(platform, port)
     with _LOCK:
@@ -287,7 +290,7 @@ def finish_sign_in(platform: str, code: str, state: str) -> str:
         doc = _token(platform, own, fields)
     except _HttpError as exc:
         if not own and exc.status >= 500:
-            raise DirectError(_SITE_DOWN) from exc
+            raise DirectError(_site_down(platform)) from exc
         raise DirectError(_sign_in_problem(platform, exc)) from exc
     except OSError as exc:
         raise DirectError(f"Could not reach {NAMES[platform]}. Check the internet connection.") from exc
@@ -300,14 +303,15 @@ def finish_sign_in(platform: str, code: str, state: str) -> str:
         raise DirectError(f"TikTok did not allow posting to your profile. {first} again and leave every box ticked.")
     if not doc.get("access_token") or not doc.get("refresh_token"):
         raise DirectError(f"{NAMES[platform]} did not finish the sign-in. Connect again.")
-    name = _account_name(platform, doc["access_token"])
+    name = _account_name(platform, doc["access_token"], own)
     with _LOCK:
         _save_account(platform, {"refresh": doc["refresh_token"], "name": name} | ({} if own else {"via": SITE}) | ({"profile": True} if profile else {}))
         _ACCESS[platform] = (doc["access_token"], time.time() + float(doc.get("expires_in") or 3600))
     return name
 
 
-_SITE_DOWN = "TwistClip's TikTok sign-in is having trouble. Try again in a few minutes."
+def _site_down(platform: str) -> str:
+    return f"TwistClip's {NAMES[platform]} sign-in is having trouble. Try again in a few minutes."
 
 
 def _sign_in_problem(platform: str, exc: _HttpError) -> str:
@@ -320,7 +324,7 @@ def _sign_in_problem(platform: str, exc: _HttpError) -> str:
     return f"{NAMES[platform]} refused the sign-in: {detail[:200]}"
 
 
-def _account_name(platform: str, access: str) -> str:
+def _account_name(platform: str, access: str, own: bool) -> str:
     auth = {"authorization": f"Bearer {access}"}
     try:
         if platform == "tiktok":
@@ -329,7 +333,7 @@ def _account_name(platform: str, access: str) -> str:
         doc, _ = _http("GET", f"{URLS['yt_channels']}?part=snippet&mine=true", headers=auth, timeout=30)
     except _HttpError as exc:
         if platform == "youtube":
-            raise DirectError(_youtube_problem(exc)) from exc
+            raise DirectError(_youtube_problem(exc, own)) from exc
         return NAMES[platform]
     except OSError as exc:
         raise DirectError(f"Could not reach {NAMES[platform]}. Check the internet connection.") from exc
@@ -352,9 +356,9 @@ def _access(platform: str) -> str:
         try:
             doc = _token(platform, own, {"grant_type": "refresh_token", "refresh_token": account["refresh"]})
         except _HttpError as exc:
-            # Only TikTok itself can say the sign-in is over, not a site that is down or busy.
+            # Only the platform itself can say the sign-in is over, not a site that is down or busy.
             if not own and exc.doc.get("error") != "invalid_grant":
-                raise DirectError(_SITE_DOWN) from exc
+                raise DirectError(_site_down(platform)) from exc
             if exc.status >= 500:
                 raise DirectError(f"{NAMES[platform]} is having trouble. Try again in a few minutes.") from exc
             raise DirectError(f"The {NAMES[platform]} sign-in has ended. Open Social profiles and connect again.") from exc
@@ -382,7 +386,7 @@ def disconnect(platform: str) -> None:
         if account and platform == "youtube":
             _form(URLS["yt_revoke"], {"token": account["refresh"]})
         elif account and not _own(account):
-            _site(URLS["site_revoke"], {"token": _access(platform)})
+            _site(URLS["tt_site_revoke"], {"token": _access(platform)})
         elif account:
             id_key, secret_key = APP_KEYS[platform]
             _form(
@@ -504,7 +508,7 @@ def _post_youtube(
     except _HttpError as exc:
         if exc.status == 401:
             forget_access("youtube")
-        raise DirectError(_youtube_problem(exc)) from exc
+        raise DirectError(_youtube_problem(exc, _own(_account("youtube")))) from exc
     vid = str(doc.get("id") or "")
     return {"platform": "youtube", "id": vid, "url": f"https://youtu.be/{vid}" if vid else "", "note": note}
 
@@ -553,14 +557,18 @@ def _youtube_bytes(link: str, video: Path, size: int, mime: str, tell: Callable[
             time.sleep(min(2 ** (failures - 1), 16))
 
 
-def _youtube_problem(exc: _HttpError) -> str:
+def _youtube_problem(exc: _HttpError, own: bool) -> str:
     error = exc.doc.get("error")
     error = error if isinstance(error, dict) else {}
     reasons = {str(e.get("reason") or "") for e in error.get("errors") or [] if isinstance(e, dict)}
     if reasons & {"accessNotConfigured", "SERVICE_DISABLED"} or "has not been used in project" in str(error.get("message")):
+        if not own:
+            return "TwistClip's YouTube sign-in is not ready yet. Try again later, or use your own YouTube app."
         return "The YouTube Data API is still off in your Google project. Turn it on (step 2), wait a minute, then try again."
     if "youtubeSignupRequired" in reasons:
         return "This Google account has no YouTube channel. Create one on YouTube, then connect again."
+    if not own and reasons & {"quotaExceeded", "rateLimitExceeded"}:  # one limit for everyone who uses TwistClip's app
+        return "TwistClip reached YouTube's limit for all its users today. Try again tomorrow, or use your own YouTube app."
     if reasons & {"quotaExceeded", "uploadLimitExceeded", "rateLimitExceeded"}:
         return "YouTube's upload limit for today is used up. Try again tomorrow."
     if exc.status == 401:

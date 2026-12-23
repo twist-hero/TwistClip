@@ -1636,10 +1636,12 @@ def direct_status(request: Request) -> dict[str, Any]:
 
 @router.get('/direct/one-press')
 def direct_one_press() -> dict[str, Any]:
-    '''Can TikTok be connected with TwistClip's own app, so there is nothing to paste?'''
+    '''Which platforms can be connected with TwistClip's own app, so there is nothing to paste?'''
+    from concurrent.futures import ThreadPoolExecutor
     from twistclip.publish import direct
-    found = direct.one_press()
-    return {'tiktok': bool(found), 'approved': bool(found.get('approved'))}
+    with ThreadPoolExecutor(len(direct.NAMES)) as pool:  # together, so a slow site is waited for once
+        found = dict(zip(direct.NAMES, pool.map(direct.one_press, direct.NAMES)))
+    return {p: {'approved': doc['approved']} for p, doc in found.items() if doc}
 
 @router.get('/direct/tiktok/creator')
 def direct_tiktok_creator() -> dict[str, Any]:

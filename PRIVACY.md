@@ -20,8 +20,8 @@ Something is sent only when you use the feature that needs it:
 - **TikTok or YouTube**: the video you choose to send, and the text you wrote where the service
   accepts it.
 - **GitHub and software download sites**: a request to look for updates or to get parts TwistClip needs.
-- **twistclip.site**: a request to see whether TikTok sign-in is available, when you open the Social
-  profiles page, and the sign-in itself, as described below.
+- **twistclip.site**: a request to see whether TikTok and YouTube sign-in are available, when you open
+  the Social profiles page, and the sign-in itself, as described below.
 
 Each service handles what it receives under its own privacy policy.
 
@@ -45,8 +45,17 @@ internet address and the time.
 ## YouTube
 
 When you connect YouTube, TwistClip receives your channel's name and a sign-in token. The token is used
-only to show that name and to upload the videos you choose. Google's own rules are in the
-[Google privacy policy](https://policies.google.com/privacy).
+only to show that name and to upload the videos you choose. TwistClip uses YouTube's services, so the
+[YouTube terms](https://www.youtube.com/t/terms) and the
+[Google privacy policy](https://policies.google.com/privacy) apply.
+
+If you press **Connect YouTube** without using your own Google codes, the sign-in passes through
+twistclip.site when you connect and when it is renewed, in the same way as for TikTok. The site does not
+store or log your codes, tokens or YouTube details. Your videos go straight from your computer to YouTube.
+
+TwistClip's use and transfer of information received from Google APIs follows the
+[Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
+including the Limited Use requirements.
 
 TwistClip does not sell or share data from TikTok or YouTube, and does not use it for advertising.
 
