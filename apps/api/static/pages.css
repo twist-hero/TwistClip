@@ -978,3 +978,52 @@ span.fv-play{background:none}
 .chk .sumh.bad{background:#3A1A16;color:#FFB3A6}
 /* The logo in the left bar already says where you are when the top bar is this narrow. */
 @media (max-width:560px){.topbar .crumb{display:none}}
+
+/* ---------- use on your phone (the page on the PC) ---------- */
+.ph-start{margin-top:32px}
+.ph-start p{margin:14px 0 0}
+.ph-card{display:grid;grid-template-columns:260px minmax(0,1fr);gap:36px;align-items:center;margin-top:34px;padding:32px;border-radius:24px;background:#141517}
+.ph-card h2{margin:0}
+.ph-qr{padding:4px;border-radius:16px;background:#fff}
+.ph-qr svg{display:block;width:100%;height:auto}
+.ph-how ol{margin:12px 0 22px;padding-left:20px;color:var(--body)}
+.ph-how li{padding:3px 0}
+.ph-type{display:flex;flex-wrap:wrap;gap:14px 36px;margin:0}
+.ph-type dt{color:var(--muted);font-size:14px}
+.ph-type dd,.ph-at{margin:2px 0 0;color:#fff;font-size:20px;line-height:28px;font-weight:700;overflow-wrap:anywhere;user-select:all}
+.ph-how .ag-small{margin:16px 0 0}
+.ph-ready{grid-template-columns:minmax(0,1fr)}
+.ph-ready p{margin:8px 0 0}
+.ph-ready .ph-at{margin-bottom:20px}
+.ph-off{margin:20px 0 8px}
+.ph-help{margin:12px 0 0;padding-left:20px;max-width:44em;color:var(--body)}
+.ph-help li{padding:5px 0}
+.ph-other{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.ph-list{list-style:none;margin:16px 0 0;padding:0}
+.ph-list li{display:flex;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.ph-list span{flex:1;min-width:0}
+.ph-list b,.ph-list small{display:block}
+.ph-list small{color:var(--muted);font-size:14px}
+.ph-safe p{max-width:44em;color:var(--body)}
+@media (max-width:760px){.ph-card{grid-template-columns:minmax(0,1fr);gap:24px;padding:22px}.ph-qr{width:min(260px,100%)}}
+
+/* ---------- on the phone ---------- */
+.on-phone [data-nav=brand],.on-phone [data-nav=ai],.on-phone [data-nav=agents],.on-phone [data-nav=phone],
+.on-phone [data-nav=settings],.on-phone [data-nav=logs],.on-phone [data-nav=health],
+.on-phone .rail-logo,.on-phone .rail-sep,.on-phone .rail-grow,.on-phone .rail-help,.on-phone .avatar-btn,
+.on-phone .hm-ready,.on-phone .hm-dropsay,.on-phone [data-action=publish-export],.on-phone a[href="#/social"]{display:none}
+.on-phone #app{flex-direction:column-reverse;height:100vh;height:100dvh}
+.on-phone .shell{flex:1;min-height:0}
+.on-phone .rail{width:100%;height:auto;flex:none;flex-direction:row;justify-content:center;gap:10px;border-right:0;border-top:1px solid var(--line);
+  padding:6px 12px calc(6px + env(safe-area-inset-bottom))}
+.on-phone .rail-nav{flex-direction:row;gap:10px;margin:0}
+.on-phone .rail-nav a,.on-phone .rail-btn{width:56px;height:46px}
+.on-phone .rail-nav a span{display:none}
+.on-phone .rail svg{width:21px;height:21px}
+.on-phone .quick,.on-phone .topbar .crumb>:not(.wordmark){display:none}
+.on-phone .topbar .crumb{display:flex}
+.on-phone .topbar .chips{margin-left:auto}
+.on-phone .topbar{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
+/* Safari zooms into a box with smaller letters than this. */
+.on-phone input:not([type=range],[type=checkbox],[type=radio],[type=color]),.on-phone select,.on-phone textarea{font-size:16px}
+.on-phone #toasts{bottom:calc(72px + env(safe-area-inset-bottom))}

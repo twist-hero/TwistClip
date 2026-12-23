@@ -61,6 +61,18 @@ it later. Each person still enters their own AI keys (for example the Pollinatio
 videos) under **Settings → AI setup**; keys are never shared. They live in `%LOCALAPPDATA%\TWISTCLIP`,
 and updates never touch them.
 
+### Use it on your phone
+
+Open **Use on your phone** in the left bar, press **Turn on phone access** and scan the code with your
+iPhone. TwistClip opens in Safari over your home Wi-Fi, and your PC does the work.
+
+- It is off until you turn it on, and off again when TwistClip closes.
+- A phone needs the one-time code from the PC. You can remove a phone at any time.
+- Keys, settings, brand style and posting stay on the PC, and a phone cannot open files on it.
+- The connection is plain `http` inside your network. Use it at home, not on public Wi-Fi.
+
+The rules are in `apps/api/phone.py`. A new API route is closed to phones until it is added there.
+
 ### Send updates to friends automatically
 
 Friends' copies check the repository configured in `scripts\update-source.json` (currently

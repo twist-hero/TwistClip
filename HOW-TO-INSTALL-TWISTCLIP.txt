@@ -103,6 +103,10 @@ WINDOWS
    and installs the new version. Your projects, settings and keys live in
    %LOCALAPPDATA%\TWISTCLIP and are not touched by updates.
 
+7. Use it on your iPhone
+   Open "Use on your phone" in the left bar, turn it on and scan the code.
+   The iPhone must be on the same Wi-Fi, and the PC must stay on.
+
 TROUBLESHOOTING
 ---------------
 - Browser did not open? Copy the http://localhost:... address printed in the

@@ -10,6 +10,13 @@ see your videos or keys.
 Your projects, videos, captions, settings and sign-ins are stored in the TwistClip data folder on your
 computer. On Windows, keys and sign-ins are encrypted for your Windows account.
 
+## Your phone
+
+If you turn on phone access, a phone you connected with the code can see your projects and videos over
+your home network. They go straight from your computer to the phone, not through the internet or us.
+This connection is not encrypted, so use it only on a network you trust. TwistClip keeps the type of
+phone, when it was connected and when it was last used. You can remove a phone at any time.
+
 ## What is sent to other services
 
 Something is sent only when you use the feature that needs it:

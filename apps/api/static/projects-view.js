@@ -298,7 +298,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
           </section>` : `<p class="pg-lead">${busy ? "TwistClip is looking for clips now." : "There are no clips yet. Press “Find clips” to look for them."}</p>`}
         ${project.auto_edit ? `<section class="pj-auto"><h2>The full video, cleaned up</h2>
           <video src="${API}/projects/${encodeURIComponent(project.id)}/auto-edit/file" controls playsinline preload="metadata"></video>
-          <a class="fv-btn" href="${API}/projects/${encodeURIComponent(project.id)}/auto-edit/file" download="auto.mp4">${ic("download", 16)}Save to this computer</a></section>` : ""}
+          <a class="fv-btn" href="${API}/projects/${encodeURIComponent(project.id)}/auto-edit/file" download="auto.mp4">${ic("download", 16)}Save to this ${state.me?.phone ? "phone" : "computer"}</a></section>` : ""}
         <section class="pj-out" id="exports"></section>
       </div>`;
     quietImages(view());

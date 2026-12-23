@@ -34,6 +34,7 @@ const VOICES = { nova: [9, 5], alloy: [7, 4], echo: [9, 3], onyx: [13, 2], fable
 export const jobActive = (job) => Boolean(job && ["queued", "running"].includes(job.status || "queued"));
 
 export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
+  const pc = () => (state.me?.phone ? "your PC" : "this computer");
   const find = (list, id) => (list || []).find((item) => item.id === id) || {};
   let ticker = null;
 
@@ -176,10 +177,10 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
     return `${head("Name it and finish", "Leave the name empty and TwistClip will make one from the topic.")}
       <label class="fv-field" for="fl-name"><h3>Name</h3>
         <input id="fl-name" type="text" maxlength="80" value="${esc(spec.name || "")}" placeholder="${esc((spec.topic || "").slice(0, 60) || "Made from the topic")}"></label>
-      <h3>When the video is ready</h3>
+      ${state.me?.phone ? `<p class="fv-note">The video is saved on your PC. You can watch it and save it from here.</p>` : `<h3>When the video is ready</h3>
       <div class="fv-list">${modes.map(([id, name, says]) => set("schedule_mode", id, mode === id, `<b>${name}</b><span>${says}</span>`)).join("")}</div>
       ${mode === "schedule" ? `<label class="fv-field" for="fl-schedule-at"><h3>Date and time</h3><input id="fl-schedule-at" type="datetime-local" value="${esc(spec.schedule_at || "")}"></label>` : ""}
-      ${mode === "draft" ? "" : accounts(st)}`;
+      ${mode === "draft" ? "" : accounts(st)}`}`;
   }
 
   const stepHtml = (st, i) => [topicStep, voiceStep, musicStep, lookStep, captionStep, motionStep, finishStep][i](st);
@@ -295,7 +296,7 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
     const fact = (name, value) => (value ? `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>` : "");
     const where = sched.posted ? sched.note || "Posted."
       : sched.error ? `Saved here, but not posted: ${sched.error}`
-      : sched.note || (sched.mode === "schedule" && sched.at ? `Will be posted on ${new Date(sched.at).toLocaleString()}.` : "Saved on this computer.");
+      : sched.note || (sched.mode === "schedule" && sched.at ? `Will be posted on ${new Date(sched.at).toLocaleString()}.` : `Saved on ${pc()}.`);
     return `<div class="fv-out">
       <video controls playsinline preload="metadata" ${poster ? `poster="${esc(poster)}"` : ""} src="${esc(v.url)}"></video>
       <div>
@@ -357,7 +358,7 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
         <details class="fv-more"><summary>Picture model</summary><label class="sr" for="faceless-studio-model">Picture model</label>
           <input id="faceless-studio-model" value="${esc(img.model)}" placeholder="flux" spellcheck="false"></details>
         ${key ? `<button class="fv-make" type="button" data-action="faceless-studio-generate" ${img.busy ? "disabled" : ""}>Make the picture</button>` : `<a class="fv-make" href="#/settings/ai">Add a key to make it</a>`}
-        <p id="faceless-studio-msg" class="fv-note ${img.error ? "bad" : ""}" role="status">${img.error ? esc(img.error) : key ? "Pictures are saved on this computer." : "Pictures are drawn by Pollinations, and that needs your own key."}</p>
+        <p id="faceless-studio-msg" class="fv-note ${img.error ? "bad" : ""}" role="status">${img.error ? esc(img.error) : key ? `Pictures are saved on ${pc()}.` : "Pictures are drawn by Pollinations, and that needs your own key."}</p>
       </div>
       <div>
         <div class="fv-shot" id="faceless-studio-preview">${imagePreviewHtml(img.current)}</div>

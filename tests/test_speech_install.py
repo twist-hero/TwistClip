@@ -178,13 +178,15 @@ def test_speech_install_routes(fresh_installer, monkeypatch):
 
 
 def test_only_local_direct_clients_may_install():
-    local = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
-    local6 = SimpleNamespace(client=SimpleNamespace(host="::1"), headers={})
-    remote = SimpleNamespace(client=SimpleNamespace(host="192.168.1.20"), headers={})
+    local = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={}, scope={})
+    local6 = SimpleNamespace(client=SimpleNamespace(host="::1"), headers={}, scope={})
+    remote = SimpleNamespace(client=SimpleNamespace(host="192.168.1.20"), headers={}, scope={})
     forwarded = SimpleNamespace(
-        client=SimpleNamespace(host="127.0.0.1"), headers={"x-forwarded-for": "203.0.113.9"}
+        client=SimpleNamespace(host="127.0.0.1"), headers={"x-forwarded-for": "203.0.113.9"}, scope={}
     )
+    paired_phone = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={}, scope={"twistclip.phone": True})
     assert routes._is_local_client(local) is True
+    assert routes._is_local_client(paired_phone) is False
     assert routes._is_local_client(local6) is True
     assert routes._is_local_client(remote) is False
     assert routes._is_local_client(forwarded) is False

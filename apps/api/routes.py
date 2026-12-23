@@ -27,6 +27,7 @@ from typing import Any, AsyncIterator
 from fastapi import (APIRouter, File, Request, UploadFile)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse)
+from apps.api import phone
 from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, CaptionDraft, ClipPatch, ClipPostPut, ClipPostWrite, LookRequest, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
 from twistclip import logs, settings
 from twistclip.domain.entitlements import for_plan
@@ -96,7 +97,7 @@ def me(request: Request) -> dict[str, Any]:
     ws = workspace_id(request)
     row = repo.get_workspace(ws) or {}
     ents = for_plan(str(row.get('plan') or settings.get().default_plan))
-    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': bool(settings.get().llm_api_key), 'keys': settings.keys_ready()}}
+    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': bool(settings.get().llm_api_key), 'keys': settings.keys_ready()}, 'phone': request.scope.get(phone.FLAG) is True}
 
 @router.get('/capabilities')
 def capabilities() -> dict[str, Any]:
@@ -1014,6 +1015,8 @@ def retry_job(request: Request, job_id: str) -> dict[str, Any]:
         raise NotFound(f'No job {job_id}.', code='job_not_found')
     if job.status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
         raise ValidationError('Only failed or cancelled jobs can be retried.', code='not_retryable')
+    if job.kind == 'publish' and request.scope.get(phone.FLAG):
+        raise ValidationError('Posting works on your PC only. Open TwistClip there to try again.', code='pc_only')
     payload = repo.job_payload(job.id)
     project = repo.get_project_any(job.project_id) if job.project_id else None
     if job.project_id and project is None:
@@ -1447,11 +1450,54 @@ def _probe_openrouter(key: str, base: str) -> dict[str, Any]:
 def _is_local_client(request: Request) -> bool:
     '''Only this computer may ask the engine to install packages.'''
 
+    if request.scope.get(phone.FLAG):
+        return False
     if request.headers.get('x-forwarded-for') or request.headers.get('forwarded'):
         return False
     host = (request.client.host if request.client else '') or ''
     host = host.strip().lower()
     return host in {'localhost', 'testclient', '::1', '127.0.0.1'} or host.startswith('127.')
+
+def _require_this_pc(request: Request) -> None:
+    if not _is_local_client(request):
+        raise ValidationError('Phone access is managed on this computer only.', code='local_only')
+
+@router.get('/phone')
+def phone_status(request: Request) -> dict[str, Any]:
+    '''Whether phone access is on, its address and code, and the phones that are paired.'''
+
+    _require_this_pc(request)
+    return phone.door.status()
+
+@router.post('/phone/start')
+def phone_start(request: Request, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    '''Open the phone door on this computer's Wi-Fi address and make a pairing code.'''
+
+    _require_this_pc(request)
+    phone.door.start(request.app, str((body or {}).get('address') or ''))
+    return phone.door.status()
+
+@router.post('/phone/stop')
+def phone_stop(request: Request) -> dict[str, Any]:
+    _require_this_pc(request)
+    phone.door.stop()
+    return phone.door.status()
+
+@router.post('/phone/code')
+def phone_code(request: Request) -> dict[str, Any]:
+    '''Replace the pairing code.'''
+
+    _require_this_pc(request)
+    if not phone.door.is_open():
+        raise ValidationError('Turn on phone access first.', code='phone_off')
+    phone.door.new_code()
+    return phone.door.status()
+
+@router.delete('/phone/devices/{device_id}')
+def phone_remove(request: Request, device_id: str) -> dict[str, Any]:
+    _require_this_pc(request)
+    phone.door.devices.remove(device_id)
+    return phone.door.status()
 
 @router.get('/speech/install')
 def speech_install_status() -> dict[str, Any]:

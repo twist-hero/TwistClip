@@ -16,6 +16,10 @@ Boundary decisions that are deliberate:
   from its own session, so the token never reaches renderer JavaScript. Requests
   without it are refused with 401. The browser app is unaffected: no token in the
   environment means the original loopback-only behaviour.
+* **Phones use their own door.** ``apps/api/phone.py`` opens a second address on the
+  home network while the owner has it on. It checks the phone, the address and the
+  action itself, then marks the request, so the two checks below that only fit
+  this computer are skipped for it.
 """
 
 from __future__ import annotations
@@ -32,11 +36,13 @@ from typing import AsyncIterator
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from apps.api import phone
 from apps.api.routes import router
 from twistclip import logs, settings
 from twistclip.domain.entitlements import for_plan
@@ -148,6 +154,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await run_in_threadpool(phone.door.stop)
         job_runner.stop()
 
 
@@ -178,6 +185,7 @@ TAG_NAMES = {
     "check": ("Diagnostics", "Self-check steps for the engine."),
     "logs": ("Logs", "The live log stream."),
     "usage": ("Usage", "Minutes in, renders out and storage."),
+    "phone": ("Phone", "Let a phone on the same Wi-Fi use TwistClip."),
     "health": ("System", "Engine, disk and database facts."),
     "me": ("System", "Plan and limits for this workspace."),
     "capabilities": ("System", "What this build can do."),
@@ -194,7 +202,7 @@ def _custom_openapi() -> dict:
         title="TWISTCLIP API",
         version=ENGINE_VERSION,
         description=(
-            "Local API for TWISTCLIP. It answers on this computer only.\n\n"
+            "Local API for TWISTCLIP. It answers on this computer only. Phones you connect use their own address.\n\n"
             "**Writes** (POST, PUT, PATCH, DELETE) from a browser must send the header "
             "`x-twistclip: 1`. A request with a foreign `Origin` is refused."
         ),
@@ -419,10 +427,11 @@ async def guard(request: Request, call_next):
     request_id = uuid.uuid4().hex[:12]
     host_header = request.headers.get("host", "")
     host = _host_of(host_header)
+    from_phone = request.scope.get(phone.FLAG) is True
 
     allowed = request.app.state.allowed_hosts if hasattr(request.app.state, "allowed_hosts") else _allowed_hosts()
     check_host = request.url.path.startswith("/api/") or request.url.path.startswith("/callback")
-    if check_host and host not in allowed:
+    if check_host and host not in allowed and not from_phone:
         return JSONResponse(
             status_code=421,
             content={
@@ -437,7 +446,7 @@ async def guard(request: Request, call_next):
     # every request in its own session; a local process that finds the port
     # without the token is refused here.
     desktop_token = getattr(request.app.state, "desktop_token", "") or _desktop_token()
-    if desktop_token and request.url.path.startswith("/api/") and request.method != "OPTIONS":
+    if desktop_token and not from_phone and request.url.path.startswith("/api/") and request.method != "OPTIONS":
         supplied = request.headers.get("authorization", "")
         supplied = supplied[7:].strip() if supplied[:7].lower() == "bearer " else ""
         if not secrets.compare_digest(supplied, desktop_token):

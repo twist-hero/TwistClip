@@ -21,6 +21,7 @@ import { createLogo } from "/static/logo.js";
 import { createSettings } from "/static/settings-view.js";
 
 import { createAgents } from "/static/agents-view.js";
+import { createPhone } from "/static/phone-view.js";
 
 import { createGuide } from "/static/guide.js";
 
@@ -173,6 +174,9 @@ async function api(path, { method = "GET", body, form } = {}) {
     err.code = data?.code;
 
     err.detail = data?.detail;
+
+    // The PC removed this phone. The first page asks for a new code.
+    if (err.code === "phone_not_paired") location.replace("/");
 
     throw err;
 
@@ -356,6 +360,8 @@ const PATHS = {
 
   gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/>',
 
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>',
+
   plus: '<path d="M12 5v14M5 12h14"/>',
   pencil: '<path d="m4 20 1-4L16 5l3 3L8 19z"/><path d="m14 7 3 3"/>',
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.5"/>',
@@ -418,6 +424,7 @@ async function boot() {
     state.caps = caps;
 
     state.me = me;
+    phone.settle();
 
     const e = me.entitlements;
 
@@ -436,12 +443,14 @@ async function boot() {
 
   }
 
-  api("/docs/url").then((r) => { state.docsUrl = r.url; }).catch(() => {});
+  if (!phone.here()) api("/docs/url").then((r) => { state.docsUrl = r.url; }).catch(() => {});
 
   await refreshProjects();
 
   route();
 
+  // The tour and the key question are about the PC.
+  if (phone.here()) return;
   const keysModalShown = guide.askForKeys();
 
   if (!keysModalShown) guide.start();
@@ -516,7 +525,7 @@ function route() {
 
     health: "Health",
 
-    agents: "Connect AI agents", social: "Social profiles", project: "Project",
+    agents: "Connect AI agents", phone: "Use on your phone", social: "Social profiles", project: "Project",
 
   };
 
@@ -528,11 +537,13 @@ function route() {
 
   if (head === "options" && state.draft) return renderOptions(), navTo("");
 
+  if (phone.blocks(head)) return navTo("");
   if (head === "settings") return settings.render(id || "overview");
   if (head === "logs") return settings.render("logs"), navTo("logs");
 
   if (head === "health") return settings.health(), navTo("health");
 
+  if (head === "phone") return phone.render(), navTo("phone");
   if (head === "agents") return agents.render(), navTo("agents");
   if (head === "social") return projects.renderSocial(), navTo("social");
 
@@ -622,7 +633,7 @@ function openTools(anchor) {
 
   const width = 236;
 
-  const height = 240;
+  const height = 280;
 
   const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.right + 10));
 
@@ -647,6 +658,7 @@ function openTools(anchor) {
     <button type="button" data-action="check">${ic("bolt", 16)}Test my AI setup</button>
 
     <a href="#/agents">${ic("plug", 16)}Connect AI agents</a>
+    <a href="#/phone">${ic("phone", 16)}Use on your phone</a>
 
     <button type="button" data-action="settings">${ic("list", 16)}Set up and help</button>`;
 
@@ -2385,7 +2397,7 @@ function facelessAttachInputs() {
 
 async function facelessLoadIntegrations() {
   const st = facelessState();
-  if (st.integrationsLoaded || st.integrationsLoading) return;
+  if (st.integrationsLoaded || st.integrationsLoading || phone.here()) return;
   st.integrationsLoading = true;
   try {
     const data = await api("/social/accounts");
@@ -2480,7 +2492,7 @@ async function renderFaceless() {
   let vids;
   let s;
   try {
-    [cat, vids, s] = await Promise.all([api("/faceless/catalog"), api("/faceless/videos?limit=12"), api("/settings")]);
+    [cat, vids, s] = await Promise.all([api("/faceless/catalog"), api("/faceless/videos?limit=12"), phone.here() ? {} : api("/settings")]);
   } catch (err) {
     st.error = err.message;
     if (facelessPageActive()) {
@@ -2538,6 +2550,7 @@ const setup = createSetup({
 const settings = createSettings({ view, api, API, esc, ic, mb, ago, toast, copyText, confirmAction, setup, quietImages: home.quietImages, loader: settingsLoader, nav: navTo });
 
 const agents = createAgents({ state, view, api, API, esc, ic });
+const phone = createPhone({ state, view, api, esc, ic, ago, toast });
 
 const guide = createGuide({ state, api, esc, ic, toast, drawer, closeModal });
 
