@@ -1,5 +1,7 @@
 # TWISTCLIP
 
+**Website and download: [TwistClip, the free Windows app that turns long videos into short clips](https://twistclip.site)**
+
 Long video → captioned short clips. Owned analysis, reproducible renders, no rented-inference ceiling.
 
 This repository is the implementation of `research/oclip/twistclip-technical-blueprint.md`, built against
