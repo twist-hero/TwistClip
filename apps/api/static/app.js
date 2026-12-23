@@ -3820,6 +3820,7 @@ document.addEventListener("click", async (event) => {
         } catch (err) { toast(err, true); } finally { if (target.isConnected) restoreButton(target, old); }
         return;
       }
+      case "direct-setup": projects.toggleSetup(target); return;
       case "direct-disconnect": {
         const platform = target.dataset.platform;
         try {

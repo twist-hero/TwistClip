@@ -1,6 +1,6 @@
 // AI setup: one picture of a finished clip, with a line from each part of it to
 // the helper that makes that part. Posting needs no key, so its row opens the
-// Social accounts page instead. Any key goes in the box on top; opening a
+// Social profiles page instead. Any key goes in the box on top; opening a
 // helper shows how to get its key, change it or remove it.
 
 // In the order their parts sit on the clip, from top to bottom.

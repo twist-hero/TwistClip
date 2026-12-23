@@ -36,7 +36,7 @@ TikTok's rules: [app review](https://developers.tiktok.com/docs/en/app-review-gu
 > clips with captions, on the person's own computer. When a clip is finished, the person can send it to
 > their own TikTok account.
 >
-> Login Kit and user.info.basic: the person connects their TikTok account from the Social accounts page.
+> Login Kit and user.info.basic: the person connects their TikTok account from the Social profiles page.
 > We use the display name to show which account is connected.
 >
 > Content Posting API with video.upload: the person picks a finished clip and sends it to their TikTok
@@ -56,7 +56,7 @@ TikTok's rules: [app review](https://developers.tiktok.com/docs/en/app-review-gu
 
 Up to 5 files of 50 MB each. Film the TwistClip window with the Sandbox app, in one go:
 
-1. Open Social accounts and press **Connect TikTok**. Sign in and allow it, then show the account name on
+1. Open Social profiles and press **Connect TikTok**. Sign in and allow it, then show the account name on
    the page. Film this one-press way, because it is what everyone will use. It needs the Sandbox codes on
    the website first, see [TIKTOK-SIGN-IN.md](TIKTOK-SIGN-IN.md).
 2. Press **Allow posting to my profile** and allow it.

@@ -243,7 +243,7 @@ def authorize_url(platform: str, port: int | str, *, own: bool = True, profile: 
     if own and not configured(platform):
         raise DirectError(f"Save the two {NAMES[platform]} codes first.")
     if not own and platform != "tiktok":
-        raise DirectError(f"{NAMES[platform]} needs your own two codes. Follow the steps on the Social accounts page.")
+        raise DirectError(f"{NAMES[platform]} needs your own two codes. Follow the steps on the Social profiles page.")
     client = settings.configured(APP_KEYS[platform][0]) if own else one_press().get("client_key")
     if not client:
         raise DirectError("TwistClip's TikTok sign-in cannot be reached right now. Try again later, or use your own TikTok app.")
@@ -687,7 +687,7 @@ TT_PRIVACY = {
 def creator() -> dict[str, Any]:
     """What TikTok lets this person choose right now. It has to be asked before every post."""
     if not can_post_to_profile("tiktok"):
-        raise DirectError("Posting to your TikTok profile is not turned on. Open Social accounts and turn it on.")
+        raise DirectError("Posting to your TikTok profile is not turned on. Open Social profiles and turn it on.")
     try:
         doc = _tiktok(URLS["tt_creator"], {})
     except OSError as exc:

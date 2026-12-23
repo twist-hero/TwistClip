@@ -190,7 +190,7 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
         ${ask("A key is refused", "Copy the whole key again and paste it in the box at the top of AI setup. TwistClip finds out which helper it belongs to.")}
         ${ask("A video stopped halfway", "Open the project and press Try again. The Health page says what went wrong.")}
         ${ask("How do I make a faceless video?", "Add a Pollinations key in AI setup. Then open Faceless videos in the left bar and answer the questions.")}
-        ${ask("How do I post to TikTok or YouTube?", "Open Social accounts from the Asset library and connect YouTube or TikTok. The page shows each step. Every finished video then has a Post button.")}
+        ${ask("How do I post to TikTok or YouTube?", "Open Social profiles from the Asset library and connect YouTube or TikTok. The page shows each step. Every finished video then has a Post button.")}
         ${ask("How do I get updates?", "Close the TwistClip window and open Start-TwistClip.bat again. It looks for a new version. Your projects and keys are kept.")}
         ${ask("Where are my videos?", "In the Asset library. Open Settings, then Your PC, to see the folder on this computer.")}
       </div>

@@ -275,7 +275,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     view().innerHTML = `
       <div class="pg" id="lb">
         <header class="pj-head"><div><h1>Asset library</h1><p class="pg-lead" id="lb-say">Every video you exported.</p></div>
-          <a class="fv-btn" href="#/social">${ic("upload", 16)}Social accounts</a></header>
+          <a class="fv-btn" href="#/social">${ic("upload", 16)}Social profiles</a></header>
         <div id="lb-box"></div>
       </div>`;
     const got = await finished(document.getElementById("lb-box"), `<div class="pg-empty"><h2>No finished videos yet</h2><p>Open a project and press Export. The finished video shows up here, ready to play, save or post.</p><a class="fv-make" href="#/projects">Open your projects</a></div>`);
@@ -286,74 +286,109 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
 
   // ---- posting ---------------------------------------------------------------
 
+  const MARKS = {
+    youtube: '<path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8zM9.6 15.6V8.4l6.2 3.6z"/>',
+    tiktok: '<path d="M12.5 0h3.9c.1 1.5.6 3.1 1.8 4.2 1.1 1.1 2.7 1.6 4.2 1.8v4c-1.4 0-2.9-.3-4.2-1-.6-.2-1.1-.6-1.6-.9v8.8a7.6 7.6 0 0 1-1.4 3.9 7.4 7.4 0 0 1-10 2.2 7.5 7.5 0 0 1-3.6-5.7v-1.5a7.5 7.5 0 0 1 8.7-6.7v4.5a3.4 3.4 0 0 0-4.4 2.1c-.2.5-.1 1.1-.1 1.6a3.4 3.4 0 0 0 6.2 1.3c.2-.4.4-.7.4-1.1.1-1.8.1-3.6.1-5.4z"/>',
+  };
+  const mark = (p, size) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true">${MARKS[p]}</svg>`;
+  const away = (url, words) => `<a class="fv-btn" href="${url}" target="_blank" rel="noopener">${words}</a>`;
+
   const DIRECT = {
     youtube: {
       name: "YouTube", id: "youtube_client_id", secret: "youtube_client_secret", idName: "Client ID", secretName: "Client secret",
-      says: "Videos go straight to your channel, now or at a time you choose. Free.",
-      steps: () => [
-        `Open <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noopener">Google's sign-in setup</a> with the Google account that owns your channel. Choose <b>Desktop app</b>, tick the terms and press Continue. Google shows the secret only once, so keep that page open.`,
-        `Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> in the same project and press Enable.`,
-        "Copy the Client ID and the Client secret into the boxes below.",
+      says: "Post to your channel, now or at a time you choose.",
+      steps: [
+        ["Make a sign-in at Google", "Use the Google account that owns your channel. Choose <b>Desktop app</b>, tick the terms and press Continue. Google shows the secret only once, so keep that page open.",
+          away("https://console.cloud.google.com/auth/overview/personal", "Open Google's sign-in setup")],
+        ["Turn on uploads", "Press Enable on this page, in the same Google project.",
+          away("https://console.cloud.google.com/apis/library/youtube.googleapis.com", "Open YouTube Data API v3")],
       ],
     },
     tiktok: {
       name: "TikTok", id: "tiktok_client_key", secret: "tiktok_client_secret", idName: "Client key", secretName: "Client secret",
-      says: "Videos go to your TikTok inbox. You add the text and press Post in the TikTok app. Up to 5 videos can wait there each day.",
-      steps: () => [
-        `Sign in at <a href="https://developers.tiktok.com/apps/" target="_blank" rel="noopener">TikTok for Developers</a> and create an app. Switch it to <b>Sandbox</b> and create a sandbox. No review is needed.`,
-        "Add the products <b>Login Kit</b> and <b>Content Posting API</b>.",
-        `In Login Kit choose <b>Desktop</b> and paste this address:<span class="so-copy"><code>http://127.0.0.1:*/callback/tiktok/</code><button type="button" class="fv-btn" data-action="copy-text" data-text="http://127.0.0.1:*/callback/tiktok/">${ic("copy", 16)}Copy</button></span>`,
-        "Under Sandbox settings add your own TikTok account as a target user, then press Apply changes. TikTok can take up to an hour to show it.",
-        "Copy the sandbox's Client key and Client secret into the boxes below.",
+      says: "Send clips to your TikTok inbox, or straight to your profile.",
+      steps: [
+        ["Make a TikTok app", "Sign in and create an app. Switch it to <b>Sandbox</b> and create a sandbox. No review is needed.",
+          away("https://developers.tiktok.com/apps/", "Open TikTok for Developers")],
+        ["Add two products", "Add <b>Login Kit</b> and <b>Content Posting API</b>. In Login Kit choose <b>Desktop</b> and paste this address:",
+          `<code>http://127.0.0.1:*/callback/tiktok/</code><button type="button" class="fv-btn" data-action="copy-text" data-text="http://127.0.0.1:*/callback/tiktok/">${ic("copy", 16)}Copy</button>`],
+        ["Add your own account", "Under Sandbox settings add your TikTok account as a target user, then press Apply changes. TikTok can take up to an hour to show it."],
       ],
     },
   };
 
   // TwistClip's own TikTok app, once twistclip.site offers it: { tiktok, approved }.
   let onePress = {};
+  const opened = new Set(); // the platforms whose setup steps are open
 
-  /** Posting straight to the TikTok profile. It needs one more permission, so it is a step of its own. */
-  const profileButton = (more = "") => `<div class="fv-acts"><button type="button" class="fv-make" data-action="direct-connect" data-platform="tiktok" data-profile="1"${more}>${ic("plug", 16)}Allow posting to my profile</button></div>`;
-  function profileStep(now) {
-    const limit = now.one_press && onePress.approved ? "" : ` Until TikTok approves ${now.one_press ? "TwistClip" : "your app"}, only you can see those videos and your TikTok account must be set to private.`;
-    if (now.profile) return `<p class="fv-note">Videos can go <b>straight to your profile</b>. Choose it when you press Post.${limit}</p>`;
-    if (now.one_press) return onePress.tiktok ? `<p class="fv-note">TwistClip can also post <b>straight to your profile</b>, if you allow it.${limit}</p>${profileButton(` data-one-press="1"`)}` : "";
-    return `<details class="fv-more"><summary>Post straight to my profile</summary>
-        <ol class="so-steps"><li>In your TikTok app, open <b>Content Posting API</b>, turn on <b>Direct Post</b>, add the scope <b>video.publish</b> if it is missing, and press Apply changes.</li>
-          <li>Press the button below and allow it on TikTok.</li></ol>
-        <p class="fv-note">Until TikTok approves your app, only you can see videos posted this way, and your TikTok account must be set to private. Your TikTok inbox keeps working as before.</p>
-        ${profileButton()}</details>`;
+  const connectButton = (p, words, { quick, profile, main } = {}) =>
+    `<button type="button" class="${main ? "fv-make" : "so-quiet"}" data-action="direct-connect" data-platform="${p}"${quick ? ` data-one-press="1"` : ""}${profile ? ` data-profile="1"` : ""}>${main ? ic("plug", 16) : ""}${words}</button>`;
+
+  /** One place a video can go. */
+  const place = (on, name, says, act = "") => `<li class="${on ? "on" : ""}"><i>${on ? ic("check", 15) : ""}</i><div><b>${name}</b><p>${says}</p>${act}</div></li>`;
+
+  function places(p, now) {
+    if (p === "youtube") return place(true, "Your channel", "Public, unlisted or private, now or at a time you choose.");
+    const limit = now.one_press && onePress.approved ? "" : ` Until TikTok approves ${now.one_press ? "TwistClip" : "your app"}, only you can see these videos and your TikTok account must be private.`;
+    // One press needs twistclip.site for this step, so there is no button while it is out of reach.
+    const act = now.profile || (now.one_press && !onePress.tiktok) ? "" : `
+      ${now.one_press ? "" : `<p>First open <b>Content Posting API</b> in your TikTok app, turn on <b>Direct Post</b> and press Apply changes.</p>`}
+      ${connectButton("tiktok", "Allow posting to my profile", { quick: now.one_press, profile: true, main: true })}`;
+    return place(true, "Your TikTok inbox", "You add the text and press Post in the TikTok app. Up to 5 videos can wait there each day.")
+      + place(now.profile, "Straight to your profile", `TwistClip posts it for you.${now.profile ? " Choose it when you press Post." : ""}${limit}`, act);
+  }
+
+  function setupSteps(p, now) {
+    const d = DIRECT[p];
+    return `<ol class="su-steps">${d.steps.map(([title, says, act]) => `<li><b>${title}</b><p>${says}</p>${act ? `<div class="fv-acts">${act}</div>` : ""}</li>`).join("")}
+      <li><b>Paste the two codes</b><p>They are kept encrypted on this computer.</p><div class="so-key">
+        <input id="so-${p}-id" type="text" placeholder="${d.idName}" aria-label="${d.name} ${d.idName}" autocomplete="off" spellcheck="false">
+        <input id="so-${p}-secret" type="password" placeholder="${d.secretName}" aria-label="${d.name} ${d.secretName}" autocomplete="off" spellcheck="false">
+        <button type="button" class="${now.configured ? "fv-btn" : "fv-make"}" data-action="direct-save" data-platform="${p}">${ic("plug", 16)}Save and connect</button></div></li></ol>`;
   }
 
   function directCard(p, now) {
     const d = DIRECT[p];
     // Someone connected with their own app keeps that card, so "Connect again" stays with their app.
     const quick = p === "tiktok" && (now.one_press || (onePress.tiktok && !now.connected));
-    const box = `<ol class="so-steps">${d.steps().map((s) => `<li>${s}</li>`).join("")}</ol>
-      <div class="so-key"><input id="so-${p}-id" type="text" placeholder="${d.idName}" aria-label="${d.name} ${d.idName}" autocomplete="off" spellcheck="false">
-        <input id="so-${p}-secret" type="password" placeholder="${d.secretName}" aria-label="${d.name} ${d.secretName}" autocomplete="off" spellcheck="false">
-        <button type="button" class="${now.configured ? "fv-btn" : "fv-make"}" data-action="direct-save" data-platform="${p}">${ic("plug", 16)}Save and connect</button></div>`;
-    const pill = now.connected ? ["ok", "Connected"] : ["warn", now.configured ? "Ready to connect" : "Not connected"];
-    return `<div class="so-state"><h2>${d.name}</h2><span class="pill ${pill[0]}">${pill[1]}</span></div>
-      ${now.connected ? `<ul class="su-accounts"><li><b>${esc(now.name || d.name)}</b><span>${d.name}</span></li></ul>` : ""}
-      <p class="pg-lead">${d.says}</p>
-      ${p === "tiktok" && now.connected ? profileStep(now) : ""}
-      ${quick ? `${onePress.tiktok && !onePress.approved && !now.connected ? `<p class="fv-note">This is still being tested, so TikTok only lets in accounts that TwistClip has added. If TikTok refuses yours, use your own TikTok app below.</p>` : ""}
-        <div class="fv-acts">
-          ${onePress.tiktok ? `<button type="button" class="${now.connected ? "fv-btn" : "fv-make"}" data-action="direct-connect" data-platform="${p}" data-one-press="1"${now.profile ? ` data-profile="1"` : ""}>${ic("plug", 16)}${now.connected ? "Connect again" : `Connect ${d.name}`}</button>` : ""}
-          ${now.connected ? `<button type="button" class="fv-btn" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}</div>
-        <details class="fv-more"${now.configured && !now.connected ? " open" : ""}><summary>Use your own ${d.name} app instead</summary>
-          ${now.configured ? `<div class="fv-acts"><button type="button" class="fv-btn" data-action="direct-connect" data-platform="${p}">${ic("plug", 16)}Connect with my own app</button></div>` : ""}${box}</details>` : now.configured ? `<div class="fv-acts">
-          <button type="button" class="${now.connected ? "fv-btn" : "fv-make"}" data-action="direct-connect" data-platform="${p}"${now.profile ? ` data-profile="1"` : ""}>${ic("plug", 16)}${now.connected ? "Connect again" : `Connect ${d.name}`}</button>
-          ${now.connected ? `<button type="button" class="fv-btn" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}</div>
-        <details class="fv-more"><summary>Change the ${d.idName} and secret</summary>${box}</details>` : box}`;
+    const name = now.connected ? now.name || d.name : d.name;
+    const main = !now.connected;
+    const connect = quick
+      ? (onePress.tiktok ? connectButton(p, main ? `Connect ${d.name}` : "Connect again", { quick, profile: now.profile, main }) : "")
+      : now.configured ? connectButton(p, main ? `Connect ${d.name}` : "Connect again", { profile: now.profile, main }) : "";
+    const own = quick && now.configured ? connectButton(p, "Connect with my own app") : "";
+    const words = now.configured ? "Change the codes" : quick ? `Use your own ${d.name} app` : `Set up ${d.name}`;
+    const open = opened.has(p);
+    return `<div class="so-who">
+        <span class="so-face"${now.connected ? "" : " data-off"}>${now.connected ? `${esc([...name.trim()][0] || d.name[0]).toUpperCase()}<i>${mark(p, 15)}</i>` : mark(p, 30)}</span>
+        <div><h2 dir="auto">${esc(name)}</h2><p class="so-is${now.connected ? " on" : ""}">${now.connected ? `Connected to ${d.name}` : now.configured ? "Ready to connect" : "Not connected"}</p></div>
+      </div>
+      ${now.connected ? `<ul class="so-to">${places(p, now)}</ul>` : `<p class="so-says">${d.says}</p>`}
+      ${quick && onePress.tiktok && !onePress.approved && !now.connected ? `<p class="so-says">This is still being tested, so TikTok only lets in accounts that TwistClip has added. If TikTok refuses yours, use your own TikTok app.</p>` : ""}
+      <div class="so-acts">${connect}
+        ${now.connected ? `<button type="button" class="so-quiet" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}
+        ${own}<button type="button" class="${main && !connect ? "fv-make" : "so-quiet"}" data-action="direct-setup" data-platform="${p}" aria-expanded="${open}" aria-controls="so-${p}-setup">${words}</button></div>
+      <div class="so-setup" id="so-${p}-setup"${open ? "" : " hidden"}>${setupSteps(p, now)}</div>`;
   }
 
-  async function paintDirect(only) {
+  const cardClass = (now) => `so-one${now.connected ? " on" : ""}`;
+
+  /** Open or close the setup steps without painting the card again, so typed codes stay. */
+  function toggleSetup(button) {
+    const p = button.dataset.platform, open = !opened.has(p);
+    opened[open ? "add" : "delete"](p);
+    button.setAttribute("aria-expanded", String(open));
+    document.getElementById(`so-${p}-setup`).hidden = !open;
+  }
+
+  async function paintDirect(only, fresh = false) {
     const got = await api("/direct/status");
     Object.keys(DIRECT).filter((p) => !only || p === only).forEach((p) => {
-      const box = document.getElementById(`so-${p}`);
-      if (box) box.innerHTML = directCard(p, got[p] || {});
+      const box = document.getElementById(`so-${p}`), now = got[p] || {};
+      if (!box) return;
+      if (fresh) opened.delete(p);
+      box.className = cardClass(now) + (fresh ? " fresh" : "");
+      box.innerHTML = directCard(p, now);
     });
     return got;
   }
@@ -377,7 +412,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     for (let i = 0; i < 200 && turn === signInTurn[platform] && location.hash.startsWith("#/social"); i++) {
       await new Promise((done) => setTimeout(done, 2000));
       const now = await api("/direct/status").catch(() => null);
-      if (ready(now?.[platform])) { if (turn === signInTurn[platform]) await paintDirect(platform); return DIRECT[platform].name; }
+      if (ready(now?.[platform])) { if (turn === signInTurn[platform]) await paintDirect(platform, true); return DIRECT[platform].name; }
     }
     return "";
   }
@@ -396,15 +431,17 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
   async function renderSocial() {
     const direct = await api("/direct/status").catch(() => ({}));
     if (!location.hash.startsWith("#/social")) return;
+    // The connected ones first.
+    const order = Object.keys(DIRECT).sort((a, b) => Boolean(direct[b]?.connected) - Boolean(direct[a]?.connected));
     view().innerHTML = `
       <div class="pg" id="so">
-        <h1>Post to social media</h1>
-        <p class="pg-lead">Connect an account once, then post any finished video from here. Your sign-in stays on this computer.</p>
-        ${Object.keys(DIRECT).map((p) => `<section class="so-link" id="so-${p}">${directCard(p, direct[p] || {})}</section>`).join("")}
+        <h1>Social profiles</h1>
+        <p class="pg-lead">Connect a profile once, then post any finished video to it. Your sign-in stays on this computer.</p>
+        <div class="so-list">${order.map((p) => `<section class="${cardClass(direct[p] || {})}" id="so-${p}">${directCard(p, direct[p] || {})}</section>`).join("")}</div>
         <section><h2>Ready to post</h2><div id="social-clips"></div></section>
       </div>`;
     await Promise.all([offerOnePress(), finished(document.getElementById("social-clips"), `<p class="pg-lead">No finished videos yet. Export a clip and it shows up here.</p>`)]);
   }
 
-  return { renderList, renderProject, renderLibrary, renderSocial, paintDirect, saveDirect, waitForDirect, updateBulk };
+  return { renderList, renderProject, renderLibrary, renderSocial, paintDirect, toggleSetup, saveDirect, waitForDirect, updateBulk };
 }

@@ -21,7 +21,7 @@ Something is sent only when you use the feature that needs it:
   accepts it.
 - **GitHub and software download sites**: a request to look for updates or to get parts TwistClip needs.
 - **twistclip.site**: a request to see whether TikTok sign-in is available, when you open the Social
-  accounts page, and the sign-in itself, as described below.
+  profiles page, and the sign-in itself, as described below.
 
 Each service handles what it receives under its own privacy policy.
 
@@ -52,7 +52,7 @@ TwistClip does not sell or share data from TikTok or YouTube, and does not use i
 
 ## Removing your data
 
-- Press **Disconnect** on the Social accounts page to end a sign-in and remove it from your computer.
+- Press **Disconnect** on the Social profiles page to end a sign-in and remove it from your computer.
 - You can also remove access in TikTok's app settings, or at
   [Google account connections](https://myaccount.google.com/connections).
 - Delete projects in the app, or delete the TwistClip data folder to remove everything.
