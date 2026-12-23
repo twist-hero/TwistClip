@@ -1493,26 +1493,45 @@ def save_keys(body: dict[str, Any]) -> dict[str, Any]:
     return {'ok': True, 'keys': settings.public_values(), 'ready': settings.keys_ready()}
 
 def _probe_pollinations(key: str, base: str, model: str) -> dict[str, Any]:
-    '''Generate a tiny image. Proves the key works.'''
+    '''Ask Pollinations about the key. Costs nothing and proves the key works.
+
+    A picture does not prove it: Pollinations keeps pictures it drew before and
+    hands them to anyone, so a wrong key looked fine.
+    '''
     try:
-        base = settings.validate_endpoint(base)
+        base = settings.validate_endpoint(base).rstrip('/')
     except settings.SettingsError as exc:
         return {'ok': False, 'detail': f'The Pollinations endpoint is not valid: {exc}'}
-    prompt = urllib.parse.quote('test image', safe='')
-    qs = urllib.parse.urlencode({'model': model or 'flux', 'width': 64, 'height': 64})
-    url = f'{base}/image/{prompt}?{qs}'
-    request = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}'})
+    headers = {'Authorization': f'Bearer {key}'}
+    doc: Any = None
     try:
-        with urllib.request.urlopen(request, timeout=60) as resp:
-            data = resp.read()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f'{base}/account/key', headers=headers), timeout=20) as resp:
+                doc = json.loads(resp.read().decode('utf-8', 'replace') or '{}')
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            # Someone's own copy may not have that page. Draw a picture nobody asked for before.
+            qs = urllib.parse.urlencode({'model': model or 'flux', 'width': 64, 'height': 64, 'seed': uuid.uuid4().int % 2_000_000_000})
+            with urllib.request.urlopen(urllib.request.Request(f'{base}/image/{uuid.uuid4().hex}?{qs}', headers=headers), timeout=60) as resp:
+                if not resp.read():
+                    return {'ok': False, 'detail': 'Pollinations returned an empty image.'}
+            return {'ok': True, 'detail': 'Pollinations accepts the key.'}
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
+            if key.startswith('pk_'):
+                return {'ok': False, 'detail': 'This is an App key (pk_), and Pollinations does not make videos with those. Create a secret key (sk_) at enter.pollinations.ai/keys.'}
             return {'ok': False, 'detail': 'Pollinations rejected this key. Copy it again from enter.pollinations.ai/keys.'}
         return {'ok': False, 'detail': f'Pollinations answered with an error ({exc.code}).'}
     except (urllib.error.URLError, TimeoutError, OSError):
         return {'ok': False, 'detail': 'Could not reach Pollinations. Check the internet connection.'}
-    if not data:
-        return {'ok': False, 'detail': 'Pollinations returned an empty image.'}
+    except json.JSONDecodeError:
+        return {'ok': False, 'detail': 'Pollinations returned an answer that is not JSON.'}
+    if not isinstance(doc, dict) or doc.get('valid') is not True:
+        return {'ok': False, 'detail': 'Pollinations says this key is no longer active. Create a new one at enter.pollinations.ai/keys.'}
+    budget = doc.get('pollenBudget')
+    if isinstance(budget, (int, float)) and budget <= 0:
+        return {'ok': True, 'warn': True, 'detail': 'Pollinations accepts the key, but its budget is used up. Raise it at enter.pollinations.ai/keys.'}
     return {'ok': True, 'detail': 'Pollinations accepts the key.'}
 
 

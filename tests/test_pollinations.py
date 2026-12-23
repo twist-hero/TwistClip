@@ -105,18 +105,26 @@ def test_clear_key(client):
     assert r.json()["keys"]["pollinations_key"]["set"] is False
 
 
-def test_test_key_ok(client, monkeypatch):
-    monkeypatch.setattr(
-        "apps.api.routes.urllib.request.urlopen",
-        lambda req, timeout=60: _fake_image_response(),
-    )
-    r = client.post(
-        "/api/v1/settings/keys/test",
-        headers={"x-twistclip": "1"},
-        json={"name": "pollinations", "key": "sk_test_pollinations_12345678"},
-    )
+def _test_key(client, key: str = "sk_test_pollinations_12345678") -> dict:
+    r = client.post("/api/v1/settings/keys/test", headers={"x-twistclip": "1"}, json={"name": "pollinations", "key": key})
     assert r.status_code == 200
-    assert r.json()["ok"] is True
+    return r.json()
+
+
+def _refuse(req, code: int):
+    raise urllib.error.HTTPError(req.full_url, code, "no", {}, io.BytesIO(b"no"))
+
+
+def test_test_key_ok(client, monkeypatch):
+    seen = []
+
+    def answer(req, timeout=60):
+        seen.append((req.full_url, req.get_header("Authorization")))
+        return _fake_image_response(b'{"valid": true, "type": "secret", "pollenBudget": null}', "application/json")
+
+    monkeypatch.setattr("apps.api.routes.urllib.request.urlopen", answer)
+    assert _test_key(client)["ok"] is True
+    assert seen == [("https://gen.pollinations.ai/account/key", "Bearer sk_test_pollinations_12345678")]
 
 
 def test_test_key_bad(client, monkeypatch):
@@ -131,6 +139,48 @@ def test_test_key_bad(client, monkeypatch):
     )
     assert r.status_code == 200
     assert r.json()["ok"] is False
+
+
+def test_a_picture_is_not_proof_of_a_key(client, monkeypatch):
+    """Pollinations hands a picture it drew before to anyone, key or not."""
+
+    def answer(req, timeout=60):
+        return _fake_image_response() if "/image/" in req.full_url else _refuse(req, 401)
+
+    monkeypatch.setattr("apps.api.routes.urllib.request.urlopen", answer)
+    assert _test_key(client, "sk_made_up_12345678")["ok"] is False
+
+
+@pytest.mark.parametrize("body", [b'{"valid": false}', b"{}", b"[]", b"not json"])
+def test_only_a_clear_yes_counts(client, monkeypatch, body):
+    monkeypatch.setattr("apps.api.routes.urllib.request.urlopen", lambda req, timeout=60: _fake_image_response(body, "application/json"))
+    assert _test_key(client)["ok"] is False
+
+
+def test_an_app_key_is_explained(client, monkeypatch):
+    monkeypatch.setattr("apps.api.routes.urllib.request.urlopen", lambda req, timeout=60: _refuse(req, 401))
+    result = _test_key(client, "pk_app_12345678")
+    assert result["ok"] is False and "sk_" in result["detail"]
+
+
+def test_a_spent_budget_is_mentioned(client, monkeypatch):
+    monkeypatch.setattr("apps.api.routes.urllib.request.urlopen", lambda req, timeout=60: _fake_image_response(b'{"valid": true, "pollenBudget": 0}', "application/json"))
+    result = _test_key(client)
+    assert result["ok"] is True and "budget is used up" in result["detail"]
+
+
+def test_an_own_copy_without_the_key_page_draws_a_new_picture(client, monkeypatch):
+    drawn = []
+
+    def answer(req, timeout=60):
+        if "/account/key" in req.full_url:
+            _refuse(req, 404)
+        drawn.append(req.full_url)
+        return _fake_image_response()
+
+    monkeypatch.setattr("apps.api.routes.urllib.request.urlopen", answer)
+    assert _test_key(client)["ok"] is True and _test_key(client)["ok"] is True
+    assert len(set(drawn)) == 2
 
 
 def test_generate_and_serve_image(client, monkeypatch, data_dir):
