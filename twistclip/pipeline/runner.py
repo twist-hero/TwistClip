@@ -513,6 +513,32 @@ def package_job(
 # --------------------------------------------------------------------------- #
 
 
+def tiktok_video(project: Project, clip: Clip, shown: Any, folder: Path, tell: Callable[[float], None]) -> Path:
+    """The export to send to TikTok, made again without TwistClip's logo when it has one.
+
+    TikTok does not let apps put their logo on people's videos:
+    https://developers.tiktok.com/doc/content-sharing-guidelines
+    """
+    source = repo.get_source(project.workspace_id, project.source_id) if project.source_id else None
+    brand = repo.get_brand_kit(project.workspace_id)
+    workspace = repo.get_workspace(project.workspace_id) or {}
+    ents = for_plan(str(workspace.get("plan") or settings.get().default_plan))
+    what = {
+        "clip": clip, "source": source, "project": project, "brand": brand, "short_side": shown.short_side,
+        "transcript": repo.get_transcript(source.id) if source else None,
+    }
+    mark = branding.watermark_text(brand, plan_watermark=ents.watermark)
+    if source is None or render.compile_for(**what, watermark_text=mark).plan_hash() != shown.plan_hash:
+        # The clip, the brand style or TwistClip changed since, so nobody can tell what this file carries.
+        raise MediaError("This export is out of date. Export the clip again, then post it to TikTok.")
+    own_mark = branding.watermark_text(brand)
+    if not branding.shows_app_logo(brand) and mark == own_mark:
+        return Path(shown.path)
+    copy = folder / "tiktok.mp4"
+    render.render_clip(**what, watermark_text=own_mark, clean_copy=copy, on_progress=lambda share, message="": tell(share))
+    return copy
+
+
 def publish_job(
     project: Project,
     payload: dict[str, Any],
@@ -544,16 +570,18 @@ def publish_job(
 
     on_stage("upload", 0.1, "Sending the video")
     try:
-        result = accounts.publish(
-            renders[0].path,
-            account_ids=[str(x) for x in integration_ids],
-            content=content,
-            title=str(clip.title or ""),
-            when=stype,
-            date=str(date) if date else None,
-            account_settings=integration_settings,
-            on_progress=lambda share: on_stage("upload", 0.1 + 0.8 * share, "Sending the video"),
-        )
+        with tempfile.TemporaryDirectory(prefix="tc-tiktok-", dir=str(settings.get().work_dir), ignore_cleanup_errors=True) as folder:
+            result = accounts.publish(
+                renders[0].path,
+                account_ids=[str(x) for x in integration_ids],
+                content=content,
+                title=str(clip.title or ""),
+                when=stype,
+                date=str(date) if date else None,
+                account_settings=integration_settings,
+                on_progress=lambda share: on_stage("upload", 0.1 + 0.8 * share, "Sending the video"),
+                tiktok_video=lambda tell: tiktok_video(project, clip, renders[0], Path(folder), tell),
+            )
     except accounts.PublishError as exc:
         raise MediaError(str(exc), code="publish_refused") from exc
 

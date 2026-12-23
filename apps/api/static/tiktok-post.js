@@ -24,7 +24,7 @@ export function createTikTokPost({ api, esc }) {
     try { last = localStorage.getItem(WAY) === "profile" ? "profile" : "inbox"; } catch { /* private window */ }
     const choice = (id, name, says) => `<label class="tt-way"><input type="radio" name="tt-way" value="${id}"${last === id ? " checked" : ""}><span><b>${name}</b>${says}</span></label>`;
     return `<div class="tt-card">
-      <div class="hint"><b>${esc(account.name || "TikTok")}</b> on TikTok</div>
+      <div class="hint"><b>${esc(account.name || "TikTok")}</b> on TikTok. The video goes there without the TwistClip logo, because TikTok does not allow it. Your own logo or name stays.</div>
       ${account.profile ? `<div class="tt-ways" role="radiogroup" aria-label="Where the video goes">
         ${choice("inbox", "My TikTok inbox", "You add the text and press Post in the TikTok app.")}
         ${choice("profile", "Straight to my profile", "TwistClip posts it for you.")}</div>` : ""}

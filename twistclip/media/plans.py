@@ -1022,6 +1022,12 @@ def without_captions(plan: RenderPlan) -> RenderPlan:
     return plan.model_copy(update={"captions": plan.captions.model_copy(update={"cues": kept})})
 
 
+def without_app_logo(plan: RenderPlan) -> RenderPlan:
+    """The same plan without TwistClip's own logo. A logo the person added stays."""
+    kept = [o for o in plan.overlays if o.asset != branding.default_logo()]
+    return plan.model_copy(update={"overlays": kept})
+
+
 def plan_summary(plan: RenderPlan) -> dict[str, object]:
     return {
         "plan_hash": plan.plan_hash(),

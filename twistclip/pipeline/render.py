@@ -76,9 +76,14 @@ def render_clip(
     watermark_text: str | None = None,
     force: bool = False,
     preview: bool = False,
+    clean_copy: Path | None = None,
     on_progress: Any = None,
 ) -> tuple[Render, RenderPlan]:
-    """Render one clip. Returns the stored render plus the plan that produced it."""
+    """Render one clip. Returns the stored render plus the plan that produced it.
+
+    With ``clean_copy`` the video goes to that file without TwistClip's own logo,
+    and it is not kept among the clip's exports.
+    """
     plan = compile_for(
         clip=clip,
         source=source,
@@ -91,8 +96,10 @@ def render_clip(
         output_profile=PREVIEW if preview else None,
     )
 
+    if clean_copy is not None:
+        plan = plans.without_app_logo(plan)
     digest = plan.plan_hash()
-    if not force:
+    if not force and clean_copy is None:
         cached = repo.find_render(clip.id, digest)
         if cached is not None and Path(cached.path).is_file() and Path(cached.path).stat().st_size > 0:
             if on_progress is not None:
@@ -102,7 +109,7 @@ def render_clip(
                     pass
             return cached, plan
 
-    target = output_path(project, clip, digest)
+    target = clean_copy or output_path(project, clip, digest)
     work = Path(tempfile.mkdtemp(prefix="tc-render-", dir=str(settings.get().work_dir)))
     try:
         st = state or clip.state
@@ -182,7 +189,7 @@ def render_clip(
             outro_ms=outro_ms,
             created_at=db.now_ms(),
         )
-        return repo.insert_render(render), plan
+        return (render if clean_copy is not None else repo.insert_render(render)), plan
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

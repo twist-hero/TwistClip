@@ -15,6 +15,7 @@ import os
 import platform
 import shutil
 import sys
+import tempfile
 import time
 import uuid
 import urllib.error
@@ -317,14 +318,16 @@ def publish_clip(request: Request, clip_id: str, body: dict[str, Any] | None = N
     schedule_type = str(body.get('schedule_type') or 'now')
     date = body.get('date')
     try:
-        result = accounts.publish(
-            path,
-            account_ids=[str(x) for x in integration_ids],
-            content=content,
-            title=str(clip.title or ''),
-            when=schedule_type,
-            date=str(date) if date else None,
-        )
+        with tempfile.TemporaryDirectory(prefix='tc-tiktok-', dir=str(settings.get().work_dir), ignore_cleanup_errors=True) as folder:
+            result = accounts.publish(
+                path,
+                account_ids=[str(x) for x in integration_ids],
+                content=content,
+                title=str(clip.title or ''),
+                when=schedule_type,
+                date=str(date) if date else None,
+                tiktok_video=lambda tell: runner.tiktok_video(project, clip, renders[0], Path(folder), tell),
+            )
     except accounts.PublishError as exc:
         raise ValidationError(str(exc), code='publish_refused') from exc
     return {'ok': True, 'result': result}

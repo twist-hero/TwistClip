@@ -89,6 +89,11 @@ def stamped_logo(brand: Any | None) -> str | None:
     return logo_asset(brand)
 
 
+def shows_app_logo(brand: Any | None) -> bool:
+    """True when videos carry TwistClip's own logo, not one the person added."""
+    return stamped_logo(brand) is not None and not _own_logo(brand)
+
+
 def stamped_logo_scale(brand: Any | None) -> float:
     """Logo width as a share of the frame width."""
     try:

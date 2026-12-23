@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import subprocess
 import time
 import zipfile
 from pathlib import Path
 
 import pytest
 
-from twistclip.domain.models import ClipState, Project, ProjectOptions, ProjectStatus
-from twistclip.media import probe
+from twistclip.domain.errors import MediaError
+from twistclip.domain.models import BrandKit, ClipState, Project, ProjectOptions, ProjectStatus
+from twistclip.media import ffmpeg, probe
 from twistclip.pipeline import package, render, runner
+from twistclip.publish import direct
 from twistclip.store import db, repo
 from tests.conftest import needs_ffmpeg
 
@@ -352,3 +355,52 @@ def test_a_good_export_clears_an_earlier_error(analysed):
     runner.package_job(project, {"mode": "zip"}, on_stage=quiet)
     after = repo.get_project_any(project.id)
     assert (after.status, after.error_code) == (ProjectStatus.EXPORTED, None)
+
+
+def _frame(path: str | Path) -> bytes:
+    """One small grey picture from the middle of the clip."""
+    return subprocess.run(
+        [ffmpeg.MediaBinaries().require_ffmpeg(), "-v", "error", "-ss", "2", "-i", str(path), "-frames:v", "1",
+         "-vf", "format=gray", "-f", "rawvideo", "-"],
+        capture_output=True, check=True,
+    ).stdout
+
+
+@needs_ffmpeg
+def test_only_tiktok_gets_a_copy_without_the_app_logo(analysed, monkeypatch):
+    project, clips, _, _ = analysed
+    clip = clips[0]
+    quiet = lambda *a: None  # noqa: E731
+    runner.render_job(project, {"clip_ids": [clip.id], "short_side": 360}, on_stage=quiet)
+    shown = repo.list_renders(clip.id)[0]
+    sent = {}
+
+    def post(platform, path, **kw):
+        sent[platform] = (Path(path), _frame(path))
+        return {"note": "ok"}
+
+    monkeypatch.setattr(direct, "post", post)
+    monkeypatch.setattr(direct, "connected", lambda platform: True)
+    ask = {"clip_id": clip.id, "integration_ids": ["direct:youtube", "direct:tiktok"], "content": "x", "type": "now"}
+    runner.publish_job(project, ask, on_stage=quiet)
+
+    assert sent["youtube"][0] == Path(shown.path)
+    copy, clean = sent["tiktok"]
+    with_logo = sent["youtube"][1]
+    assert copy != Path(shown.path) and not copy.exists()  # the copy is gone afterwards
+    width, height = 360, 640
+    corner = [y * width + x for y in range(int(height * 0.8), height) for x in range(int(width * 0.75), width)]
+    in_corner = sum(abs(with_logo[i] - clean[i]) > 40 for i in corner)
+    anywhere = sum(abs(a - b) > 40 for a, b in zip(with_logo, clean))
+    # The logo is gone, and the rest of the picture is the same but for encoding noise.
+    assert in_corner > 300 and in_corner > anywhere * 0.8
+    # The copy is not an export: YouTube and the page keep the one with the logo.
+    assert [r.id for r in repo.list_renders(clip.id)] == [shown.id]
+
+    # The person's own text replaces the logo, so the export itself is sent.
+    repo.upsert_brand_kit(BrandKit(workspace_id=project.workspace_id, watermark_text="@me"))
+    with pytest.raises(MediaError, match="out of date"):
+        runner.tiktok_video(project, clip, shown, Path("."), quiet)
+    runner.render_job(project, {"clip_ids": [clip.id], "short_side": 360}, on_stage=quiet)
+    mine = repo.list_renders(clip.id)[0]
+    assert runner.tiktok_video(project, clip, mine, Path("."), quiet) == Path(mine.path)

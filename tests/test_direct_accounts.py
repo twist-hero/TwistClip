@@ -743,3 +743,32 @@ def test_old_states_expire(platform, monkeypatch):
     monkeypatch.setattr(direct.time, "time", lambda: later)
     with pytest.raises(direct.DirectError):
         direct.finish_sign_in("youtube", "c", query["state"])
+
+
+def test_tiktok_gets_its_own_file_and_its_trouble_stays_its_own(platform, video, tmp_path):
+    from twistclip.domain.errors import MediaError
+
+    _sign_in("youtube")
+    _sign_in("tiktok")
+    both = ["direct:tiktok", "direct:youtube"]
+
+    def broken(tell):
+        raise MediaError("Export it again.")
+
+    with pytest.raises(accounts.PublishError, match="Export it again") as err:
+        accounts.publish(video, account_ids=both, content="x", tiktok_video=broken)
+    assert "YouTube" in str(err.value)
+    assert platform.video == video.read_bytes()
+
+    platform.video = b""
+    clean = tmp_path / "clean.mp4"
+    clean.write_bytes(b"no logo here")
+    steps = []
+
+    def make(tell):
+        tell(1.0)
+        return clean
+
+    accounts.publish(video, account_ids=["direct:tiktok"], content="x", tiktok_video=make, on_progress=steps.append)
+    assert platform.video == b"no logo here"
+    assert steps == sorted(steps) and steps[-1] <= 1.0
