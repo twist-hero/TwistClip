@@ -1,1 +1,1 @@
-"""Publishing helpers (Postiz, etc.)."""
+"""Posting finished videos to YouTube and TikTok."""

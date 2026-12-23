@@ -58,7 +58,7 @@ const KNOWN = {
   post_text_bad_answer: ["The AI gave an answer we could not use", "Press Write again."],
   no_pollinations_key: ["No Pollinations key is saved", "Add it in AI setup to make pictures.", AI_SETUP],
   pollinations_rate_limited: ["Too many pictures at once", "Wait a minute, then try again."],
-  postiz_not_configured: ["Posting is not set up", "Connect YouTube or TikTok first.", { label: "Connect an account", href: "#/social" }],
+  no_account_connected: ["Posting is not set up", "Connect YouTube or TikTok first.", { label: "Connect an account", href: "#/social" }],
   dub_unavailable: ["The Windows voice is not available", ""],
 };
 

@@ -359,20 +359,6 @@ export interface PackageItem {
   url: string;
 }
 
-export interface PostizStatus {
-  available: boolean;
-  oauth_configured: boolean;
-  token_type: 'oauth' | 'api_key' | 'none';
-}
-
-export interface PostizIntegration {
-  id: string;
-  name: string;
-  providerIdentifier: string;
-  picture?: string | null;
-  disabled?: boolean;
-}
-
 export interface CaptionsResponse {
   cues: Array<{ start_ms: number; end_ms: number; text: string; style: string }>;
   srt: string;

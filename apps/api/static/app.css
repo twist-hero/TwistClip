@@ -1053,12 +1053,6 @@ input,textarea,select{color:var(--fg)}
   .ai-inst-steps{grid-template-columns:repeat(2,1fr)}
 }
 
-/* Postiz account rows */
-.acct-list{display:flex;flex-direction:column;margin-top:2px}
-.acct-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:13px}
-.acct-row:first-child{border-top:0;padding-top:2px}
-.acct-row b{flex:1;min-width:0;color:var(--fg);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
 /* faceless image generation in AI setup */
 .ai-gen-loading{flex-direction:column;gap:9px;min-height:170px;border:1px dashed var(--line);
   border-radius:12px;background:#0C0D0E;text-align:center;padding:22px 14px}

@@ -189,7 +189,7 @@ def connected(platform: str) -> bool:
 
 
 def list_accounts() -> list[dict[str, Any]]:
-    """Signed-in accounts, in the same shape as the ones Postiz lists."""
+    """The signed-in accounts a video can go to."""
     return [
         {"id": PREFIX + p, "name": _account(p).get("name") or NAMES[p], "type": p, "direct": True}
         for p in NAMES

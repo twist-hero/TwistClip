@@ -18,9 +18,9 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import app
 from twistclip import settings
-from twistclip.publish import accounts, direct, postiz
+from twistclip.publish import accounts, direct
 
-KEYS = ("postiz_key", *(k for pair in direct.APP_KEYS.values() for k in pair), *direct.ACCOUNT_KEY.values())
+KEYS = (*(k for pair in direct.APP_KEYS.values() for k in pair), *direct.ACCOUNT_KEY.values())
 
 
 class Platform:
@@ -415,28 +415,64 @@ def test_one_failing_account_does_not_hide_the_other(platform, video):
     assert "did go to YouTube" in str(err.value)
 
 
-def test_direct_and_postiz_in_one_go(platform, video, monkeypatch):
+def test_an_account_that_is_gone_is_named_and_the_rest_still_goes_out(platform, video):
     _sign_in("youtube")
-    monkeypatch.setattr(postiz, "available", lambda: True)
-    monkeypatch.setattr(postiz, "upload_file", lambda path: {"id": "m", "path": "p"})
-    sent = {}
-    monkeypatch.setattr(postiz, "create_post", lambda **kw: sent.update(kw) or {"ok": 1})
-    done = accounts.publish(video, account_ids=["direct:youtube", "ig1"], title="A")
-    assert sent["integration_ids"] == ["ig1"]
-    assert done["direct"][0]["id"] == "vid123" and done["post"] == {"ok": 1}
+    with pytest.raises(accounts.PublishError) as err:
+        accounts.publish(video, account_ids=["direct:youtube", "ig1"], title="A")
+    assert "not connected to TwistClip any more" in str(err.value)
+    assert "did go to YouTube" in str(err.value)
+    assert platform.video
 
 
-def test_a_postiz_problem_keeps_the_direct_accounts(platform, client, monkeypatch):
+def test_the_app_lists_only_accounts_that_are_signed_in(platform, client):
+    assert client.get("/api/v1/social/accounts").json() == {"items": []}
     _sign_in("youtube")
-    monkeypatch.setattr(postiz, "available", lambda: True)
+    assert [i["id"] for i in client.get("/api/v1/social/accounts").json()["items"]] == ["direct:youtube"]
+    assert client.get("/api/v1/faceless/catalog").json()["social"] == {"available": True}
 
-    def down():
-        raise postiz.PostizError("Postiz is down")
 
-    monkeypatch.setattr(postiz, "list_integrations", down)
-    got = client.get("/api/v1/postiz/integrations").json()
-    assert [i["id"] for i in got["items"]] == ["direct:youtube"]
-    assert got["warning"] == "Postiz is down"
+def test_posting_a_clip_from_the_app(platform, client):
+    from twistclip.domain.models import Clip, Project, ProjectOptions, Render, Source
+    from twistclip.store import repo
+
+    ws = "ws_test"
+    source = repo.insert_source(
+        Source(workspace_id=ws, storage_path="/tmp/x.mp4", sha256="b" * 64, size_bytes=1, duration_ms=1000, width=10, height=10, fps=30.0, has_audio=True)
+    )
+    project = repo.insert_project(Project(workspace_id=ws, title="P", source_id=source.id, options=ProjectOptions()))
+    clip = repo.replace_clips(project.id, [Clip(project_id=project.id, idx=0, start_ms=0, end_ms=1000)])[0]
+    path = settings.get().renders_dir / "social.mp4"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"fake video")
+    repo.insert_render(Render(clip_id=clip.id, plan_hash="h", path=str(path), bytes=10))
+    ask = {"clip_id": clip.id, "integration_ids": ["direct:youtube"], "content": "hi", "type": "now",
+           "integration_settings": {"direct:youtube": {"__type": "youtube", "title": "My title"}}}
+
+    refused = client.post("/api/v1/social/publish", json=ask)
+    assert refused.status_code == 400 and "No account is connected" in refused.text
+
+    _sign_in("youtube")
+    job = client.post("/api/v1/social/publish", json=ask).json()
+    for _ in range(100):
+        now = client.get(f"/api/v1/jobs/{job['id']}").json()
+        if now["status"] in {"done", "failed", "cancelled"}:
+            break
+        time.sleep(0.1)
+    assert now["status"] == "done", now
+    assert platform.video == b"fake video"
+    assert platform.meta["snippet"]["title"] == "My title"
+
+
+def test_keys_from_postiz_are_dropped_with_the_next_save():
+    settings.save_values({"youtube_client_id": "id-12345678"})
+    saved = settings.saved_path()
+    doc = json.loads(saved.read_text(encoding="utf-8"))
+    saved.write_text(json.dumps({**doc, "postiz_key": "old"}), encoding="utf-8")
+    settings.refresh()
+    assert "postiz_key" not in settings.public_values()
+    settings.save_values({"tiktok_client_key": "key-12345678"})
+    after = json.loads(saved.read_text(encoding="utf-8"))
+    assert "postiz_key" not in after and "youtube_client_id" in after
 
 
 # --- routes --------------------------------------------------------------- #

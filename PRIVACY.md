@@ -17,7 +17,7 @@ Something is sent only when you use the feature that needs it:
 - **Groq**: the sound of a video, to write captions, when you add a Groq key.
 - **OpenRouter**: text from a video, to choose moments and write titles, when you add an OpenRouter key.
 - **Pollinations**: your topic and text, to make pictures and voices, when you add a Pollinations key.
-- **TikTok, YouTube or Postiz**: the video you choose to send, and the text you wrote where the service
+- **TikTok or YouTube**: the video you choose to send, and the text you wrote where the service
   accepts it.
 - **GitHub and software download sites**: a request to look for updates or to get parts TwistClip needs.
 - **twistclip.site**: a request to see whether TikTok sign-in is available, when you open the Social

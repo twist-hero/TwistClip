@@ -379,56 +379,17 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
   }
 
   async function renderSocial() {
-    const [set, link, direct] = await Promise.all([api("/settings").catch(() => ({})), api("/postiz/status").catch(() => ({})), api("/direct/status").catch(() => ({}))]);
-    state.postizKeySet = Boolean(set.keys?.postiz_key?.set);
-    state.postizTokenType = link.token_type || "none";
-    // Signing in only works with a client ID from Postiz. Everyone else uses a key.
-    const signIn = Boolean(link.oauth_configured);
-    const keyBox = `<p class="pg-lead">In Postiz, open Settings, Developers, Public API. Copy the key and paste it here. Postiz needs an active plan for this.</p>
-            <div class="so-key"><input id="postiz-key" type="password" placeholder="Your Postiz key" aria-label="Postiz key" autocomplete="off" spellcheck="false">
-            <button type="button" class="fv-btn" data-action="postiz-save-key">Save key</button></div>`;
+    const direct = await api("/direct/status").catch(() => ({}));
     if (!location.hash.startsWith("#/social")) return;
     view().innerHTML = `
       <div class="pg" id="so">
         <h1>Post to social media</h1>
         <p class="pg-lead">Connect an account once, then post any finished video from here. Your sign-in stays on this computer.</p>
         ${Object.keys(DIRECT).map((p) => `<section class="so-link" id="so-${p}">${directCard(p, direct[p] || {})}</section>`).join("")}
-        <section class="so-link">
-          <div class="so-state"><h2>More accounts with Postiz</h2><span id="postiz-state" class="pill">Checking</span></div>
-          <p class="pg-lead">For Instagram, Facebook, X and others. Postiz is a separate paid service that holds those accounts for you.</p>
-          <div id="social-accounts"></div>
-          ${signIn || state.postizKeySet ? `<div class="fv-acts">
-            ${signIn ? `<button type="button" class="fv-btn" data-action="postiz-connect">${ic("plug", 16)}${state.postizKeySet ? "Connect again" : "Connect with Postiz"}</button>` : ""}
-            <a class="fv-btn" href="https://app.postiz.com" target="_blank" rel="noopener">Add an account in Postiz</a>
-            <button type="button" class="fv-btn" data-action="postiz-check">${ic("refresh", 16)}Check again</button>
-          </div>` : ""}
-          <details class="fv-more"><summary>${state.postizKeySet ? "Change the Postiz key" : "Use a Postiz key"}</summary>
-            ${keyBox}</details>
-        </section>
         <section><h2>Ready to post</h2><div id="social-clips"></div></section>
       </div>`;
-    await Promise.all([offerOnePress(), loadAccounts(), finished(document.getElementById("social-clips"), `<p class="pg-lead">No finished videos yet. Export a clip and it shows up here.</p>`)]);
+    await Promise.all([offerOnePress(), finished(document.getElementById("social-clips"), `<p class="pg-lead">No finished videos yet. Export a clip and it shows up here.</p>`)]);
   }
 
-  async function loadAccounts() {
-    const box = document.getElementById("social-accounts");
-    if (!box) return;
-    const say = (kind, pill, html) => {
-      const p = document.getElementById("postiz-state");
-      if (p) { p.className = `pill ${kind}`; p.textContent = pill; }
-      box.innerHTML = html;
-    };
-    if (!state.postizKeySet) { say("", "Optional", ""); return; }
-    say("warn", "Checking", "");
-    try {
-      const data = await api("/postiz/integrations");
-      if (data.error || data.warning) throw new Error(data.error || data.warning);
-      const items = (data.items || []).filter((i) => !i.direct);
-      say("ok", "Connected", items.length
-        ? `<ul class="su-accounts">${items.map((i) => `<li><b>${esc(i.name || i.id)}</b><span>${esc(i.type || "Account")}</span></li>`).join("")}</ul>`
-        : `<p class="pg-lead">Postiz is connected, but it has no accounts yet. Add one in Postiz, then press Check again.</p>`);
-    } catch (err) { say("bad", "Needs attention", `<p class="su-said bad">${ic("close", 16)}<span>${esc(err.message)}</span></p>`); }
-  }
-
-  return { renderList, renderProject, renderLibrary, renderSocial, loadAccounts, paintDirect, saveDirect, waitForDirect, updateBulk };
+  return { renderList, renderProject, renderLibrary, renderSocial, paintDirect, saveDirect, waitForDirect, updateBulk };
 }

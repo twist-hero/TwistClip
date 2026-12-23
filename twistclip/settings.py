@@ -119,10 +119,6 @@ SAVED_SCHEMA: dict[str, tuple[str, str, str | None]] = {
     "or_key": ("secret", "", "OPENROUTER_API_KEY"),
     "or_base": ("url", "https://openrouter.ai/api/v1", "OPENROUTER_BASE_URL"),
     "or_model": ("model", "", "OPENROUTER_MODEL"),
-    "postiz_key": ("secret", "", "POSTIZ_API_KEY"),
-    "postiz_base": ("url", "https://api.postiz.com", "POSTIZ_BASE_URL"),
-    "postiz_client_id": ("secret", "", "POSTIZ_CLIENT_ID"),
-    "postiz_client_secret": ("secret", "", "POSTIZ_CLIENT_SECRET"),
     "youtube_client_id": ("secret", "", None),
     "youtube_client_secret": ("secret", "", None),
     "youtube_account": ("token", "", None),
@@ -254,7 +250,8 @@ def _saved_all() -> dict[str, str]:
         except (OSError, json.JSONDecodeError):
             raw = {}
         raw = raw if isinstance(raw, dict) else {}
-        doc = _decrypt_doc({str(k): str(v) for k, v in raw.items()})
+        # Older builds could post through Postiz. Its keys are no longer used, so the next save drops them.
+        doc = _decrypt_doc({str(k): str(v) for k, v in raw.items() if not str(k).startswith("postiz_")})
         _saved_cache = doc
         # A file written by an older build holds plain keys. Encrypt it now.
         if any(_is_secret(k) and v and not str(raw.get(k, "")).startswith(_SECRET_PREFIX) for k, v in doc.items()):
@@ -484,12 +481,6 @@ class Settings:
     groq_api_key: str | None = field(default_factory=lambda: configured("groq_key") or None)
     groq_base_url: str = field(default_factory=lambda: configured("groq_base"))
     stt_model: str = field(default_factory=lambda: configured("stt_model"))
-
-    # Postiz (social scheduling). Optional.
-    postiz_api_key: str | None = field(default_factory=lambda: configured("postiz_key") or None)
-    postiz_base_url: str = field(default_factory=lambda: configured("postiz_base"))
-    postiz_client_id: str | None = field(default_factory=lambda: configured("postiz_client_id") or None)
-    postiz_client_secret: str | None = field(default_factory=lambda: configured("postiz_client_secret") or None)
 
     # Pollinations (faceless image generation). Optional.
     pollinations_api_key: str | None = field(default_factory=lambda: configured("pollinations_key") or None)

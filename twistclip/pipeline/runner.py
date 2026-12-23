@@ -535,7 +535,7 @@ def publish_job(
         raise MediaError("Pick at least one social account.", code="no_integrations")
 
     if not accounts.available():
-        raise MediaError("No account is connected yet.", code="postiz_not_configured")
+        raise MediaError("No account is connected yet.", code="no_account_connected")
 
     content = str(payload.get("content") or clip.title or "")
     stype = str(payload.get("type") or "schedule")

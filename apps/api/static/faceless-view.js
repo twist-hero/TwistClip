@@ -160,7 +160,7 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
   }
 
   function accounts(st) {
-    if (!st.postiz?.available) return `<p class="fv-note">No account is connected yet. Without one the video is saved here and you can post it yourself. <a href="#/social">Connect YouTube or TikTok</a></p>`;
+    if (!st.social?.available) return `<p class="fv-note">No account is connected yet. Without one the video is saved here and you can post it yourself. <a href="#/social">Connect YouTube or TikTok</a></p>`;
     if (st.integrationsLoading || (!st.integrationsLoaded && !st.integrationsError)) return `<p class="fv-note"><span class="spinner"></span>Looking for your accounts</p>`;
     if (st.integrationsError) return `<p class="fv-note bad">${esc(st.integrationsError)}</p>`;
     if (!st.integrations?.length) return `<p class="fv-note">No accounts yet. <a href="#/social">Connect one</a>, then come back.</p>`;

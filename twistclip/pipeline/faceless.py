@@ -1918,9 +1918,6 @@ def schedule_video(spec: dict[str, Any], out_path: Path, cfg: Any) -> dict[str, 
             )
             info["posted"] = True
             info["note"] = " ".join(d["note"] for d in response["direct"])
-            if "post" in response:
-                info["postiz"] = response["post"]
-                info["note"] = f"{info['note']} Posted through Postiz.".strip()
         except Exception as exc:  # noqa: BLE001 - a scheduling failure must not lose the video
             info["error"] = str(exc)
     elif mode == "schedule" and not integration_ids:

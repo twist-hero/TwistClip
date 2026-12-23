@@ -74,9 +74,7 @@ const state = {
 
   playerKeyHandler: null,
 
-  postizKeySet: false,
 
-  postizTokenType: "none",
 
   keyChecks: {},
 
@@ -1358,37 +1356,13 @@ function publishSettingsFields(integration) {
 
   }
 
-  if (integration.direct) {
-    return `
-      <div class="card" style="margin:8px 0">
-        <div class="hint" style="margin-bottom:6px"><b>${esc(integration.name || id)}</b> on TikTok</div>
-        <div class="hint">The video goes to your TikTok inbox right away, whatever time you choose here. Open TikTok on your phone, tap the message, paste your text and press Post.</div>
-        <button type="button" class="btn ghost" data-action="copy-post-text" style="margin-top:8px">Copy the text</button>
-      </div>`;
-  }
-
-  if (t.startsWith("tiktok")) {
-
-    return `
-
-      <div class="card" style="margin:8px 0">
-
-        <div class="hint" style="margin-bottom:6px"><b>${esc(integration.name || id)}</b> on TikTok</div>
-
-        <label class="field"><span>Privacy</span><select id="pub-tt-privacy-${esc(id)}"><option value="PUBLIC_TO_EVERYONE">Everyone</option><option value="MUTUAL_FOLLOW_FRIENDS">Friends</option><option value="FOLLOWER_OF_CREATOR">Followers</option><option value="SELF_ONLY">Only me</option></select></label>
-
-        <label style="display:inline-flex;align-items:center;gap:6px;margin:4px"><input type="checkbox" id="pub-tt-duet-${esc(id)}" checked> Duet</label>
-
-        <label style="display:inline-flex;align-items:center;gap:6px;margin:4px"><input type="checkbox" id="pub-tt-stitch-${esc(id)}" checked> Stitch</label>
-
-      </div>`;
-
-    }
   return `
-      <div class="card" style="margin:8px 0">
-        <div class="hint" style="margin-bottom:6px"><b>${esc(integration.name || id)}</b> ${integration.type ? `on ${esc(integration.type)}` : ""}</div>
-        <div class="hint">Nothing more to fill in.</div>
-      </div>`;
+    <div class="card" style="margin:8px 0">
+      <div class="hint" style="margin-bottom:6px"><b>${esc(integration.name || id)}</b> on TikTok</div>
+      <div class="hint">The video goes to your TikTok inbox right away, whatever time you choose here. Open TikTok on your phone, tap the message, paste your text and press Post.</div>
+      <button type="button" class="btn ghost" data-action="copy-post-text" style="margin-top:8px">Copy the text</button>
+    </div>`;
+
 }
 
 function renderPublishSettings() {
@@ -1421,29 +1395,9 @@ async function openPublish(clipId) {
 
   let integrations = [];
 
-  let warning = "";
-
   try {
 
-    const data = await api("/postiz/integrations");
-
-    warning = data.warning || "";
-
-    if (data.error) {
-
-      const off = data.code !== "postiz_refused";
-
-      root.innerHTML = `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="pb-t"><h2 id="pb-t">${off ? "Connect your accounts first" : "Postiz did not answer"}</h2>
-
-        <div class="sub">${off ? "Connect YouTube or TikTok once, then every finished video can be posted from here." : `${esc(data.error)} Check your Postiz key, then try again.`}</div>
-
-        <div class="foot"><button class="btn ghost" data-action="close-modal">Not now</button><a class="btn primary" href="#/social">${off ? "Connect an account" : "Check Postiz"}</a></div></div></div>`;
-
-      root.querySelector(".btn.primary").focus();
-
-      return;
-
-    }
+    const data = await api("/social/accounts");
 
     integrations = data.items || [];
 
@@ -1471,7 +1425,6 @@ async function openPublish(clipId) {
     <h2>Post this video</h2>
 
     <div class="sub">Choose the accounts, write the text, and post it now or later.</div>
-    ${warning ? `<div class="hint" style="margin-bottom:10px">Your Postiz accounts are missing here: ${esc(warning)}</div>` : ""}
 
     <label class="field"><span>Accounts</span><div id="pub-accounts" class="rowtog" style="flex-wrap:wrap">${integrations.map((i) => `<label style="display:inline-flex;align-items:center;gap:6px;margin:4px"><input type="checkbox" value="${esc(i.id)}" data-type="${esc(i.type || "")}"> ${esc(i.name || i.id)} (${esc({ youtube: "YouTube", tiktok: "TikTok" }[i.type] || i.type || "")})</label>`).join("")}</div></label>
 
@@ -1531,11 +1484,8 @@ function collectPublishSettings() {
       settings.type = document.getElementById(`pub-yt-type-${id}`)?.value || "public";
       const tagsRaw = document.getElementById(`pub-yt-tags-${id}`)?.value || "";
       settings.tags = tagsRaw.split(",").map((s) => s.trim()).filter(Boolean).map((v) => ({ value: v, label: v }));
-    } else if (t.startsWith("tiktok")) {
-      settings.privacy_level = document.getElementById(`pub-tt-privacy-${id}`)?.value || "PUBLIC_TO_EVERYONE";
-      settings.duet = !!document.getElementById(`pub-tt-duet-${id}`)?.checked;
-      settings.stitch = !!document.getElementById(`pub-tt-stitch-${id}`)?.checked;
     }
+
     out[id] = settings;
   }
   return out;
@@ -1582,7 +1532,7 @@ async function doPublish(clipId) {
 
   try {
 
-    const job = await api("/postiz/publish", { method: "POST", body: { clip_id: clipId, integration_ids: ids, content, type, date, integration_settings } });
+    const job = await api("/social/publish", { method: "POST", body: { clip_id: clipId, integration_ids: ids, content, type, date, integration_settings } });
 
     toast("Posting it now. You can carry on.");
 
@@ -2210,7 +2160,7 @@ function facelessState() {
     state.faceless = {
       catalog: null,
       ready: { pollinations_key: false, ffmpeg: true },
-      postiz: { available: false, oauth_configured: false },
+      social: { available: false },
       tab: "wizard",
       step: 0,
       spec: facelessLoadDraft(),
@@ -2322,7 +2272,7 @@ function facelessPaintPage(opts = {}) {
 
   }
 
-  if (st.tab === "wizard" && Number(st.step) === 6 && (st.spec.schedule_mode || "draft") !== "draft" && st.postiz?.available && !st.integrationsLoaded) {
+  if (st.tab === "wizard" && Number(st.step) === 6 && (st.spec.schedule_mode || "draft") !== "draft" && st.social?.available && !st.integrationsLoaded) {
 
     facelessLoadIntegrations();
 
@@ -2412,7 +2362,7 @@ async function facelessLoadIntegrations() {
   if (st.integrationsLoaded || st.integrationsLoading) return;
   st.integrationsLoading = true;
   try {
-    const data = await api("/postiz/integrations");
+    const data = await api("/social/accounts");
     st.integrations = data.items || [];
     st.integrationsError = data.error || "";
   } catch (err) {
@@ -2518,7 +2468,7 @@ async function renderFaceless() {
   if (location.hash.replace(/^#\/?/, "").split("/")[0] !== "faceless") return;
   st.catalog = cat;
   st.ready = cat.ready || { pollinations_key: false, ffmpeg: true };
-  st.postiz = cat.postiz || { available: false, oauth_configured: false };
+  st.social = cat.social || { available: false };
   st.videos = vids.items || [];
   st.error = "";
   const modelDefault = s.keys?.pollinations_model?.value || "flux";
@@ -3854,62 +3804,6 @@ document.addEventListener("click", async (event) => {
         } catch (err) { toast(err, true); }
         return;
       }
-      case "postiz-connect": {
-
-        if (target.classList.contains("is-busy")) return;
-
-        const old = busyButton(target, "Opening Postiz...");
-
-        try {
-
-          const res = await api("/postiz/oauth/url");
-
-          window.open(res.url, "_blank", "noopener");
-
-          toast("Complete the connection in the opened tab.");
-
-        } catch (err) {
-
-          toast(err, true);
-
-        } finally {
-
-          restoreButton(target, old);
-
-        }
-
-        return;
-
-      }
-
-      case "postiz-save-key": {
-
-        const input = document.getElementById("postiz-key");
-
-        const key = (input?.value || "").trim();
-
-        if (!key) { toast("Paste the Postiz key first.", true); return; }
-
-        try {
-
-          await api("/settings/keys", { method: "POST", body: { postiz_key: key } });
-
-          state.postizKeySet = true;
-
-          if (input) input.value = "";
-
-          toast("Postiz key saved.");
-
-          await projects.renderSocial();
-
-        } catch (err) { toast(err, true); }
-
-        return;
-
-      }
-
-      case "postiz-check": await projects.loadAccounts(); return;
-
       case "health-refresh": await settings.health(); return;
 
       case "publish-export": openPublish(target.dataset.clip); return;

@@ -326,7 +326,7 @@ def publish_clip(request: Request, clip_id: str, body: dict[str, Any] | None = N
             date=str(date) if date else None,
         )
     except accounts.PublishError as exc:
-        raise ValidationError(str(exc), code='postiz_refused') from exc
+        raise ValidationError(str(exc), code='publish_refused') from exc
     return {'ok': True, 'result': result}
 
 
@@ -1542,9 +1542,9 @@ def _probe_pollinations(key: str, base: str, model: str) -> dict[str, Any]:
 def clear_key(body: dict[str, Any]) -> dict[str, Any]:
     '''Remove one saved key. The field goes back to its environment value or default.'''
 
-    field = {'groq': 'groq_key', 'or': 'or_key', 'postiz': 'postiz_key', 'postiz_id': 'postiz_client_id', 'postiz_secret': 'postiz_client_secret', 'pollinations': 'pollinations_key'}.get(str((body or {}).get('name') or ''))
+    field = {'groq': 'groq_key', 'or': 'or_key', 'pollinations': 'pollinations_key'}.get(str((body or {}).get('name') or ''))
     if not field:
-        raise ValidationError('Choose groq, or, or postiz.', code='bad_key_name')
+        raise ValidationError('Choose groq, or, or pollinations.', code='bad_key_name')
     try:
         settings.clear_value(field)
     except settings.SettingsError as exc:
@@ -1560,8 +1560,8 @@ def test_key(body: dict[str, Any]) -> dict[str, Any]:
     cfg = settings.get()
     name = str((body or {}).get('name') or '')
     given = str((body or {}).get('key') or '').strip()
-    if name not in {'or', 'groq', 'postiz', 'pollinations'}:
-        raise ValidationError('Choose groq, or, postiz, or pollinations.', code='bad_key_name')
+    if name not in {'or', 'groq', 'pollinations'}:
+        raise ValidationError('Choose groq, or, or pollinations.', code='bad_key_name')
     if name == 'groq':
         key = given or cfg.groq_api_key or ''
         if not key:
@@ -1572,20 +1572,10 @@ def test_key(body: dict[str, Any]) -> dict[str, Any]:
         if not key:
             return {'ok': False, 'detail': 'Type a key first.'}
         return _probe_openrouter(key, cfg.llm_base_url)
-    if name == 'pollinations':
-        key = given or cfg.pollinations_api_key or ''
-        if not key:
-            return {'ok': False, 'detail': 'Type a key first.'}
-        return _probe_pollinations(key, cfg.pollinations_base_url, cfg.pollinations_model)
-    key = given or cfg.postiz_api_key or ''
+    key = given or cfg.pollinations_api_key or ''
     if not key:
         return {'ok': False, 'detail': 'Type a key first.'}
-    from twistclip.publish import postiz
-    try:
-        postiz.probe_key(key)
-        return {'ok': True, 'detail': 'Postiz accepts the key.'}
-    except postiz.PostizError as exc:
-        return {'ok': False, 'detail': str(exc)}
+    return _probe_pollinations(key, cfg.pollinations_base_url, cfg.pollinations_model)
 
 @router.post('/check')
 def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
@@ -1633,34 +1623,11 @@ def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
         return {'ok': True, 'detail': f'{space['free_gb']} GB free of {space['total_gb']} GB.'}
     raise ValidationError(f'Unknown check step {step!r}.', code='unknown_check')
 
-@router.get('/postiz/status')
-def postiz_status() -> dict[str, Any]:
-    from twistclip.publish import postiz
-    from twistclip import settings as _settings
-    key = _settings.get().postiz_api_key or ''
-    token_type = 'oauth' if key.startswith('pos_') else 'api_key' if key else 'none'
-    return {'available': postiz.available(), 'oauth_configured': postiz.oauth_configured(), 'token_type': token_type}
-
-@router.get('/postiz/oauth/url')
-def postiz_oauth_url(request: Request) -> dict[str, Any]:
-    from twistclip.publish import postiz
-    if not postiz.oauth_configured():
-        raise ValidationError('Save Client ID and Client Secret first.', code='postiz_oauth_not_configured')
-    state = postiz.new_state()
-    redirect_uri = str(request.base_url).rstrip('/') + '/callback'
-    url = postiz.authorize_url(state, redirect_uri)
-    return {'url': url, 'state': state}
-
-@router.get('/postiz/integrations')
-def postiz_integrations() -> dict[str, Any]:
-    '''Every account a video can go to: the ones connected here, then those in Postiz.'''
+@router.get('/social/accounts')
+def social_accounts() -> dict[str, Any]:
+    '''Every account a video can go to.'''
     from twistclip.publish import accounts
-    if not accounts.available():
-        return {'items': [], 'error': 'No account is connected yet. Open Social profiles and connect one.'}
-    items, problem = accounts.list_accounts()
-    if problem and not items:
-        return {'items': [], 'error': problem, 'code': 'postiz_refused'}
-    return {'items': items, 'warning': problem} if problem else {'items': items}
+    return {'items': accounts.list_accounts()}
 
 @router.get('/direct/status')
 def direct_status(request: Request) -> dict[str, Any]:
@@ -1694,11 +1661,11 @@ def direct_disconnect(platform: str) -> dict[str, Any]:
         raise ValidationError(str(exc), code='direct_refused') from exc
     return {'ok': True}
 
-@router.post('/postiz/publish')
-def postiz_publish(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+@router.post('/social/publish')
+def social_publish(request: Request, body: dict[str, Any]) -> dict[str, Any]:
     from twistclip.publish import accounts
     if not accounts.available():
-        raise ValidationError('No account is connected yet.', code='postiz_not_configured')
+        raise ValidationError('No account is connected yet.', code='no_account_connected')
     clip_id = str((body or {}).get('clip_id') or '')
     if not clip_id:
         raise ValidationError('clip_id is required.', code='clip_required')
@@ -1922,17 +1889,14 @@ def _require_faceless_video(request: Request, video_id: str) -> FacelessVideo:
 @router.get('/faceless/catalog')
 def faceless_catalog() -> dict[str, Any]:
     from twistclip.pipeline import faceless as faceless_mod
-    from twistclip.publish import accounts, postiz
+    from twistclip.publish import accounts
     cfg = settings.get()
     data = faceless_mod.catalog()
     data['ready'] = {
         'pollinations_key': bool((cfg.pollinations_api_key or '').strip()),
         'ffmpeg': bool(cfg.ffmpeg and cfg.ffprobe),
     }
-    try:
-        data['postiz'] = {'available': accounts.available(), 'oauth_configured': postiz.oauth_configured()}
-    except Exception:  # noqa: BLE001 - catalog must render even when Postiz config is malformed
-        data['postiz'] = {'available': False, 'oauth_configured': False}
+    data['social'] = {'available': accounts.available()}
     return data
 
 

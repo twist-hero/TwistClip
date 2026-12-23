@@ -167,7 +167,7 @@ TAG_NAMES = {
     "jobs": ("Jobs", "Queue state and progress for long work."),
     "settings": ("Settings", "Engine settings, keys and this computer."),
     "speech": ("Speech", "Check or install the local speech engine."),
-    "postiz": ("Publishing", "Social accounts and scheduled posts."),
+    "social": ("Publishing", "Connected accounts and posting to them."),
     "direct": ("Publishing", "Sign in to YouTube and TikTok without a service in between."),
     "brand": ("Brand", "Logo, colours and caption style."),
     "assets": ("Assets", "Uploaded files and media."),
@@ -671,47 +671,6 @@ if STATIC_DIR.is_dir():
         except (direct.DirectError, settings.SettingsError) as exc:
             return page(f"{name} was not connected", str(exc), status=400)
         return page(f"{name} is connected", f"Signed in as {account}. Close this tab and go back to TWISTCLIP.")
-
-    @app.get("/callback", include_in_schema=False)
-    def oauth_callback(request: Request):
-        from twistclip import settings
-        from twistclip.publish import postiz
-
-        page = _sign_in_page
-        code = request.query_params.get("code")
-        state = request.query_params.get("state") or ""
-        error = request.query_params.get("error")
-        error_description = request.query_params.get("error_description")
-
-        if error:
-            return page("Connection denied", error_description or error.replace("_", " "), status=400)
-
-        if not code:
-            return page("Missing code", "Postiz did not return an authorization code.", status=400)
-
-        if not postiz.verify_state(state):
-            return page("Invalid state", "The connection attempt expired or was tampered with. Try again.", status=400)
-
-        redirect_uri = str(request.base_url).rstrip("/") + "/callback"
-        try:
-            token = postiz.exchange_code(code, redirect_uri)
-        except Exception as exc:  # noqa: BLE001
-            return page("Connection failed", str(exc), status=400)
-
-        try:
-            settings.save_values({"postiz_key": token})
-        except settings.SettingsError as exc:
-            return page("Could not save the key", str(exc), status=500)
-        settings.refresh()
-        note = ""
-        try:
-            postiz.list_integrations()
-        except Exception as exc:  # noqa: BLE001
-            note = f" Postiz still refuses requests: {exc}"
-        return page(
-            "Connected to Postiz",
-            "Your Postiz account is now linked. Close this tab and return to TWISTCLIP." + note,
-        )
 
 @app.get("/api/v1/entitlements", include_in_schema=False)
 def entitlements() -> dict[str, object]:

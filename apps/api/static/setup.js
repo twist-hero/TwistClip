@@ -1,5 +1,6 @@
 // AI setup: one picture of a finished clip, with a line from each part of it to
-// the helper that makes that part. Any key goes in the box on top; opening a
+// the helper that makes that part. Posting needs no key, so its row opens the
+// Social accounts page instead. Any key goes in the box on top; opening a
 // helper shows how to get its key, change it or remove it.
 
 // In the order their parts sit on the clip, from top to bottom.
@@ -15,11 +16,6 @@ const JOBS = [
   { id: "groq", key: "groq_key", title: "Listens and writes the captions", part: "the captions", who: "Groq", home: "https://console.groq.com/keys", starts: ["gsk_"], sample: "gsk_…",
     does: "Turns the voice in your video into words with the exact time of each one. Captions and clips are made from them.",
     without: "Without this, a video needs its own subtitle file (.srt or .vtt)." },
-  { id: "postiz", key: "postiz_key", title: "Posts to more accounts", part: "posting", who: "Postiz", optional: true, home: "https://app.postiz.com", starts: ["pos_"], sample: "Your Postiz key",
-    does: "Sends finished clips to Instagram, Facebook, X and more, now or at a time you choose.",
-    without: "You do not need this for YouTube and TikTok: connect them on the Social accounts page.",
-    more: [["postiz_base", "Address", "https://api.postiz.com", "Change this only if you run your own Postiz."], ["postiz_client_id", "Client ID", "pca_…", "Only for signing in with Postiz."],
-      ["postiz_client_secret", "Client secret", "pcs_…", ""]] },
 ];
 
 /** Which service a pasted key belongs to, when its first letters give it away. */
@@ -36,6 +32,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
   const checks = (state.keyChecks ||= {});
   let data = null;
   let install = null;
+  let links = {}; // the social accounts, by platform
   let lit = ""; // the part that lights up because its key was just added
   const job = (id) => JOBS.find((j) => j.id === id);
   const saved = (j) => data.keys?.[j.key] || { set: false };
@@ -46,8 +43,13 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     if (saved(j).set) return ["ok", `${j.who} ${checks[j.id]?.ok ? "works" : "is ready"}`];
     if (j.id === "groq" && local()) return ["ok", "Works on this computer"];
     if (j.id === "or") return ["soft", "Works, better with a key"];
-    if (j.optional) return ["opt", "Optional"];
     return ["", "Needs a key"];
+  }
+
+  /** Where clips can be posted, and whether anything is connected yet. */
+  function posting() {
+    const names = [["youtube", "YouTube"], ["tiktok", "TikTok"]].filter(([p]) => links[p]?.connected).map(([, name]) => name);
+    return names.length ? ["ok", `${list(names)} connected`] : ["opt", "No account connected yet"];
   }
 
   function said(id) {
@@ -90,11 +92,6 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
           <div class="keyrow"><button class="fv-btn" type="button" id="speech-install-btn" data-action="speech-install">Install it here</button></div>
           <div id="speech-install-status"></div>`}</section>`;
     }
-    if (j.id === "postiz") {
-      return `<section class="su-side"><h3>Your accounts</h3><div id="postiz-accounts-list"></div>
-        <div class="fv-acts"><a class="fv-btn" href="https://app.postiz.com" target="_blank" rel="noopener">Add an account in Postiz</a>${data.keys?.postiz_client_id?.set ? `<button class="fv-btn" type="button" data-action="postiz-connect">Sign in with Postiz</button>` : ""}
-        ${saved(j).set ? `<button class="fv-btn" type="button" data-su="accounts">Look again</button>` : ""}</div></section>`;
-    }
     if (j.id === "pollinations" && saved(j).set) return `<section class="su-side"><h3>All set</h3><p>Give TwistClip a topic and it makes the whole video.</p><a class="fv-btn" href="#/faceless">Make a faceless video</a></section>`;
     return "";
   }
@@ -102,9 +99,9 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
   // ---- the clip ------------------------------------------------------------
 
   // Every part takes the state of its helper: full colour, or grey and dotted.
-  // A part with an optional helper works without it, so only its line is dotted.
+  // A clip is complete without an account, so there only the line is dotted.
   function clip(open) {
-    const tone = Object.fromEntries(JOBS.map((j) => [j.id, status(j)[0] || "no"]));
+    const tone = { ...Object.fromEntries(JOBS.map((j) => [j.id, status(j)[0] || "no"])), post: posting()[0] };
     const part = (id, art) => `<g class="cp ${tone[id]}${lit === id ? " lit" : ""}${open && open !== id ? " off" : ""}" data-su="open" data-to="${id}">${art}</g>`;
     const line = (id, d, y) => `<g class="cp ln ${tone[id]}"><path d="${d}"/><circle cx="268" cy="${y}" r="5"/></g>`;
     return `<svg class="su-clip" viewBox="0 0 276 416" aria-hidden="true">
@@ -115,8 +112,8 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
       <rect class="su-edge" x="1" y="1" width="224" height="414" rx="19"/>
       ${part("or", `<rect class="bx" x="20" y="26" width="186" height="52" rx="8"/>${tone.or === "ok" ? `<text x="113" y="48">He quit his job</text><text x="113" y="67">for this one idea</text>` : `<text x="113" y="57">Clip 1</text>`}`)}
       ${part("groq", tone.groq === "ok" ? `<rect class="hit" x="14" y="238" width="198" height="44"/><text class="w" x="44" y="269">and</text><text class="w" x="103" y="269">then</text><text class="w" x="172" y="269">it hit</text>` : `<rect class="bx" x="20" y="238" width="186" height="44" rx="8"/><text x="113" y="265">No captions yet</text>`)}
-      ${part("postiz", `<rect class="bx" x="18" y="338" width="190" height="52" rx="12"/><g class="so"><path d="M74 356v12.500a5 5 0 1 1-4-4.900M74 356c.6 3.200 2.800 5.200 6 5.500"/><rect x="100" y="356" width="26" height="18" rx="5"/><path d="M110.500 361.500v7l6-3.500z"/><rect x="146" y="354" width="21" height="21" rx="6"/><circle cx="156.500" cy="364.500" r="4.600"/></g>`)}
-      ${open ? "" : line("or", "M206 52H262", 52) + line("pollinations", "M192 156H262", 156) + line("groq", "M212 260H262", 260) + line("postiz", "M208 364H262", 364)}
+      ${part("post", `<rect class="bx" x="18" y="338" width="190" height="52" rx="12"/><g class="so" transform="translate(15)"><path d="M74 356v12.500a5 5 0 1 1-4-4.900M74 356c.6 3.200 2.800 5.200 6 5.500"/><rect x="100" y="356" width="26" height="18" rx="5"/><path d="M110.500 361.500v7l6-3.500z"/></g>`)}
+      ${open ? "" : line("or", "M206 52H262", 52) + line("pollinations", "M192 156H262", 156) + line("groq", "M212 260H262", 260) + line("post", "M208 364H262", 364)}
     </svg>`;
   }
 
@@ -124,6 +121,12 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     const [tone, text] = status(j);
     return `<li><button type="button" class="su-row ${tone}" data-su="open" data-to="${j.id}"><b>${j.title}</b>
       <span class="su-is">${tone === "ok" ? ic("check", 15) : tone === "bad" ? ic("close", 15) : ""}${text}</span>${tone === "" || tone === "soft" ? `<em>Get ${j.id === "or" ? "an" : "a"} ${j.who} key</em>` : ic("right", 18)}</button></li>`;
+  }
+
+  function postRow() {
+    const [tone, text] = posting();
+    return `<li><a class="su-row ${tone}" href="#/social"><b>Posts to TikTok and YouTube</b>
+      <span class="su-is">${tone === "ok" ? ic("check", 15) : ""}${text}</span>${tone === "ok" ? ic("right", 18) : "<em>Connect an account</em>"}</a></li>`;
   }
 
   function panel(j) {
@@ -138,7 +141,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
 
   function headline() {
     const broken = JOBS.filter((j) => status(j)[0] === "bad");
-    const missing = JOBS.filter((j) => !["ok", "opt"].includes(status(j)[0]));
+    const missing = JOBS.filter((j) => status(j)[0] !== "ok");
     if (broken.length) return ["A key stopped working", `Look at ${list(broken.map((j) => j.who))} below to fix it.`];
     if (!missing.length) return ["Your clip is complete", "Every helper it needs is ready."];
     if (status(job("groq"))[0] !== "ok") return ["Start with the captions", "Without them TwistClip cannot hear what is said in your videos."];
@@ -153,7 +156,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
       <form class="su-form su-any" data-kind="any" autocomplete="off">
         <div class="su-paste"><label class="su-key"><span class="sr">Any key</span><input type="password" data-main spellcheck="false" autocomplete="off" placeholder="Paste any key here"><button type="button" data-su="show" aria-pressed="false">Show</button></label><button class="fv-make" type="submit">Add key</button></div>
         <div role="status" data-su-said="any">${said("any")}</div></form>`}
-      <div class="su-board ${open ? "one" : ""}">${clip(open?.id)}${open ? panel(open) : `<ul class="su-jobs">${JOBS.map(row).join("")}</ul>`}</div>
+      <div class="su-board ${open ? "one" : ""}">${clip(open?.id)}${open ? panel(open) : `<ul class="su-jobs">${JOBS.map(row).join("")}${postRow()}</ul>`}</div>
       <footer><div><h2>Your keys stay here</h2><p>They are saved in a file on this computer that only your Windows account can read, and are sent only to the service they belong to.</p><code>${esc(data.data_dir)}\\settings.json</code></div>
         <div class="fv-acts"><button type="button" class="fv-btn" data-action="check">Test everything</button><a class="fv-btn" href="#/agents">Connect AI agents</a></div></footer>
     </div>`;
@@ -168,13 +171,12 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
       if (!b) return;
       const form = b.closest(".su-form");
       const own = form?.dataset.kind;
-      const act = { show, accounts, open: () => visit(b.dataset.to), check: () => check(own), clear: () => clear(own, b), move: () => move(form, b.dataset.to), for: () => add(form, b.dataset.to),
+      const act = { show, open: () => (b.dataset.to === "post" ? location.assign("#/social") : visit(b.dataset.to)), check: () => check(own), clear: () => clear(own, b), move: () => move(form, b.dataset.to), for: () => add(form, b.dataset.to),
         force: () => (own === "any" ? add(form, b.dataset.to, true) : connect(own, form, true)) }[b.dataset.su];
       act(b);
     });
     paintSpeechInstall(install || {});
     if (install?.running) startSpeechPoll();
-    accounts();
   }
 
   // Open one helper beside the clip, or go back to all of them.
@@ -310,26 +312,8 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     }
   }
 
-  let asked = 0;
-  async function accounts() {
-    const box = document.getElementById("postiz-accounts-list");
-    if (!box) return;
-    if (!state.postizKeySet) { box.innerHTML = `<p>They show up here once your key is saved.</p>`; return; }
-    const turn = ++asked;
-    box.innerHTML = `<p class="su-said"><span class="spinner"></span>Looking for your accounts</p>`;
-    let html;
-    try {
-      const found = await api("/postiz/integrations");
-      const items = (found.items || []).filter((i) => !i.direct);
-      html = found.error || found.warning ? `<p class="su-said bad">${esc(found.error || found.warning)}</p>`
-        : items.length ? `<ul class="su-accounts">${items.map((i) => `<li><b>${esc(i.name || i.id)}</b><span>${esc(i.type || "Account")}</span></li>`).join("")}</ul>` : `<p>None yet. Add one in Postiz, then look again.</p>`;
-    } catch (err) { html = `<p class="su-said bad">${esc(err.message)}</p>`; }
-    if (turn === asked && box.isConnected) box.innerHTML = html;
-  }
-
   async function load() {
-    [data, install] = await Promise.all([api("/settings"), api("/speech/install").catch(() => null)]);
-    state.postizKeySet = Boolean(data.keys?.postiz_key?.set);
+    [data, install, links] = await Promise.all([api("/settings"), api("/speech/install").catch(() => null), api("/direct/status").catch(() => ({}))]);
     state.homeFaceless = Boolean(data.keys?.pollinations_key?.set);
   }
 
