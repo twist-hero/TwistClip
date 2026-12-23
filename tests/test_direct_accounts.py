@@ -1,0 +1,399 @@
+"""YouTube and TikTok connected straight from TwistClip.
+
+A small server on this computer plays Google and TikTok, so the real requests
+are sent and checked, and nothing leaves the machine.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from fastapi.testclient import TestClient
+
+from apps.api.main import app
+from twistclip import settings
+from twistclip.publish import accounts, direct, postiz
+
+KEYS = ("postiz_key", *(k for pair in direct.APP_KEYS.values() for k in pair), *direct.ACCOUNT_KEY.values())
+
+
+class Platform:
+    """What the pretend Google and TikTok were sent, and how they should answer."""
+
+    def __init__(self):
+        self.seen = []  # (method, path, headers, body)
+        self.video = b""
+        self.meta = {}
+        self.inbox = {}
+        self.refresh = 0
+        self.scope = None
+        self.fail = {}  # path -> list of (status, doc), used up one by one
+        self.tiktok_state = "SEND_TO_USER_INBOX"
+
+    def of(self, path):
+        return [s for s in self.seen if s[1].split("?")[0] == path]
+
+
+@pytest.fixture
+def platform(monkeypatch):
+    p = Platform()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def answer(self, status, doc, **headers):
+            body = json.dumps(doc).encode()
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def handle_any(self):
+            size = int(self.headers.get("content-length") or 0)
+            body = self.rfile.read(size)
+            path = self.path.split("?")[0]
+            p.seen.append((self.command, self.path, dict(self.headers), body))
+            if p.fail.get(path):
+                status, doc = p.fail[path].pop(0)
+                return self.answer(status, doc)
+            form = dict(urllib.parse.parse_qsl(body.decode("latin-1"))) if path.endswith("token") else {}
+            if path == "/yt_token":
+                scope = p.scope if p.scope is not None else direct.SCOPES["youtube"]
+                doc = {"access_token": "yt-access", "expires_in": 3600, "scope": scope}
+                if form["grant_type"] == "authorization_code":
+                    doc["refresh_token"] = "yt-refresh"
+                return self.answer(200, doc)
+            if path == "/yt_channels":
+                return self.answer(200, {"items": [{"snippet": {"title": "Käthe's Clips 🎬"}}]})
+            if path == "/yt_upload":
+                p.meta = json.loads(body)
+                return self.answer(200, {}, Location=f"http://{self.headers['host']}/yt_bytes")
+            if path == "/yt_bytes":
+                span, total = self.headers["content-range"].removeprefix("bytes ").split("/")
+                if span != "*":
+                    assert int(span.split("-")[0]) == len(p.video)
+                    p.video += body
+                if len(p.video) == int(total):
+                    return self.answer(200, {"id": "vid123"})
+                got = {"Range": f"bytes=0-{len(p.video) - 1}"} if p.video else {}
+                return self.answer(308, {}, **got)
+            if path == "/tt_token":
+                p.refresh += 1
+                scope = p.scope if p.scope is not None else direct.SCOPES["tiktok"]
+                return self.answer(
+                    200, {"access_token": f"tt-access-{p.refresh}", "refresh_token": f"tt-refresh-{p.refresh}", "expires_in": 7200, "scope": scope}
+                )
+            if path == "/tt_user":
+                return self.answer(200, {"data": {"user": {"display_name": "meclips"}}, "error": {"code": "ok"}})
+            if path == "/tt_inbox":
+                p.inbox = json.loads(body)["source_info"]
+                link = f"http://{self.headers['host']}/tt_bytes"
+                return self.answer(200, {"data": {"publish_id": "pub1", "upload_url": link}, "error": {"code": "ok"}})
+            if path == "/tt_bytes":
+                p.video += body
+                return self.answer(201 if len(p.video) == p.inbox["video_size"] else 206, {})
+            if path == "/tt_status":
+                return self.answer(200, {"data": {"status": p.tiktok_state, "fail_reason": "file_format_check_failed"}, "error": {"code": "ok"}})
+            return self.answer(200, {})
+
+        do_GET = do_POST = do_PUT = handle_any
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setattr(direct, "URLS", {k: f"{base}/{k}" for k in direct.URLS})
+    monkeypatch.setattr(direct.time, "sleep", lambda s: None)
+    yield p
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    def wipe():
+        for key in KEYS:
+            settings.clear_value(key)
+        settings.refresh()
+        direct._ACCESS.clear()
+        direct._STATES.clear()
+
+    wipe()
+    yield
+    wipe()
+
+
+@pytest.fixture
+def client():
+    with TestClient(app, headers={"x-twistclip": "1"}) as c:
+        yield c
+
+
+@pytest.fixture
+def video(tmp_path):
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"0123456789" * 100)
+    return path
+
+
+def _codes(platform_name):
+    id_key, secret_key = direct.APP_KEYS[platform_name]
+    assert settings.save_values({id_key: f"{platform_name}-id-123", secret_key: f"{platform_name}-secret-123"}) == {}
+
+
+def _sign_in(platform_name):
+    _codes(platform_name)
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(direct.authorize_url(platform_name, 8080)).query))
+    return query, direct.finish_sign_in(platform_name, "the-code", query["state"])
+
+
+# --- signing in ----------------------------------------------------------- #
+
+
+def test_youtube_sign_in_keeps_the_account_encrypted(platform):
+    query, name = _sign_in("youtube")
+    assert name == "Käthe's Clips 🎬"
+    assert query["redirect_uri"] == "http://127.0.0.1:8080/callback/youtube/"
+    assert query["access_type"] == "offline"
+    sent = dict(urllib.parse.parse_qsl(platform.of("/yt_token")[0][3].decode()))
+    want = direct.base64.urlsafe_b64encode(hashlib.sha256(sent["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+    assert query["code_challenge"] == want
+    assert direct.list_accounts() == [{"id": "direct:youtube", "name": name, "type": "youtube", "direct": True}]
+    settings.refresh()
+    assert direct.connected("youtube")
+    if settings.os.name == "nt":
+        assert "yt-refresh" not in settings.saved_path().read_text(encoding="utf-8")
+
+
+def test_tiktok_challenge_is_hex(platform):
+    query, name = _sign_in("tiktok")
+    assert name == "meclips"
+    sent = dict(urllib.parse.parse_qsl(platform.of("/tt_token")[0][3].decode()))
+    assert query["code_challenge"] == hashlib.sha256(sent["code_verifier"].encode()).hexdigest()
+    assert query["scope"] == "user.info.basic,video.upload"
+    assert sent["redirect_uri"] == query["redirect_uri"] == "http://127.0.0.1:8080/callback/tiktok/"
+
+
+def test_a_sign_in_works_once_and_only_for_its_platform(platform):
+    query, _ = _sign_in("youtube")
+    with pytest.raises(direct.DirectError):
+        direct.finish_sign_in("youtube", "again", query["state"])
+    _codes("tiktok")
+    other = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(direct.authorize_url("tiktok", 8080)).query))
+    with pytest.raises(direct.DirectError):
+        direct.finish_sign_in("youtube", "code", other["state"])
+
+
+def test_an_unticked_upload_box_is_explained(platform):
+    platform.scope = "https://www.googleapis.com/auth/youtube.readonly"
+    with pytest.raises(direct.DirectError) as err:
+        _sign_in("youtube")
+    assert "leave every box ticked" in str(err.value)
+    assert not direct.connected("youtube")
+
+
+def test_wrong_codes_and_api_off_are_explained(platform):
+    platform.fail["/yt_token"] = [(401, {"error": "invalid_client", "error_description": "x"})]
+    with pytest.raises(direct.DirectError) as err:
+        _sign_in("youtube")
+    assert "does not know these codes" in str(err.value)
+    off = {"error": {"message": "off", "errors": [{"reason": "accessNotConfigured"}]}}
+    platform.fail["/yt_channels"] = [(403, off)]
+    with pytest.raises(direct.DirectError) as err:
+        _sign_in("youtube")
+    assert "YouTube Data API is still off" in str(err.value)
+
+
+def test_tiktok_keeps_the_new_refresh_token(platform):
+    _sign_in("tiktok")
+    direct._ACCESS.clear()
+    assert direct._access("tiktok") == "tt-access-2"
+    settings.refresh()
+    direct._ACCESS.clear()
+    direct._access("tiktok")
+    assert dict(urllib.parse.parse_qsl(platform.of("/tt_token")[-1][3].decode()))["refresh_token"] == "tt-refresh-2"
+
+
+def test_an_ended_sign_in_says_connect_again(platform, video):
+    _sign_in("youtube")
+    direct._ACCESS.clear()
+    platform.fail["/yt_token"] = [(400, {"error": "invalid_grant"})]
+    with pytest.raises(direct.DirectError) as err:
+        direct.post("youtube", video, title="A")
+    assert "connect again" in str(err.value)
+
+
+def test_disconnect_forgets_the_account(platform):
+    _sign_in("youtube")
+    direct.disconnect("youtube")
+    assert not direct.connected("youtube")
+    assert direct.configured("youtube")
+    assert b"yt-refresh" in platform.of("/yt_revoke")[0][3]
+
+
+# --- posting -------------------------------------------------------------- #
+
+
+def test_youtube_upload_in_pieces(platform, video, monkeypatch):
+    monkeypatch.setattr(direct, "CHUNK", 256)
+    _sign_in("youtube")
+    shares = []
+    done = direct.post("youtube", video, title="My <clip>", content="Hello\n#a", chosen={"type": "unlisted", "tags": [{"value": "tech"}]}, on_progress=shares.append)
+    assert done["url"] == "https://youtu.be/vid123"
+    assert platform.video == video.read_bytes()
+    assert platform.meta["snippet"]["title"] == "My clip"
+    assert platform.meta["snippet"]["tags"] == ["tech"]
+    assert platform.meta["status"] == {"privacyStatus": "unlisted", "selfDeclaredMadeForKids": False}
+    assert shares == sorted(shares) and shares[-1] == 1.0
+
+
+def test_youtube_carries_on_after_a_break(platform, video, monkeypatch):
+    monkeypatch.setattr(direct, "CHUNK", 256)
+    _sign_in("youtube")
+    platform.fail["/yt_bytes"] = [(503, {}), (503, {})]
+    direct.post("youtube", video, title="A")
+    assert platform.video == video.read_bytes()
+
+
+def test_youtube_gives_up_in_the_end(platform, video):
+    _sign_in("youtube")
+    platform.fail["/yt_bytes"] = [(503, {})] * 20
+    with pytest.raises(direct.DirectError):
+        direct.post("youtube", video, title="A")
+    assert len(platform.of("/yt_bytes")) == direct.RETRIES + 1
+
+
+def test_youtube_schedule_and_draft(platform, video):
+    _sign_in("youtube")
+    direct.post("youtube", video, title="A", when="schedule", date="2030-01-02T03:04:05.000Z")
+    assert platform.meta["status"]["privacyStatus"] == "private"
+    assert platform.meta["status"]["publishAt"] == "2030-01-02T03:04:05Z"
+    platform.video = b""
+    direct.post("youtube", video, title="A", when="draft")
+    assert platform.meta["status"]["privacyStatus"] == "private"
+    assert "publishAt" not in platform.meta["status"]
+
+
+def test_long_text_fits_youtube(platform, video):
+    _sign_in("youtube")
+    direct.post("youtube", video, title="x" * 300, content="é" * 5000)
+    assert len(platform.meta["snippet"]["title"]) == 100
+    assert len(platform.meta["snippet"]["description"].encode()) <= 5000
+
+
+def test_tiktok_goes_to_the_inbox(platform, video, monkeypatch):
+    monkeypatch.setattr(direct, "CHUNK", 300)
+    _sign_in("tiktok")
+    done = direct.post("tiktok", video)
+    assert platform.inbox == {"source": "FILE_UPLOAD", "video_size": 1000, "chunk_size": 300, "total_chunk_count": 3}
+    spans = [{k.lower(): v for k, v in s[2].items()}["content-range"] for s in platform.of("/tt_bytes")]
+    assert spans == ["bytes 0-299/1000", "bytes 300-599/1000", "bytes 600-999/1000"]
+    assert platform.video == video.read_bytes()
+    assert "TikTok inbox" in done["note"]
+
+
+def test_a_short_tiktok_video_is_sent_whole(platform, video):
+    _sign_in("tiktok")
+    direct.post("tiktok", video)
+    assert platform.inbox["chunk_size"] == 1000 and platform.inbox["total_chunk_count"] == 1
+
+
+def test_tiktok_refusals_are_explained(platform, video):
+    _sign_in("tiktok")
+    platform.fail["/tt_inbox"] = [(403, {"error": {"code": "spam_risk_too_many_pending_share", "message": "x"}})]
+    with pytest.raises(direct.DirectError) as err:
+        direct.post("tiktok", video)
+    assert "Five videos already wait" in str(err.value)
+    platform.tiktok_state = "FAILED"
+    with pytest.raises(direct.DirectError) as err:
+        direct.post("tiktok", video)
+    assert "file format check failed" in str(err.value)
+
+
+# --- all accounts together ------------------------------------------------ #
+
+
+def test_one_failing_account_does_not_hide_the_other(platform, video):
+    _sign_in("youtube")
+    _sign_in("tiktok")
+    platform.fail["/tt_inbox"] = [(429, {"error": {"code": "rate_limit_exceeded"}})]
+    with pytest.raises(accounts.PublishError) as err:
+        accounts.publish(video, account_ids=["direct:tiktok", "direct:youtube"], title="A")
+    assert "TikTok wants a short break" in str(err.value)
+    assert "did go to YouTube" in str(err.value)
+
+
+def test_direct_and_postiz_in_one_go(platform, video, monkeypatch):
+    _sign_in("youtube")
+    monkeypatch.setattr(postiz, "available", lambda: True)
+    monkeypatch.setattr(postiz, "upload_file", lambda path: {"id": "m", "path": "p"})
+    sent = {}
+    monkeypatch.setattr(postiz, "create_post", lambda **kw: sent.update(kw) or {"ok": 1})
+    done = accounts.publish(video, account_ids=["direct:youtube", "ig1"], title="A")
+    assert sent["integration_ids"] == ["ig1"]
+    assert done["direct"][0]["id"] == "vid123" and done["post"] == {"ok": 1}
+
+
+def test_a_postiz_problem_keeps_the_direct_accounts(platform, client, monkeypatch):
+    _sign_in("youtube")
+    monkeypatch.setattr(postiz, "available", lambda: True)
+
+    def down():
+        raise postiz.PostizError("Postiz is down")
+
+    monkeypatch.setattr(postiz, "list_integrations", down)
+    got = client.get("/api/v1/postiz/integrations").json()
+    assert [i["id"] for i in got["items"]] == ["direct:youtube"]
+    assert got["warning"] == "Postiz is down"
+
+
+# --- routes --------------------------------------------------------------- #
+
+
+def test_connect_through_the_app(platform, client):
+    assert client.post("/api/v1/direct/youtube/connect").status_code == 400
+    r = client.post("/api/v1/settings/keys", json={"youtube_client_id": "id-12345678", "youtube_client_secret": "sec-12345678"})
+    assert r.status_code == 200
+    url = client.post("/api/v1/direct/youtube/connect").json()["url"]
+    state = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))["state"]
+    page = client.get("/callback/youtube/", params={"code": "c", "state": state, "scope": "x"})
+    assert page.status_code == 200 and "YouTube is connected" in page.text
+    status = client.get("/api/v1/direct/status").json()
+    assert status["youtube"]["connected"] is True
+    assert status["tiktok"]["connected"] is False
+    everything = client.get("/api/v1/settings").text + json.dumps(status)
+    assert "yt-refresh" not in everything and "sec-12345678" not in everything
+    assert client.post("/api/v1/direct/youtube/disconnect").status_code == 200
+    assert client.get("/api/v1/direct/status").json()["youtube"]["connected"] is False
+
+
+def test_callback_refuses_strangers(platform, client):
+    assert client.get("/callback/youtube/", params={"code": "c", "state": "made-up"}).status_code == 400
+    assert client.get("/callback/youtube/", params={"error": "access_denied"}).status_code == 400
+    assert client.get("/callback/other/").status_code == 404
+    assert client.get("/callback/youtube/", headers={"host": "evil.example"}).status_code == 421
+    page = client.get("/callback/tiktok/", params={"error": "x", "error_description": "<script>alert(1)</script>"})
+    assert "<script>alert" not in page.text
+
+
+def test_a_sign_in_cannot_be_typed_into_settings(client):
+    r = client.post("/api/v1/settings/keys", json={"youtube_account": '{"refresh":"stolen"}'})
+    assert r.status_code == 400
+    assert not direct._account("youtube")
+
+
+def test_old_states_expire(platform, monkeypatch):
+    _codes("youtube")
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(direct.authorize_url("youtube", 8080)).query))
+    later = time.time() + direct.STATE_LIFE_S + 5
+    monkeypatch.setattr(direct.time, "time", lambda: later)
+    with pytest.raises(direct.DirectError):
+        direct.finish_sign_in("youtube", "c", query["state"])

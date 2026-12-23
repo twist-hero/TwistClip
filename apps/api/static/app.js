@@ -1061,7 +1061,7 @@ function watch(job) {
 
     progress.update(d.progress, d.message, d.status || "done", d.status || "done");
 
-    if (d.status !== "failed") toast(d.status === "cancelled" ? "Stopped." : "Done.");
+    if (d.status !== "failed") (job.kind === "publish" && d.status !== "cancelled" ? postedNote(job) : Promise.resolve(d.status === "cancelled" ? "Stopped." : "Done.")).then((said) => toast(said));
 
     if (state.project) loadProject(state.project.id).then(() => {
       // The reason is shown on the page. This is only for a failure that left none.
@@ -1358,6 +1358,15 @@ function publishSettingsFields(integration) {
 
   }
 
+  if (integration.direct) {
+    return `
+      <div class="card" style="margin:8px 0">
+        <div class="hint" style="margin-bottom:6px"><b>${esc(integration.name || id)}</b> on TikTok</div>
+        <div class="hint">The video goes to your TikTok inbox right away, whatever time you choose here. Open TikTok on your phone, tap the message, paste your text and press Post.</div>
+        <button type="button" class="btn ghost" data-action="copy-post-text" style="margin-top:8px">Copy the text</button>
+      </div>`;
+  }
+
   if (t.startsWith("tiktok")) {
 
     return `
@@ -1412,9 +1421,13 @@ async function openPublish(clipId) {
 
   let integrations = [];
 
+  let warning = "";
+
   try {
 
     const data = await api("/postiz/integrations");
+
+    warning = data.warning || "";
 
     if (data.error) {
 
@@ -1422,9 +1435,9 @@ async function openPublish(clipId) {
 
       root.innerHTML = `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="pb-t"><h2 id="pb-t">${off ? "Connect your accounts first" : "Postiz did not answer"}</h2>
 
-        <div class="sub">${off ? "TwistClip posts to TikTok, YouTube and Instagram through Postiz. Connect it once, then every finished video can be posted from here." : `${esc(data.error)} Check your Postiz key, then try again.`}</div>
+        <div class="sub">${off ? "Connect YouTube or TikTok once, then every finished video can be posted from here." : `${esc(data.error)} Check your Postiz key, then try again.`}</div>
 
-        <div class="foot"><button class="btn ghost" data-action="close-modal">Not now</button><a class="btn primary" href="#/social">${off ? "Connect Postiz" : "Check Postiz"}</a></div></div></div>`;
+        <div class="foot"><button class="btn ghost" data-action="close-modal">Not now</button><a class="btn primary" href="#/social">${off ? "Connect an account" : "Check Postiz"}</a></div></div></div>`;
 
       root.querySelector(".btn.primary").focus();
 
@@ -1458,14 +1471,15 @@ async function openPublish(clipId) {
     <h2>Post this video</h2>
 
     <div class="sub">Choose the accounts, write the text, and post it now or later.</div>
+    ${warning ? `<div class="hint" style="margin-bottom:10px">Your Postiz accounts are missing here: ${esc(warning)}</div>` : ""}
 
-    <label class="field"><span>Accounts</span><div id="pub-accounts" class="rowtog" style="flex-wrap:wrap">${integrations.map((i) => `<label style="display:inline-flex;align-items:center;gap:6px;margin:4px"><input type="checkbox" value="${esc(i.id)}" data-type="${esc(i.type || "")}"> ${esc(i.name || i.id)} (${esc(i.type || "")})</label>`).join("")}</div></label>
+    <label class="field"><span>Accounts</span><div id="pub-accounts" class="rowtog" style="flex-wrap:wrap">${integrations.map((i) => `<label style="display:inline-flex;align-items:center;gap:6px;margin:4px"><input type="checkbox" value="${esc(i.id)}" data-type="${esc(i.type || "")}"> ${esc(i.name || i.id)} (${esc({ youtube: "YouTube", tiktok: "TikTok" }[i.type] || i.type || "")})</label>`).join("")}</div></label>
 
     <div id="pub-settings"></div>
 
     <label class="field"><span>Text</span><textarea id="pub-text" rows="3" style="width:100%"></textarea></label>
 
-    <label class="field"><span>When</span><select id="pub-type"><option value="schedule">At the time below</option><option value="now">Now</option><option value="draft">Keep it as a draft in Postiz</option></select></label>
+    <label class="field"><span>When</span><select id="pub-type"><option value="schedule">At the time below</option><option value="now">Now</option><option value="draft">Keep it as a private draft</option></select></label>
 
     <label class="field"><span>Date and time</span><input id="pub-date" type="datetime-local" value="${esc(local)}"></label>
 
@@ -1529,6 +1543,25 @@ function collectPublishSettings() {
 
 
 
+/** What is left to do after a post, such as opening the TikTok inbox. */
+async function postedNote(job) {
+  const done = await api(`/jobs/${job.id}`).catch(() => null);
+  return (done?.result?.direct || []).map((d) => d.note).join(" ") || "Posted.";
+}
+
+/** Say how a post went when no project is open to show it. */
+function followPost(job) {
+  const es = new EventSource(`${API}/jobs/${job.id}/events`);
+  es.addEventListener("done", (event) => {
+    const d = JSON.parse(event.data);
+    es.close();
+    if (d.status === "failed") toast({ code: "publish_refused", message: d.message }, true);
+    else if (d.status === "cancelled") toast("Stopped.");
+    else postedNote(job).then((said) => toast(said));
+  });
+  es.addEventListener("error", () => es.close());
+}
+
 async function doPublish(clipId) {
 
   const ids = [...document.querySelectorAll("#pub-accounts input:checked")].map((x) => x.value);
@@ -1554,6 +1587,7 @@ async function doPublish(clipId) {
     toast("Posting it now. You can carry on.");
 
     if (state.project) { state.project.jobs = [job, ...(state.project.jobs || [])]; watch(job); }
+    else followPost(job);
 
   } catch (err) {
 
@@ -3792,6 +3826,32 @@ document.addEventListener("click", async (event) => {
         st.integrationsLoaded = false;
         st.integrationsError = "";
         renderFaceless();
+        return;
+      }
+      case "copy-text": await copyText(target.dataset.text); return;
+      case "copy-post-text": await copyText(document.getElementById("pub-text")?.value || ""); return;
+      case "direct-save":
+      case "direct-connect": {
+        if (target.classList.contains("is-busy")) return;
+        const platform = target.dataset.platform;
+        const old = busyButton(target, "Opening the sign-in...");
+        try {
+          if (action === "direct-save") await projects.saveDirect(platform);
+          const res = await api(`/direct/${platform}/connect`, { method: "POST" });
+          window.open(res.url, "_blank", "noopener");
+          toast("Finish signing in on the page that opened.");
+          projects.waitForDirect(platform).then((name) => { if (name) { facelessState().integrationsLoaded = false; toast(`${name} is connected.`); } }).catch(() => {});
+        } catch (err) { toast(err, true); } finally { if (target.isConnected) restoreButton(target, old); }
+        return;
+      }
+      case "direct-disconnect": {
+        const platform = target.dataset.platform;
+        try {
+          await api(`/direct/${platform}/disconnect`, { method: "POST" });
+          facelessState().integrationsLoaded = false;
+          await projects.paintDirect(platform);
+          toast("Disconnected.");
+        } catch (err) { toast(err, true); }
         return;
       }
       case "postiz-connect": {

@@ -302,7 +302,7 @@ def top_clips(request: Request, limit: int = 20) -> dict[str, Any]:
 
 @router.post('/clips/{clip_id}/publish', status_code=200)
 def publish_clip(request: Request, clip_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-    from twistclip.publish import postiz
+    from twistclip.publish import accounts
 
     body = body or {}
     clip, project = _require_clip(request, clip_id)
@@ -317,16 +317,15 @@ def publish_clip(request: Request, clip_id: str, body: dict[str, Any] | None = N
     schedule_type = str(body.get('schedule_type') or 'now')
     date = body.get('date')
     try:
-        media = postiz.upload_file(path)
-        result = postiz.create_post(
-            integration_ids=[str(x) for x in integration_ids],
+        result = accounts.publish(
+            path,
+            account_ids=[str(x) for x in integration_ids],
             content=content,
-            media=media,
-            schedule_type=schedule_type,
-            date=date,
             title=str(clip.title or ''),
+            when=schedule_type,
+            date=str(date) if date else None,
         )
-    except postiz.PostizError as exc:
+    except accounts.PublishError as exc:
         raise ValidationError(str(exc), code='postiz_refused') from exc
     return {'ok': True, 'result': result}
 
@@ -1483,7 +1482,7 @@ def motion_engine_start(request: Request) -> dict[str, Any]:
 def save_keys(body: dict[str, Any]) -> dict[str, Any]:
     '''Save the API keys typed in the app. A blank field keeps the old value.'''
 
-    changes = {key: str(value) for key, value in (body or {}).items() if key in settings.SAVED_SCHEMA}
+    changes = {key: str(value) for key, value in (body or {}).items() if settings.SAVED_SCHEMA.get(key, ('token',))[0] != 'token'}
     if not changes:
         raise ValidationError('No known setting was sent.', code='no_settings')
     try:
@@ -1654,20 +1653,45 @@ def postiz_oauth_url(request: Request) -> dict[str, Any]:
 
 @router.get('/postiz/integrations')
 def postiz_integrations() -> dict[str, Any]:
-    from twistclip.publish import postiz
-    if not postiz.available():
-        return {'items': [], 'error': 'Postiz is not set up. Add a key in Settings.'}
+    '''Every account a video can go to: the ones connected here, then those in Postiz.'''
+    from twistclip.publish import accounts
+    if not accounts.available():
+        return {'items': [], 'error': 'No account is connected yet. Open Social profiles and connect one.'}
+    items, problem = accounts.list_accounts()
+    if problem and not items:
+        return {'items': [], 'error': problem, 'code': 'postiz_refused'}
+    return {'items': items, 'warning': problem} if problem else {'items': items}
+
+@router.get('/direct/status')
+def direct_status(request: Request) -> dict[str, Any]:
+    from twistclip.publish import direct
+    return direct.status(request.url.port or settings.get().port)
+
+@router.post('/direct/{platform}/connect')
+def direct_connect(request: Request, platform: str) -> dict[str, Any]:
+    '''The sign-in page to open. The platform sends the person back to this computer.'''
+    from twistclip.publish import direct
+    if not _is_local_client(request):
+        raise ValidationError('Connect accounts on the computer that runs TwistClip.', code='not_local')
     try:
-        items = postiz.list_integrations()
-    except Exception as exc:
-        return {'items': [], 'error': str(exc), 'code': 'postiz_refused'}
-    return {'items': items}
+        return {'url': direct.authorize_url(platform, request.url.port or settings.get().port)}
+    except direct.DirectError as exc:
+        raise ValidationError(str(exc), code='direct_refused') from exc
+
+@router.post('/direct/{platform}/disconnect')
+def direct_disconnect(platform: str) -> dict[str, Any]:
+    from twistclip.publish import direct
+    try:
+        direct.disconnect(platform)
+    except direct.DirectError as exc:
+        raise ValidationError(str(exc), code='direct_refused') from exc
+    return {'ok': True}
 
 @router.post('/postiz/publish')
 def postiz_publish(request: Request, body: dict[str, Any]) -> dict[str, Any]:
-    from twistclip.publish import postiz
-    if not postiz.available():
-        raise ValidationError('Postiz is not set up.', code='postiz_not_configured')
+    from twistclip.publish import accounts
+    if not accounts.available():
+        raise ValidationError('No account is connected yet.', code='postiz_not_configured')
     clip_id = str((body or {}).get('clip_id') or '')
     if not clip_id:
         raise ValidationError('clip_id is required.', code='clip_required')
@@ -1891,7 +1915,7 @@ def _require_faceless_video(request: Request, video_id: str) -> FacelessVideo:
 @router.get('/faceless/catalog')
 def faceless_catalog() -> dict[str, Any]:
     from twistclip.pipeline import faceless as faceless_mod
-    from twistclip.publish import postiz
+    from twistclip.publish import accounts, postiz
     cfg = settings.get()
     data = faceless_mod.catalog()
     data['ready'] = {
@@ -1899,7 +1923,7 @@ def faceless_catalog() -> dict[str, Any]:
         'ffmpeg': bool(cfg.ffmpeg and cfg.ffprobe),
     }
     try:
-        data['postiz'] = {'available': postiz.available(), 'oauth_configured': postiz.oauth_configured()}
+        data['postiz'] = {'available': accounts.available(), 'oauth_configured': postiz.oauth_configured()}
     except Exception:  # noqa: BLE001 - catalog must render even when Postiz config is malformed
         data['postiz'] = {'available': False, 'oauth_configured': False}
     return data

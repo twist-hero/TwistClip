@@ -509,7 +509,7 @@ def package_job(
 
 
 # --------------------------------------------------------------------------- #
-# Publishing (Postiz)
+# Publishing
 # --------------------------------------------------------------------------- #
 
 
@@ -519,7 +519,7 @@ def publish_job(
     *,
     on_stage: Callable[[str, float, str], None],
 ) -> dict[str, Any]:
-    from twistclip.publish import postiz
+    from twistclip.publish import accounts
 
     clip_id = str(payload.get("clip_id") or "")
     clip = repo.get_clip(clip_id) if clip_id else None
@@ -534,30 +534,31 @@ def publish_job(
     if not isinstance(integration_ids, list) or not integration_ids:
         raise MediaError("Pick at least one social account.", code="no_integrations")
 
-    if not postiz.available():
-        raise MediaError("Postiz is not set up.", code="postiz_not_configured")
+    if not accounts.available():
+        raise MediaError("No account is connected yet.", code="postiz_not_configured")
 
     content = str(payload.get("content") or clip.title or "")
     stype = str(payload.get("type") or "schedule")
     date = payload.get("date")
     integration_settings = payload.get("integration_settings")
 
-    on_stage("upload", 0.1, "Uploading the rendered clip")
-    media = postiz.upload_file(renders[0].path)
+    on_stage("upload", 0.1, "Sending the video")
+    try:
+        result = accounts.publish(
+            renders[0].path,
+            account_ids=[str(x) for x in integration_ids],
+            content=content,
+            title=str(clip.title or ""),
+            when=stype,
+            date=str(date) if date else None,
+            account_settings=integration_settings,
+            on_progress=lambda share: on_stage("upload", 0.1 + 0.8 * share, "Sending the video"),
+        )
+    except accounts.PublishError as exc:
+        raise MediaError(str(exc), code="publish_refused") from exc
 
-    on_stage("publish", 0.5, "Creating the post")
-    result = postiz.create_post(
-        integration_ids=[str(x) for x in integration_ids],
-        content=content,
-        media=media,
-        schedule_type=stype,
-        date=str(date) if date else None,
-        integration_settings=integration_settings,
-        title=str(clip.title or ""),
-    )
-
-    on_stage("done", 1.0, "Published")
-    return {"ok": True, "media": media, "post": result}
+    on_stage("done", 1.0, " ".join(d["note"] for d in result["direct"]) or "Published")
+    return {"ok": True, **result}
 
 
 # --------------------------------------------------------------------------- #

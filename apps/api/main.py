@@ -167,7 +167,8 @@ TAG_NAMES = {
     "jobs": ("Jobs", "Queue state and progress for long work."),
     "settings": ("Settings", "Engine settings, keys and this computer."),
     "speech": ("Speech", "Check or install the local speech engine."),
-    "postiz": ("Publishing", "Postiz accounts and scheduled posts."),
+    "postiz": ("Publishing", "Social accounts and scheduled posts."),
+    "direct": ("Publishing", "Sign in to YouTube and TikTok without a service in between."),
     "brand": ("Brand", "Logo, colours and caption style."),
     "assets": ("Assets", "Uploaded files and media."),
     "uploads": ("Uploads", "Send a file from this computer."),
@@ -419,7 +420,7 @@ async def guard(request: Request, call_next):
     host = _host_of(host_header)
 
     allowed = request.app.state.allowed_hosts if hasattr(request.app.state, "allowed_hosts") else _allowed_hosts()
-    check_host = request.url.path.startswith("/api/") or request.url.path == "/callback"
+    check_host = request.url.path.startswith("/api/") or request.url.path.startswith("/callback")
     if check_host and host not in allowed:
         return JSONResponse(
             status_code=421,
@@ -617,11 +618,10 @@ if STATIC_DIR.is_dir():
         return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
 
 
-    @app.get("/callback", include_in_schema=False)
-    def oauth_callback(request: Request):
+    def _sign_in_page(title, message, status=200):
+        import html
+
         from fastapi.responses import HTMLResponse
-        from twistclip import settings
-        from twistclip.publish import postiz
 
         LOGO = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'>"
                 "<circle cx='32' cy='32' r='28' fill='#FFFFFF'/>"
@@ -630,28 +630,54 @@ if STATIC_DIR.is_dir():
                 "<path d='M2 41C22 58 40 6 62 23' fill='none' stroke='#0A0A0A' stroke-width='4'/>"
                 "</svg>")
 
-        import html as _html
+        title = html.escape(str(title))
+        message = html.escape(str(message))
+        return HTMLResponse(
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>" + title + " - TWISTCLIP</title>"
+            "<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+            "font-family:-apple-system,'Segoe UI',Roboto,sans-serif;background:#000;color:#fff}"
+            ".card{width:min(400px,92vw);background:#0a0a0a;border:1px solid #2a2a2a;border-radius:16px;"
+            "padding:40px 28px;text-align:center}"
+            ".logo{margin:0 auto 20px;display:block}"
+            "h1{margin:0 0 8px;font-size:20px;font-weight:600}p{margin:0 0 24px;color:#9a9a9a;font-size:14px;line-height:1.5}"
+            "</style></head><body><div class='card'>"
+            + LOGO +
+            "<h1>" + title + "</h1><p>" + message + "</p>"
+            "</div></body></html>",
+            status_code=status,
+        )
 
-        def page(title, message, status=200):
-            title = _html.escape(str(title))
-            message = _html.escape(str(message))
-            return HTMLResponse(
-                "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>" + title + " - TWISTCLIP</title>"
-                "<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;}"
-                "font-family:-apple-system,'Segoe UI',Roboto,sans-serif;background:#000;color:#fff}"
-                ".card{width:min(400px,92vw);background:#0a0a0a;border:1px solid #2a2a2a;border-radius:16px;"
-                "padding:40px 28px;text-align:center}"
-                ".logo{margin:0 auto 20px;display:block}"
-                "h1{margin:0 0 8px;font-size:20px;font-weight:600}p{margin:0 0 24px;color:#9a9a9a;font-size:14px;line-height:1.5}"
-                "</style></head><body><div class='card'>"
-                + LOGO +
-                "<h1>" + title + "</h1><p>" + message + "</p>"
-                "</div></body></html>",
-                status_code=status,
-            )
+    @app.get("/callback/{platform}/", include_in_schema=False)
+    @app.get("/callback/{platform}", include_in_schema=False)
+    def direct_callback(request: Request, platform: str):
+        """YouTube and TikTok send the person back here after signing in."""
+        from twistclip import settings
+        from twistclip.publish import direct
 
+        page = _sign_in_page
+        if platform not in direct.NAMES:
+            return page("Page not found", "Go back to TWISTCLIP and connect again.", status=404)
+        name = direct.NAMES[platform]
+        asked = request.query_params
+        if asked.get("error"):
+            why = asked.get("error_description") or asked["error"].replace("_", " ")
+            return page(f"{name} was not connected", why, status=400)
+        if not asked.get("code"):
+            return page(f"{name} was not connected", f"{name} did not finish the sign-in. Connect again.", status=400)
+        try:
+            account = direct.finish_sign_in(platform, asked["code"], asked.get("state") or "")
+        except (direct.DirectError, settings.SettingsError) as exc:
+            return page(f"{name} was not connected", str(exc), status=400)
+        return page(f"{name} is connected", f"Signed in as {account}. Close this tab and go back to TWISTCLIP.")
+
+    @app.get("/callback", include_in_schema=False)
+    def oauth_callback(request: Request):
+        from twistclip import settings
+        from twistclip.publish import postiz
+
+        page = _sign_in_page
         code = request.query_params.get("code")
         state = request.query_params.get("state") or ""
         error = request.query_params.get("error")

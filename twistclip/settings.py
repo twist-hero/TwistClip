@@ -111,6 +111,7 @@ def _data_dir() -> Path:
 #   secret  an API key, never sent back to the browser
 #   url     an API endpoint, https only
 #   model   a model name; blank means "choose automatically"
+#   token   a sign-in the app itself keeps, encrypted like a secret, never typed in or shown
 SAVED_SCHEMA: dict[str, tuple[str, str, str | None]] = {
     "groq_key": ("secret", "", "GROQ_API_KEY"),
     "groq_base": ("url", "https://api.groq.com/openai/v1", "GROQ_BASE_URL"),
@@ -122,6 +123,12 @@ SAVED_SCHEMA: dict[str, tuple[str, str, str | None]] = {
     "postiz_base": ("url", "https://api.postiz.com", "POSTIZ_BASE_URL"),
     "postiz_client_id": ("secret", "", "POSTIZ_CLIENT_ID"),
     "postiz_client_secret": ("secret", "", "POSTIZ_CLIENT_SECRET"),
+    "youtube_client_id": ("secret", "", None),
+    "youtube_client_secret": ("secret", "", None),
+    "youtube_account": ("token", "", None),
+    "tiktok_client_key": ("secret", "", None),
+    "tiktok_client_secret": ("secret", "", None),
+    "tiktok_account": ("token", "", None),
     "pollinations_key": ("secret", "", "POLLINATIONS_API_KEY"),
     "pollinations_base": ("url", "https://gen.pollinations.ai", "POLLINATIONS_BASE_URL"),
     "pollinations_model": ("model", "flux", "POLLINATIONS_MODEL"),
@@ -224,7 +231,7 @@ def _unprotect(value: str) -> str:
 
 
 def _is_secret(key: str) -> bool:
-    return SAVED_SCHEMA.get(key, ("", "", None))[0] == "secret"
+    return SAVED_SCHEMA.get(key, ("", "", None))[0] in {"secret", "token"}
 
 
 def _encrypt_doc(doc: dict[str, str]) -> dict[str, str]:
@@ -323,6 +330,7 @@ class SettingsError(ValueError):
 _URL = re.compile(r"^https?://", re.IGNORECASE)
 _MODEL = re.compile(r"^[\w.:/~-]{1,120}$")
 _SECRET = re.compile(r"^[\x21-\x7e]{8,300}$")
+_TOKEN = re.compile(r"^[\x20-\x7e]{2,6000}$")
 _HTTP_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -363,6 +371,10 @@ def validate_saved(key: str, value: str) -> str:
     clean = str(value or "").strip()
     if not clean:
         return ""
+    if kind == "token":
+        if not _TOKEN.match(clean):
+            raise SettingsError("The sign-in could not be saved. Connect again.")
+        return clean
     if len(clean) > 400:
         raise SettingsError("That value is too long.")
     if kind == "secret" and not _SECRET.match(clean):
@@ -387,7 +399,7 @@ def save_values(changes: dict[str, str]) -> dict[str, str]:
     for key, value in (changes or {}).items():
         if key not in SAVED_SCHEMA:
             continue
-        if SAVED_SCHEMA[key][0] == "secret" and not str(value or "").strip():
+        if _is_secret(key) and not str(value or "").strip():
             continue
         try:
             clean[key] = validate_saved(key, value)
@@ -435,7 +447,9 @@ def public_values() -> dict[str, dict[str, object]]:
     for key, (kind, _default, env_name) in SAVED_SCHEMA.items():
         value = configured(key)
         from_env = bool(value) and not is_saved(key) and bool(env_name and os.environ.get(env_name))
-        if kind == "secret":
+        if kind == "token":
+            out[key] = {"set": bool(value)}
+        elif kind == "secret":
             out[key] = {"set": bool(value), "mask": mask(value), "from_env": from_env, "env": env_name}
         else:
             out[key] = {"value": value, "from_env": from_env, "env": env_name}

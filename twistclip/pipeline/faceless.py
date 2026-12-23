@@ -1883,7 +1883,7 @@ def regenerate_scene_voice(
 
 
 # --------------------------------------------------------------------------- #
-# Scheduling (optional Postiz integration)
+# Scheduling (optional, needs a connected account)
 # --------------------------------------------------------------------------- #
 
 def schedule_video(spec: dict[str, Any], out_path: Path, cfg: Any) -> dict[str, Any]:
@@ -1899,34 +1899,36 @@ def schedule_video(spec: dict[str, Any], out_path: Path, cfg: Any) -> dict[str, 
     }
     if mode in ("now", "schedule") and integration_ids:
         try:
-            from twistclip.publish import postiz
+            from twistclip.publish import accounts
 
-            if not postiz.available():
-                raise RuntimeError("Postiz is not set up. Add a Postiz key in Settings.")
-            media = postiz.upload_file(out_path)
+            if not accounts.available():
+                raise RuntimeError("No account is connected. Open Social profiles and connect one.")
             date = None
             if mode == "schedule":
                 if not at:
                     raise RuntimeError("A schedule date is required.")
                 date = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(int(at) / 1000))
-            response = postiz.create_post(
-                integration_ids=[str(x) for x in integration_ids],
+            response = accounts.publish(
+                out_path,
+                account_ids=[str(x) for x in integration_ids],
                 content=f"{spec.get('name') or spec.get('topic')} #shorts #faceless",
-                media=media,
-                schedule_type=mode,
-                date=date,
                 title=str(spec.get("name") or spec.get("topic") or ""),
+                when=mode,
+                date=date,
             )
             info["posted"] = True
-            info["postiz"] = response if isinstance(response, dict) else {"result": response}
+            info["note"] = " ".join(d["note"] for d in response["direct"])
+            if "post" in response:
+                info["postiz"] = response["post"]
+                info["note"] = f"{info['note']} Posted through Postiz.".strip()
         except Exception as exc:  # noqa: BLE001 - a scheduling failure must not lose the video
             info["error"] = str(exc)
     elif mode == "schedule" and not integration_ids:
         info["note"] = (
-            "Saved locally. Connect a Postiz account on the Social profiles page to auto-post at the scheduled time."
+            "Saved locally. Connect an account on the Social profiles page to auto-post at the scheduled time."
         )
     elif mode == "now" and not integration_ids:
-        info["note"] = "Saved locally. Pick a connected Postiz account to publish automatically."
+        info["note"] = "Saved locally. Pick a connected account to publish automatically."
     return info
 
 

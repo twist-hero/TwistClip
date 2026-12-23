@@ -160,19 +160,19 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
   }
 
   function accounts(st) {
-    if (!st.postiz?.available) return `<p class="fv-note">Posting needs a Postiz key. Without it the video is saved here and you can post it yourself. <a href="#/settings/ai">Open AI setup</a></p>`;
+    if (!st.postiz?.available) return `<p class="fv-note">No account is connected yet. Without one the video is saved here and you can post it yourself. <a href="#/social">Connect YouTube or TikTok</a></p>`;
     if (st.integrationsLoading || (!st.integrationsLoaded && !st.integrationsError)) return `<p class="fv-note"><span class="spinner"></span>Looking for your accounts</p>`;
     if (st.integrationsError) return `<p class="fv-note bad">${esc(st.integrationsError)}</p>`;
-    if (!st.integrations?.length) return `<p class="fv-note">Postiz has no social accounts yet. Connect one in Postiz, then come back.</p>`;
+    if (!st.integrations?.length) return `<p class="fv-note">No accounts yet. <a href="#/social">Connect one</a>, then come back.</p>`;
     const on = st.spec.integration_ids || [];
     return `<h3>Post to</h3><div class="fv-list">${st.integrations.slice(0, 10).map((it) => `<button type="button" class="fv-pick" data-action="faceless-toggle-integration" data-value="${esc(it.id)}" aria-pressed="${on.includes(it.id)}"><b>${esc(it.name || it.id)}</b><span>${esc(it.type || "Social account")}</span></button>`).join("")}</div>
-      <p class="fv-note">Choose none to only save it here.</p>`;
+      <p class="fv-note">Choose none to only save it here.${st.integrations.some((i) => i.direct && i.type === "tiktok") ? " A TikTok video goes to your TikTok inbox as soon as it is made, and you press Post there." : ""}</p>`;
   }
 
   function finishStep(st) {
     const { spec } = st;
     const mode = spec.schedule_mode || "draft";
-    const modes = [["draft", "Save it here", "Watch it first, then download or post it"], ["now", "Post it when it is ready", "Goes out through Postiz by itself"], ["schedule", "Post it later", "Made now, posted at the time you choose"]];
+    const modes = [["draft", "Save it here", "Watch it first, then download or post it"], ["now", "Post it when it is ready", "Goes to your accounts by itself"], ["schedule", "Post it later", "Made now, posted at the time you choose"]];
     return `${head("Name it and finish", "Leave the name empty and TwistClip will make one from the topic.")}
       <label class="fv-field" for="fl-name"><h3>Name</h3>
         <input id="fl-name" type="text" maxlength="80" value="${esc(spec.name || "")}" placeholder="${esc((spec.topic || "").slice(0, 60) || "Made from the topic")}"></label>
@@ -293,8 +293,8 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
     const sched = result.schedule || {};
     const poster = result.poster_url || scenes[0]?.image_url || "";
     const fact = (name, value) => (value ? `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>` : "");
-    const where = sched.posted ? "Posted through Postiz."
-      : sched.error ? `Saved here. Postiz could not post it: ${sched.error}`
+    const where = sched.posted ? sched.note || "Posted."
+      : sched.error ? `Saved here, but not posted: ${sched.error}`
       : sched.note || (sched.mode === "schedule" && sched.at ? `Will be posted on ${new Date(sched.at).toLocaleString()}.` : "Saved on this computer.");
     return `<div class="fv-out">
       <video controls playsinline preload="metadata" ${poster ? `poster="${esc(poster)}"` : ""} src="${esc(v.url)}"></video>

@@ -16,8 +16,8 @@ const JOBS = [
     does: "Turns the voice in your video into words with the exact time of each one. Captions and clips are made from them.",
     without: "Without this, a video needs its own subtitle file (.srt or .vtt)." },
   { id: "postiz", key: "postiz_key", title: "Posts it for you", part: "posting", who: "Postiz", home: "https://app.postiz.com", starts: ["pos_"], sample: "Your Postiz key",
-    does: "Sends finished clips to TikTok, YouTube, Instagram and more, now or at a time you choose.",
-    without: "Without this, you download your clips and post them yourself.",
+    does: "Sends finished clips to Instagram, Facebook, X and more, now or at a time you choose.",
+    without: "YouTube and TikTok work without this: connect them on the Social accounts page.",
     more: [["postiz_base", "Address", "https://api.postiz.com", "Change this only if you run your own Postiz."], ["postiz_client_id", "Client ID", "pca_…", "Only for signing in with Postiz."],
       ["postiz_client_secret", "Client secret", "pcs_…", ""]] },
 ];
@@ -318,8 +318,8 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     let html;
     try {
       const found = await api("/postiz/integrations");
-      const items = found.items || [];
-      html = found.error ? `<p class="su-said bad">${esc(found.error)}</p>`
+      const items = (found.items || []).filter((i) => !i.direct);
+      html = found.error || found.warning ? `<p class="su-said bad">${esc(found.error || found.warning)}</p>`
         : items.length ? `<ul class="su-accounts">${items.map((i) => `<li><b>${esc(i.name || i.id)}</b><span>${esc(i.type || "Account")}</span></li>`).join("")}</ul>` : `<p>None yet. Add one in Postiz, then look again.</p>`;
     } catch (err) { html = `<p class="su-said bad">${esc(err.message)}</p>`; }
     if (turn === asked && box.isConnected) box.innerHTML = html;

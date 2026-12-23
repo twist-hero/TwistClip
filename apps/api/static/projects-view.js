@@ -286,31 +286,105 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
 
   // ---- posting ---------------------------------------------------------------
 
+  const DIRECT = {
+    youtube: {
+      name: "YouTube", id: "youtube_client_id", secret: "youtube_client_secret", idName: "Client ID", secretName: "Client secret",
+      says: "Videos go straight to your channel, now or at a time you choose. Free.",
+      steps: () => [
+        `Open <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noopener">Google's sign-in setup</a> with the Google account that owns your channel. Choose <b>Desktop app</b>, tick the terms and press Continue. Google shows the secret only once, so keep that page open.`,
+        `Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> in the same project and press Enable.`,
+        "Copy the Client ID and the Client secret into the boxes below.",
+      ],
+    },
+    tiktok: {
+      name: "TikTok", id: "tiktok_client_key", secret: "tiktok_client_secret", idName: "Client key", secretName: "Client secret",
+      says: "Videos go to your TikTok inbox. You add the text and press Post in the TikTok app, because TikTok does not let a personal app do that part. Up to 5 videos can wait there each day.",
+      steps: () => [
+        `Sign in at <a href="https://developers.tiktok.com/apps/" target="_blank" rel="noopener">TikTok for Developers</a> and create an app. Switch it to <b>Sandbox</b> and create a sandbox. No review is needed.`,
+        "Add the products <b>Login Kit</b> and <b>Content Posting API</b>.",
+        `In Login Kit choose <b>Desktop</b> and paste this address:<span class="so-copy"><code>http://127.0.0.1:*/callback/tiktok/</code><button type="button" class="fv-btn" data-action="copy-text" data-text="http://127.0.0.1:*/callback/tiktok/">${ic("copy", 16)}Copy</button></span>`,
+        "Under Sandbox settings add your own TikTok account as a target user, then press Apply changes. TikTok can take up to an hour to show it.",
+        "Copy the sandbox's Client key and Client secret into the boxes below.",
+      ],
+    },
+  };
+
+  function directCard(p, now) {
+    const d = DIRECT[p];
+    const box = `<ol class="so-steps">${d.steps().map((s) => `<li>${s}</li>`).join("")}</ol>
+      <div class="so-key"><input id="so-${p}-id" type="text" placeholder="${d.idName}" aria-label="${d.name} ${d.idName}" autocomplete="off" spellcheck="false">
+        <input id="so-${p}-secret" type="password" placeholder="${d.secretName}" aria-label="${d.name} ${d.secretName}" autocomplete="off" spellcheck="false">
+        <button type="button" class="${now.configured ? "fv-btn" : "fv-make"}" data-action="direct-save" data-platform="${p}">${ic("plug", 16)}Save and connect</button></div>`;
+    const pill = now.connected ? ["ok", "Connected"] : ["warn", now.configured ? "Ready to connect" : "Not connected"];
+    return `<div class="so-state"><h2>${d.name}</h2><span class="pill ${pill[0]}">${pill[1]}</span></div>
+      ${now.connected ? `<ul class="su-accounts"><li><b>${esc(now.name || d.name)}</b><span>${d.name}</span></li></ul>` : ""}
+      <p class="pg-lead">${d.says}</p>
+      ${now.configured ? `<div class="fv-acts">
+          <button type="button" class="${now.connected ? "fv-btn" : "fv-make"}" data-action="direct-connect" data-platform="${p}">${ic("plug", 16)}${now.connected ? "Connect again" : `Connect ${d.name}`}</button>
+          ${now.connected ? `<button type="button" class="fv-btn" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}</div>
+        <details class="fv-more"><summary>Change the ${d.idName} and secret</summary>${box}</details>` : box}`;
+  }
+
+  async function paintDirect(only) {
+    const got = await api("/direct/status");
+    Object.keys(DIRECT).filter((p) => !only || p === only).forEach((p) => {
+      const box = document.getElementById(`so-${p}`);
+      if (box) box.innerHTML = directCard(p, got[p] || {});
+    });
+    return got;
+  }
+
+  // Signing in happens in another tab, so ask until it is done.
+  const signInTurn = {};
+  async function waitForDirect(platform) {
+    const turn = signInTurn[platform] = (signInTurn[platform] || 0) + 1;
+    const before = (await api("/direct/status"))[platform] || {};
+    if (before.connected) return;
+    for (let i = 0; i < 200 && turn === signInTurn[platform] && location.hash.startsWith("#/social"); i++) {
+      await new Promise((done) => setTimeout(done, 2000));
+      const now = await api("/direct/status").catch(() => null);
+      if (now?.[platform]?.connected) { if (turn === signInTurn[platform]) await paintDirect(platform); return DIRECT[platform].name; }
+    }
+    return "";
+  }
+
+  async function saveDirect(platform) {
+    const d = DIRECT[platform];
+    const read = (what) => (document.getElementById(`so-${platform}-${what}`)?.value || "").trim();
+    const id = read("id"), secret = read("secret");
+    if (!id || !secret) throw new Error(`Paste both the ${d.idName} and the ${d.secretName}.`);
+    // A sign-in belongs to the codes it was made with.
+    await api(`/direct/${platform}/disconnect`, { method: "POST" });
+    await api("/settings/keys", { method: "POST", body: { [d.id]: id, [d.secret]: secret } });
+    await paintDirect(platform);
+  }
+
   async function renderSocial() {
-    const [set, link] = await Promise.all([api("/settings").catch(() => ({})), api("/postiz/status").catch(() => ({}))]);
+    const [set, link, direct] = await Promise.all([api("/settings").catch(() => ({})), api("/postiz/status").catch(() => ({})), api("/direct/status").catch(() => ({}))]);
     state.postizKeySet = Boolean(set.keys?.postiz_key?.set);
     state.postizTokenType = link.token_type || "none";
     // Signing in only works with a client ID from Postiz. Everyone else uses a key.
     const signIn = Boolean(link.oauth_configured);
     const keyBox = `<p class="pg-lead">In Postiz, open Settings, Developers, Public API. Copy the key and paste it here. Postiz needs an active plan for this.</p>
             <div class="so-key"><input id="postiz-key" type="password" placeholder="Your Postiz key" aria-label="Postiz key" autocomplete="off" spellcheck="false">
-            <button type="button" class="${signIn || state.postizKeySet ? "fv-btn" : "fv-make"}" data-action="postiz-save-key">Save key</button></div>`;
+            <button type="button" class="fv-btn" data-action="postiz-save-key">Save key</button></div>`;
     if (!location.hash.startsWith("#/social")) return;
     view().innerHTML = `
       <div class="pg" id="so">
         <h1>Post to social media</h1>
-        <p class="pg-lead">Postiz is the service that holds your TikTok, YouTube and other accounts. Connect it once, then post any finished video now or at a time you choose.</p>
+        <p class="pg-lead">Connect an account once, then post any finished video from here. Your sign-in stays on this computer.</p>
+        ${Object.keys(DIRECT).map((p) => `<section class="so-link" id="so-${p}">${directCard(p, direct[p] || {})}</section>`).join("")}
         <section class="so-link">
-          <div class="so-state"><h2>Your accounts</h2><span id="postiz-state" class="pill warn">Checking</span></div>
+          <div class="so-state"><h2>More accounts with Postiz</h2><span id="postiz-state" class="pill">Checking</span></div>
+          <p class="pg-lead">For Instagram, Facebook, X and others. Postiz is a separate paid service that holds those accounts for you.</p>
           <div id="social-accounts"></div>
-          ${signIn || state.postizKeySet ? "" : keyBox}
-          <div class="fv-acts">
-            ${signIn ? `<button type="button" class="${state.postizKeySet ? "fv-btn" : "fv-make"}" data-action="postiz-connect">${ic("plug", 16)}${state.postizKeySet ? "Connect again" : "Connect with Postiz"}</button>` : ""}
+          ${signIn || state.postizKeySet ? `<div class="fv-acts">
+            ${signIn ? `<button type="button" class="fv-btn" data-action="postiz-connect">${ic("plug", 16)}${state.postizKeySet ? "Connect again" : "Connect with Postiz"}</button>` : ""}
             <a class="fv-btn" href="https://app.postiz.com" target="_blank" rel="noopener">Add an account in Postiz</a>
             <button type="button" class="fv-btn" data-action="postiz-check">${ic("refresh", 16)}Check again</button>
-          </div>
-          ${signIn || state.postizKeySet ? `<details class="fv-more"><summary>${state.postizKeySet ? "Change the Postiz key" : "Use a Postiz key instead"}</summary>
-            ${keyBox}</details>` : ""}
+          </div>` : ""}
+          <details class="fv-more"><summary>${state.postizKeySet ? "Change the Postiz key" : "Use a Postiz key"}</summary>
+            ${keyBox}</details>
         </section>
         <section><h2>Ready to post</h2><div id="social-clips"></div></section>
       </div>`;
@@ -325,17 +399,17 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
       if (p) { p.className = `pill ${kind}`; p.textContent = pill; }
       box.innerHTML = html;
     };
-    if (!state.postizKeySet) { say("warn", "Not connected", `<p class="pg-lead">Postiz is not connected yet.</p>`); return; }
+    if (!state.postizKeySet) { say("", "Optional", ""); return; }
     say("warn", "Checking", "");
     try {
       const data = await api("/postiz/integrations");
-      if (data.error) throw new Error(data.error);
-      const items = Array.isArray(data) ? data : data.items || [];
+      if (data.error || data.warning) throw new Error(data.error || data.warning);
+      const items = (data.items || []).filter((i) => !i.direct);
       say("ok", "Connected", items.length
         ? `<ul class="su-accounts">${items.map((i) => `<li><b>${esc(i.name || i.id)}</b><span>${esc(i.type || "Account")}</span></li>`).join("")}</ul>`
         : `<p class="pg-lead">Postiz is connected, but it has no accounts yet. Add one in Postiz, then press Check again.</p>`);
     } catch (err) { say("bad", "Needs attention", `<p class="su-said bad">${ic("close", 16)}<span>${esc(err.message)}</span></p>`); }
   }
 
-  return { renderList, renderProject, renderLibrary, renderSocial, loadAccounts, updateBulk };
+  return { renderList, renderProject, renderLibrary, renderSocial, loadAccounts, paintDirect, saveDirect, waitForDirect, updateBulk };
 }

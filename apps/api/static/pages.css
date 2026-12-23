@@ -561,6 +561,12 @@ span.fv-play{background:none}
 .so-link .fv-acts{margin-top:18px}
 .so-key{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .so-key input{flex:1 1 220px;height:46px;margin:0;border:0;border-radius:12px;padding:0 14px;background:#08090A;color:#fff;outline:none;box-shadow:inset 0 0 0 1px var(--line2);max-width:420px}
+.so-steps{margin:14px 0 0;padding-left:22px;color:var(--muted);line-height:1.6}
+.so-steps li{margin-bottom:10px;padding-left:4px}
+.so-steps a,.so-steps b{color:var(--fg)}
+.so-steps a{text-decoration:underline;text-underline-offset:3px}
+.so-copy{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+.so-copy code{padding:10px 12px;border-radius:10px;background:#08090A;color:var(--fg);overflow-wrap:anywhere}
 .so-key input:focus{box-shadow:inset 0 0 0 2px #fff}
 @media (max-width:760px){
   .pj-find{flex-direction:column;align-items:stretch}
