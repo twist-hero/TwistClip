@@ -504,10 +504,11 @@ def _patched_kit(kit: BrandKit, patch: BrandPatch, *, clearable: set[str]) -> Br
 
 @router.post('/look')
 def options_look(request: Request, body: LookRequest) -> dict[str, Any]:
-    '''How captions, headline and logo will sit on a video made with these choices.
+    '''How captions and logo will sit on a video made with these choices.
 
-    Sample words go through the same compiler as an export, so the picture on the
-    Make clips screen and the finished file cannot disagree. Nothing is stored.
+    Sample words go through the same compiler as an export, so they look the same
+    in the finished file. The headline is left out: its words are only known once
+    the clip is made. Nothing is stored.
     '''
 
     ws = workspace_id(request)
@@ -529,11 +530,7 @@ def options_look(request: Request, body: LookRequest) -> dict[str, Any]:
         return {'look': _look_view(plan) if plan else None, 'logo': None}
     source = source.model_copy(update={'duration_ms': max(source.duration_ms, 3300)})
     project = Project(workspace_id=ws, options=body.options)
-    # Without the AI, a headline is one of the clip's own sentences, and an export
-    # leaves it out while the captions already print those words.
-    ai_writes = body.options.scorer != 'heuristic' and bool(settings.get().llm_api_key)
-    headline = body.mode != 'split' and (ai_writes or not body.options.captions)
-    clip = Clip(project_id=project.id, idx=0, start_ms=0, end_ms=3300, headline='Your headline here' if headline else '')
+    clip = Clip(project_id=project.id, idx=0, start_ms=0, end_ms=3300, headline='')
     mark = branding.watermark_text(brand, plan_watermark=for_plan(_plan(request)).watermark)
     plan = render.compile_for(clip=clip, source=source, transcript=Transcript(words=words), project=project, brand=brand, state=runner.clip_state(project), watermark_text=mark)
     return {'look': _look_view(plan.captions) if plan.captions else None, 'logo': _logo_view(plan)}

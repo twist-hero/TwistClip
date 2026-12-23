@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import app
 from conftest import needs_ffmpeg
+from twistclip import settings
 from twistclip.domain.models import BrandKit, ProjectOptions, Segment, Transcript, Word
 from twistclip.media import captions as cap
 from twistclip.pipeline import ingest, score
@@ -85,15 +86,17 @@ def test_look_has_the_shape_of_the_export(ratio, shape):
     assert look["play_w"] / look["play_h"] == pytest.approx(shape, rel=0.01)
 
 
-def test_look_shows_a_headline_only_when_the_export_will():
+def test_look_never_shows_a_made_up_headline(monkeypatch):
     def styles(**options):
         look = client.post("/api/v1/look", json={"options": options, "mode": "clips"}).json()["look"]
         return {cue["style"] for cue in look["cues"]} if look else set()
 
     with TestClient(app, headers=HEADERS) as client:
-        # No AI key in the tests: the headline would repeat the captions.
-        assert "headline" not in styles()
-        assert "headline" in styles(captions=False)
+        for key in ("", "test-key"):
+            monkeypatch.setattr(settings.get(), "llm_api_key", key)
+            assert "base" in styles()
+            assert "headline" not in styles()
+            assert "headline" not in styles(captions=False)
 
 
 def test_look_follows_the_mode_and_the_caption_switch():
@@ -104,7 +107,7 @@ def test_look_follows_the_mode_and_the_caption_switch():
     with TestClient(app, headers=HEADERS) as client:
         assert "headline" not in styles(mode="split")
         assert "headline" not in styles(mode="shorten")
-        assert styles(mode="clips", options={"captions": False}) == {"headline"}
+        assert styles(mode="clips", options={"captions": False}) == set()
         assert client.post("/api/v1/look", json={"mode": "other"}).status_code == 400
 
 
