@@ -356,6 +356,9 @@ const PATHS = {
 
   gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/>',
 
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  pencil: '<path d="m4 20 1-4L16 5l3 3L8 19z"/><path d="m14 7 3 3"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.5"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
@@ -669,7 +672,7 @@ const projects = createProjects({
 
   state, view, api, API, esc, mmss, ago, mb, ic, projectError,
 
-  card: home.card, quietImages: home.quietImages,
+  quietImages: home.quietImages, confirmAction, toast,
 
   uploadMany: runBatchUpload, reload: refreshProjects,
 

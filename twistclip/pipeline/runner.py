@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import tempfile
 import time
 import threading
@@ -1026,6 +1027,16 @@ class JobRunner:
         finally:
             stop_heartbeat.set()
             hb_thread.join(timeout=0.5)
+            self._clear_if_deleted(job)
+
+    @staticmethod
+    def _clear_if_deleted(job: Job) -> None:
+        """A project deleted while it was being worked on takes its half-made files with it."""
+        try:
+            if job.project_id and repo.get_project_any(job.project_id) is None:
+                shutil.rmtree(settings.get().renders_dir / job.project_id, ignore_errors=True)
+        except Exception:  # noqa: BLE001 - tidying must never stop the worker
+            log.debug("could not tidy up after job %s", job.id, exc_info=True)
 
 
 _runner: JobRunner | None = None

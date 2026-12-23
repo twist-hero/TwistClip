@@ -7,11 +7,11 @@ const running = (p) => (p.jobs || []).find((j) => j.status === "queued" || j.sta
 const present = (clip) => (clip.renders || []).find((r) => r.present);
 
 const GROUPS = [
-  ["all", "All", () => true],
-  ["progress", "Working", (p) => Boolean(running(p))],
-  ["ready", "Ready to export", (p) => !running(p) && !p.error && p.counts?.clips && !p.counts?.rendered],
-  ["exported", "Exported", (p) => !running(p) && !p.error && p.counts?.rendered],
-  ["failed", "Stopped", (p) => !running(p) && p.error],
+  ["all", "All", () => true, "list"],
+  ["progress", "Working", (p) => Boolean(running(p)), "refresh"],
+  ["ready", "Ready to export", (p) => !running(p) && !p.error && p.counts?.clips && !p.counts?.rendered, "scissors"],
+  ["exported", "Exported", (p) => !running(p) && !p.error && p.counts?.rendered, "check"],
+  ["failed", "Stopped", (p) => !running(p) && p.error, "alert"],
 ];
 const SORTS = [
   ["newest", "Last changed", (a, b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0)],
@@ -19,26 +19,137 @@ const SORTS = [
   ["title", "Name", (a, b) => String(a.title || "").localeCompare(String(b.title || ""))],
 ];
 
-export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, card, quietImages, uploadMany, reload, projectError }) {
-  const list = { q: "", group: "all", sort: "newest" };
+export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, quietImages, uploadMany, reload, projectError, confirmAction, toast }) {
+  const list = { q: "", group: "all", sort: "newest", naming: null };
+  const gone = new Set();  // deleted here; a slower answer from the server must not bring one back
+  const leaving = new Set();  // being deleted right now
   let timer = null;
 
   // ---- every project ---------------------------------------------------------
 
+  const kept = () => state.projects.filter((p) => !gone.has(p.id));
+
+  function status(p) {
+    const job = running(p);
+    if (job) return ["busy", "refresh", job.status === "queued" ? "Waiting" : `Working, ${Math.round((job.progress || 0) * 100)}%`];
+    if (p.error) return ["bad", "alert", "Stopped"];
+    if (p.counts?.rendered) return ["done", "check", "Exported"];
+    if (p.counts?.clips) return ["ready", "scissors", "Ready to export"];
+    if (p.auto_edit) return ["done", "wand", "Cleaned up"];
+    return ["", "folder", "No clips yet"];
+  }
+
+  function projectCard(p) {
+    const id = esc(p.id);
+    const name = esc(p.title || p.id);
+    const job = running(p);
+    const [kind, icon, words] = status(p);
+    const clips = p.counts?.clips || 0;
+    const made = p.counts?.rendered || 0;
+    return `<article class="pc${leaving.has(p.id) ? " leaving" : ""}" data-card="${id}">
+      <a class="pc-pic" href="#/project/${id}" tabindex="-1" aria-hidden="true">
+        ${ic("play", 26)}<img src="${API}/projects/${id}/frames/2" alt="" loading="lazy" data-frame>
+        <span class="pc-state ${kind}">${ic(icon, 15)}${words}</span>
+        ${p.source?.duration_ms ? `<i>${mmss(p.source.duration_ms)}</i>` : ""}
+        ${job ? `<span class="hm-bar"><span style="width:${(job.progress || 0) * 100}%"></span></span>` : ""}
+      </a>
+      <div class="pc-body">
+        ${list.naming === p.id ? `<form class="pc-name" data-name="${id}">
+          <input value="${name}" maxlength="200" aria-label="Project name" autocomplete="off">
+          <button type="submit" aria-label="Save the name" title="Save">${ic("check", 19)}</button>
+          <button type="button" data-pc="keep" data-id="${id}" aria-label="Keep the old name" title="Cancel">${ic("close", 19)}</button>
+        </form>` : `<div class="pc-top"><a class="pc-title" href="#/project/${id}">${name}<span class="sr">, ${words}</span></a>
+          <span class="pc-acts">
+            <button type="button" data-pc="rename" data-id="${id}" aria-label="Rename ${name}" title="Rename">${ic("pencil", 18)}</button>
+            <button type="button" class="del" data-pc="delete" data-id="${id}" aria-label="Delete ${name}" title="Delete">${ic("trash", 18)}</button>
+          </span></div>`}
+        <ul class="pc-facts">
+          <li>${ic("scissors", 15)}${plural(clips, "clip")}</li>
+          ${made ? `<li>${ic("download", 15)}${made} exported</li>` : ""}
+          <li>${ic("clock", 15)}<time>${esc(ago(p.updated_at || p.created_at))}</time></li>
+        </ul>
+      </div>
+    </article>`;
+  }
+
+  async function removeProject(id) {
+    const p = kept().find((x) => x.id === id);
+    if (!p || leaving.has(id)) return;
+    const message = `${running(p) ? "It is still being worked on, and deleting it stops that. " : ""}Its clips and finished videos are deleted too. This cannot be undone.`;
+    const sure = await confirmAction(message, { title: `Delete ${p.title || "this project"}?` });
+    const button = () => document.querySelector(`#plist [data-pc="delete"][data-id="${CSS.escape(id)}"]`);
+    if (!sure) { button()?.focus(); return; }
+    const cards = [...document.querySelectorAll("#plist [data-card]")].map((el) => el.dataset.card);
+    const at = cards.indexOf(id);
+    const next = cards[at + 1] || cards[at - 1];
+    if (leaving.has(id)) return;
+    leaving.add(id);
+    button()?.closest("[data-card]")?.classList.add("leaving");
+    try {
+      await api(`/projects/${id}`, { method: "DELETE" });
+    } catch (err) {
+      toast(err, true);
+      await reload();
+      leaving.delete(id);
+      paintList();
+      return;
+    }
+    leaving.delete(id);
+    gone.add(id);
+    state.projects = kept();
+    toast(`Deleted ${p.title || "the project"}.`);
+    if (!document.getElementById("pj-list")) return;
+    if (!state.projects.length) renderList(); else paintList();
+    (document.querySelector(`#plist [data-card="${CSS.escape(next || "")}"] .pc-title`) || document.querySelector("#plist .pc-title, #pj-list .fv-make"))?.focus();
+  }
+
+  async function saveName(form) {
+    const id = form.dataset.name;
+    const p = state.projects.find((x) => x.id === id);
+    const title = form.querySelector("input").value.trim();
+    if (p && title && title !== p.title) {
+      try {
+        await api(`/projects/${id}`, { method: "PATCH", body: { title } });
+        p.title = title;
+      } catch (err) { toast(err, true); return; }
+    }
+    stopNaming(id);
+  }
+
+  function stopNaming(id) {
+    list.naming = null;
+    paintList();
+    document.querySelector(`#plist [data-pc="rename"][data-id="${CSS.escape(id)}"]`)?.focus();
+  }
+
+  function totals() {
+    const all = kept();
+    const sum = (key) => all.reduce((n, p) => n + (p.counts?.[key] || 0), 0);
+    return `<li>${ic("folder", 17)}${plural(all.length, "project")}</li><li>${ic("scissors", 17)}${plural(sum("clips"), "clip")}</li><li>${ic("download", 17)}${sum("rendered")} exported</li>`;
+  }
+
   function renderList() {
     state.project = null;
+    list.naming = null;
     clearTimeout(timer);
+    const any = kept().length > 0;
     view().innerHTML = `
       <div class="pg" id="pj-list">
-        <h1>Your projects</h1>
-        ${state.projects.length ? `
+        <div class="pj-head"><div><h1>Your projects</h1>
+          ${any ? `<ul class="pc-facts pj-sum" id="pj-sum"></ul>` : ""}</div>
+          ${any ? `<a class="fv-make" href="#/home">${ic("plus", 18)}New project</a>` : ""}</div>
+        ${any ? `
         <div class="pj-find">
           <label class="pg-search">${ic("search", 18)}<span class="sr">Search projects</span><input id="pq" type="search" placeholder="Search by name" value="${esc(list.q)}"></label>
           <label class="pj-sort"><span>Sort by</span><select id="ps">${SORTS.map(([id, name]) => `<option value="${id}" ${id === list.sort ? "selected" : ""}>${name}</option>`).join("")}</select></label>
         </div>
+        <p class="sr" id="pj-said" role="status"></p>
         <div class="hm-modes pj-groups" role="group" aria-label="Which projects" id="pj-groups"></div>
-        <div id="plist" aria-live="polite"></div>` : `<p class="pg-lead">Nothing here yet. Add a video on Home, or add several at once below.</p>`}
+        <div id="plist"></div>` : `<div class="pg-empty pj-none">${ic("folder", 40)}<h2>Nothing here yet</h2>
+          <p>Add a video on Home, or add several at once below. Each one becomes a project you can come back to.</p>
+          <a class="fv-make" href="#/home">${ic("plus", 18)}New project</a></div>`}
         <section class="pj-batch" id="pj-batch">
+          <span class="pj-mark">${ic("upload", 24)}</span>
           <div><h2>Add several videos at once</h2>
             <p>Each one becomes its own project, with the standard settings: tall clips with captions.</p>
             <p id="batchStatus" role="status"></p>
@@ -46,14 +157,33 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
           <div class="fv-acts">
             <label class="fv-btn" for="batchFiles">${ic("folder", 16)}<span id="batchFileCount">Choose files</span></label>
             <input id="batchFiles" type="file" multiple accept="video/*,audio/*" class="sr">
-            <button type="button" class="fv-make" id="batchBtn" disabled>Upload and make clips</button>
+            <button type="button" class="fv-make" id="batchBtn" disabled>${ic("scissors", 17)}Upload and make clips</button>
           </div>
         </section>
       </div>`;
     const root = document.getElementById("pj-list");
     document.getElementById("pq")?.addEventListener("input", (e) => { list.q = e.target.value; paintList(); });
     document.getElementById("ps")?.addEventListener("change", (e) => { list.sort = e.target.value; paintList(); });
+    root.addEventListener("submit", (e) => {
+      const form = e.target.closest("[data-name]");
+      if (!form) return;
+      e.preventDefault();
+      saveName(form);
+    });
+    root.addEventListener("keydown", (e) => {
+      const form = e.target.closest("[data-name]");
+      if (form && e.key === "Escape") { e.preventDefault(); stopNaming(form.dataset.name); }
+    });
     root.addEventListener("click", (e) => {
+      const act = e.target.closest("[data-pc]");
+      if (act?.dataset.pc === "delete") { removeProject(act.dataset.id); return; }
+      if (act?.dataset.pc === "keep") { stopNaming(act.dataset.id); return; }
+      if (act?.dataset.pc === "rename") {
+        list.naming = act.dataset.id;
+        paintList();
+        root.querySelector("[data-name] input")?.select();
+        return;
+      }
       const b = e.target.closest("[data-group]");
       if (!b) return;
       list.group = b.dataset.group;
@@ -68,22 +198,36 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
   function paintList() {
     const box = document.getElementById("plist");
     if (!box) return;
-    const found = state.projects.filter((p) => (p.title || "").toLowerCase().includes(list.q.trim().toLowerCase()));
-    const groups = GROUPS.map(([id, name, test]) => [id, name, found.filter(test)]).filter(([id, , items]) => id === "all" || items.length);
+    const found = kept().filter((p) => (p.title || "").toLowerCase().includes(list.q.trim().toLowerCase()));
+    const groups = GROUPS.map(([id, name, test, icon]) => [id, name, found.filter(test), icon]).filter(([id, , items]) => id === "all" || items.length);
     if (!groups.some(([id]) => id === list.group)) list.group = "all";
-    document.getElementById("pj-groups").innerHTML = groups.map(([id, name, items]) => `<button type="button" data-group="${id}" aria-pressed="${id === list.group}">${name} <span>${items.length}</span></button>`).join("");
+    document.getElementById("pj-groups").innerHTML = groups.map(([id, name, items, icon]) => `<button type="button" data-group="${id}" aria-pressed="${id === list.group}">${ic(icon, 16)}${name} <span>${items.length}</span></button>`).join("");
     const items = [...groups.find(([id]) => id === list.group)[2]].sort(SORTS.find(([id]) => id === list.sort)[2]);
-    box.innerHTML = items.length ? `<div class="hm-grid">${items.map(card).join("")}</div>` : `<p class="pg-lead">No project has “${esc(list.q)}” in its name.</p>`;
+    document.getElementById("pj-sum").innerHTML = totals();
+    const said = document.getElementById("pj-said");
+    const words = `${plural(items.length, "project")} shown`;
+    if (said.textContent !== words) said.textContent = words;
+    box.innerHTML = items.length ? `<div class="pc-grid">${items.map(projectCard).join("")}</div>` : `<p class="pg-lead">No project has “${esc(list.q)}” in its name.</p>`;
     quietImages(box);
   }
 
+  // The page redraws while something is being made; whoever is on a button stays on it.
+  function repaintQuietly() {
+    const on = document.activeElement?.closest?.("#pj-list a, #pj-list button");
+    const card = on?.closest("[data-card]")?.dataset.card;
+    const spot = on?.dataset.group ? `[data-group="${on.dataset.group}"]`
+      : card ? `[data-card="${CSS.escape(card)}"] ${on.dataset.pc ? `[data-pc="${on.dataset.pc}"]` : ".pc-title"}` : "";
+    paintList();
+    if (spot) document.querySelector(`#pj-list ${spot}`)?.focus({ preventScroll: true });
+  }
+
   function follow() {
-    if (!state.projects.some(running)) return;
+    if (!kept().some(running)) return;
     timer = setTimeout(async () => {
       if (!document.getElementById("pj-list")) return;
       await reload();
       if (!document.getElementById("pj-list")) return;
-      paintList();
+      if (!list.naming) repaintQuietly();
       follow();
     }, 3000);
   }

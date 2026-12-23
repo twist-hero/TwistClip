@@ -10,6 +10,7 @@ Conventions enforced here, not in the client:
 
 from __future__ import annotations
 import asyncio
+import contextlib
 import json
 import os
 import platform
@@ -215,10 +216,20 @@ def auto_edit_file(request: Request, project_id: str) -> FileResponse:
 @router.delete('/projects/{project_id}')
 def delete_project(request: Request, project_id: str) -> dict[str, Any]:
     project = _require_project(request, project_id)
-    for clip in repo.list_clips(project.id):
-        for render in repo.list_renders(clip.id):
-            Path(render.path).unlink(missing_ok=True)
+    finished = [render.path for clip in repo.list_clips(project.id) for render in repo.list_renders(clip.id)]
+    # A worker gives up at its next step once its job is no longer running.
+    db.execute(
+        "UPDATE jobs SET status = 'cancelled', message = 'The project was deleted', finished_at = ? "
+        "WHERE project_id = ? AND status IN ('queued', 'running')",
+        (db.now_ms(), project.id),
+    )
+    # The row goes before the files: Windows refuses to delete a video that is
+    # open somewhere, and that must not leave the project half deleted.
     db.execute('DELETE FROM projects WHERE id = ?', (project.id,))
+    for path in finished:
+        with contextlib.suppress(OSError):
+            Path(path).unlink(missing_ok=True)
+    shutil.rmtree(settings.get().renders_dir / project.id, ignore_errors=True)
     return {'deleted': project.id}
 
 @router.post('/projects/{project_id}/analyse')

@@ -491,9 +491,42 @@ span.fv-play{background:none}
 .pj-sort select{height:52px;border:0;border-radius:12px;padding:0 14px;background:#141517;color:var(--fg);font-weight:600;cursor:pointer}
 .pj-groups{margin:22px 0 22px}
 .pj-groups span{color:var(--muted);font-weight:500}
-.pg .pj-batch{display:flex;justify-content:space-between;align-items:center;gap:24px 40px;flex-wrap:wrap;margin-top:60px;padding:26px 28px;border-radius:20px;background:#141517}
+#pj-list{position:relative}
+.pj-groups button{display:inline-flex;align-items:center;gap:8px}
+.pj-head .fv-make .ic,.pj-none .fv-make .ic{stroke-width:2.4}
+.pc-facts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--muted);font-size:14px;line-height:20px}
+.pc-facts li{display:inline-flex;align-items:center;gap:6px}
+.pj-sum{margin-top:14px;gap:4px 22px;font-size:15px;color:var(--body)}
+.pj-sum .ic{color:var(--muted)}
+.pc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:20px}
+.pc{position:relative;min-width:0;display:flex;flex-direction:column;border-radius:18px;overflow:hidden;background:#141517;transition:background .2s,opacity .2s}
+.pc:hover,.pc:focus-within{background:#1B1C1F}
+.pc.leaving{opacity:.35;pointer-events:none}
+.pc-pic{position:relative;display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;background:#202226;color:#54565B}
+.pc-pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .35s}
+.pc:hover .pc-pic img{transform:scale(1.03)}
+.pc-pic>i{position:absolute;right:10px;bottom:10px;padding:1px 7px;border-radius:5px;background:rgba(0,0,0,.72);color:#fff;font-style:normal;font-size:13px;font-variant-numeric:tabular-nums}
+.pc-state{position:absolute;left:10px;top:10px;display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 8px;border-radius:8px;background:rgba(8,9,10,.84);color:#fff;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.pc-state.done .ic{color:var(--teal)}
+.pc-state.bad .ic{color:var(--red)}
+.pc-state.busy .ic{color:var(--amber);animation:pc-turn 1.6s linear infinite}
+@keyframes pc-turn{to{transform:rotate(360deg)}}
+.pc-body{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:10px;padding:14px 10px 16px 16px}
+.pc-top{display:flex;align-items:flex-start;gap:8px}
+.pc-title{flex:1;min-width:0;padding-top:7px;color:var(--fg);font-size:16px;line-height:22px;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.pc-title:hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
+.pc-acts{flex:none;display:flex}
+.pc-acts button,.pc-name button{flex:none;width:36px;height:36px;display:grid;place-items:center;border-radius:10px;color:var(--body)}
+.pc-acts button:hover,.pc-name button:hover{background:rgba(255,255,255,.1);color:#fff}
+.pc-acts .del:hover{background:rgba(255,107,91,.16);color:var(--red)}
+.pc-name{display:flex;align-items:center;gap:2px;min-height:36px}
+.pc-name input{flex:1;min-width:0;height:36px;margin-left:-8px;border:0;border-radius:8px;padding:0 8px;background:#08090A;color:#fff;font-size:16px;font-weight:600;outline:none;box-shadow:inset 0 0 0 2px #fff}
+.pj-mark{flex:none;width:52px;height:52px;display:grid;place-items:center;border-radius:14px;background:rgba(255,255,255,.08);color:#fff}
+.pj-none>.ic{color:var(--muted);margin-bottom:12px}
+@media (pointer:coarse){.pc-acts button,.pc-name button{width:44px;height:44px}.pc-title{padding-top:11px}}
+.pg .pj-batch{display:flex;justify-content:space-between;align-items:center;gap:20px 24px;flex-wrap:wrap;margin-top:60px;padding:26px 28px;border-radius:20px;background:#141517}
 .pj-batch.over{box-shadow:inset 0 0 0 2px #fff}
-.pj-batch>div:first-child{flex:1 1 320px;min-width:0}
+.pj-batch>.pj-mark+div{flex:1 1 320px;min-width:0}
 .pj-batch p{margin:4px 0 0;overflow-wrap:anywhere}
 .pj-batch #batchStatus{color:var(--fg)}
 .pj-batch label.fv-btn{cursor:pointer}
@@ -613,6 +646,7 @@ span.fv-play{background:none}
 .so-key input:focus{box-shadow:inset 0 0 0 2px #fff}
 @media (max-width:760px){
   .pj-find{flex-direction:column;align-items:stretch}
+  .pj-find .pg-search{flex:none}
   .pj-head{flex-direction:column;align-items:stretch}
   .pg .pj-batch{padding:22px 18px}
   .so-list{grid-template-columns:minmax(0,1fr)}
