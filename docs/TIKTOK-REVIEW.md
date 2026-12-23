@@ -56,8 +56,10 @@ TikTok's rules: [app review](https://developers.tiktok.com/docs/en/app-review-gu
 
 Up to 5 files of 50 MB each. Film the TwistClip window with the Sandbox app, in one go:
 
-1. Open Social accounts and show **Connect again** or **Allow posting to my profile**. Sign in and allow it.
-2. Show the account name on the page.
+1. Open Social accounts and press **Connect TikTok**. Sign in and allow it, then show the account name on
+   the page. Film this one-press way, because it is what everyone will use. It needs the Sandbox codes on
+   the website first, see [TIKTOK-SIGN-IN.md](TIKTOK-SIGN-IN.md).
+2. Press **Allow posting to my profile** and allow it.
 3. Press **Post** under a finished clip and choose the TikTok account.
 4. Choose **Straight to my profile**. Show the nickname, the preview, and that nothing is chosen yet.
 5. Open "Promotes a brand, product or service" to show both choices, then turn it off again.

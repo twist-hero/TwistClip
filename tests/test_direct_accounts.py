@@ -103,7 +103,7 @@ def platform(monkeypatch):
                 return self.answer(200, p.site)
             if path == "/site_token":
                 p.refresh += 1
-                doc = {"access_token": f"tt-access-{p.refresh}", "refresh_token": f"tt-refresh-{p.refresh}", "expires_in": 7200, "scope": direct.SCOPES["tiktok"]}
+                doc = {"access_token": f"tt-access-{p.refresh}", "refresh_token": f"tt-refresh-{p.refresh}", "expires_in": 7200, "scope": p.scope if p.scope is not None else direct.SCOPES["tiktok"]}
                 return self.answer(200, doc)
             if path == "/tt_user":
                 return self.answer(200, {"data": {"user": {"display_name": "meclips"}}, "error": {"code": "ok"}})
@@ -378,9 +378,7 @@ def test_an_unticked_profile_box_keeps_the_old_sign_in(platform):
     assert direct.connected("tiktok") and not direct.can_post_to_profile("tiktok")
 
 
-def test_the_profile_needs_the_persons_own_app(platform):
-    with pytest.raises(direct.DirectError):
-        direct.authorize_url("tiktok", 8080, own=False, profile=True)
+def test_only_tiktok_has_a_profile_step(platform):
     _codes("youtube")
     with pytest.raises(direct.DirectError):
         direct.authorize_url("youtube", 8080, profile=True)
@@ -496,6 +494,34 @@ def test_one_press_renews_and_ends_through_the_site(platform):
     direct.disconnect("tiktok")
     assert json.loads(platform.of("/site_revoke")[0][3]) == {"token": "tt-access-3"}
     assert not platform.of("/tt_revoke") and not direct.connected("tiktok")
+
+
+def test_one_press_can_post_to_the_profile_too(platform, video, client):
+    query, _ = _one_press()
+    assert "video.publish" not in query["scope"] and not direct.can_post_to_profile("tiktok")
+    url = client.post("/api/v1/direct/tiktok/connect?one_press=true&profile=true").json()["url"]
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+    assert query["client_key"] == "twistclip-key" and "video.publish" in query["scope"]
+    # A box left unticked keeps the sign-in they had, and does not talk about an app they never made.
+    with pytest.raises(direct.DirectError) as err:
+        direct.finish_sign_in("tiktok", "the-code", query["state"])
+    assert "your profile. Try again" in str(err.value) and "your TikTok app" not in str(err.value)
+    assert direct.connected("tiktok") and not direct.can_post_to_profile("tiktok")
+    platform.scope = "user.info.basic,video.upload,video.publish"
+    url = client.post("/api/v1/direct/tiktok/connect?one_press=true&profile=true").json()["url"]
+    direct.finish_sign_in("tiktok", "the-code", dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))["state"])
+    now = direct.status(8080)["tiktok"]
+    assert now["profile"] and now["one_press"] and not now["configured"]
+    direct._ACCESS.clear()  # a renewed sign-in still knows both
+    platform.tiktok_state = "PUBLISH_COMPLETE"
+    assert "Only you can see it" in direct.post("tiktok", video, chosen=PROFILE)["note"]
+    assert direct.status(8080)["tiktok"]["profile"] and platform.video == video.read_bytes()
+    assert not platform.of("/tt_token") and not platform.of("/tt_inbox")
+    code = "unaudited_client_can_only_post_to_private_accounts"
+    platform.fail["/tt_direct"] = [(403, {"error": {"code": code, "message": "x"}})]
+    with pytest.raises(direct.DirectError) as err:
+        direct.post("tiktok", video, chosen=PROFILE)
+    assert "not approved TwistClip" in str(err.value)
 
 
 def test_a_site_that_is_down_does_not_end_the_sign_in(platform, video):

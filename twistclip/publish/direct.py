@@ -238,8 +238,8 @@ def authorize_url(platform: str, port: int | str, *, own: bool = True, profile: 
     ``profile`` also asks TikTok to let videos go straight to the person's profile.
     """
     _check(platform)
-    if profile and (platform != "tiktok" or not own):
-        raise DirectError("Posting straight to the profile needs your own TikTok app. Follow the steps on the Social accounts page.")
+    if profile and platform != "tiktok":
+        raise DirectError("Only TikTok asks for this.")
     if own and not configured(platform):
         raise DirectError(f"Save the two {NAMES[platform]} codes first.")
     if not own and platform != "tiktok":
@@ -296,7 +296,8 @@ def finish_sign_in(platform: str, code: str, state: str) -> str:
         raise DirectError(f"{NAMES[platform]} did not allow uploads. Connect again and leave every box ticked.")
     profile = platform == "tiktok" and TT_PROFILE in granted
     if started["profile"] and not profile:
-        raise DirectError("TikTok did not allow posting to your profile. Turn on Direct Post in your TikTok app, then try again and leave every box ticked.")
+        first = "Turn on Direct Post in your TikTok app, then try" if own else "Try"
+        raise DirectError(f"TikTok did not allow posting to your profile. {first} again and leave every box ticked.")
     if not doc.get("access_token") or not doc.get("refresh_token"):
         raise DirectError(f"{NAMES[platform]} did not finish the sign-in. Connect again.")
     name = _account_name(platform, doc["access_token"])
@@ -583,6 +584,14 @@ _TIKTOK_SAYS = {
     "reached_active_user_cap": "Your TikTok app reached its limit of people posting today. Try again tomorrow.",
     "access_token_invalid": "The TikTok sign-in has ended. Open Social profiles and connect again.",
 }
+# The same, for someone who connected with TwistClip's own app and has none to look after.
+_TIKTOK_SAYS_SITE = _TIKTOK_SAYS | {
+    "unaudited_client_can_only_post_to_private_accounts": (
+        "TikTok has not approved TwistClip for this yet, so it only posts to a private account, for you alone. "
+        "Set your TikTok account to private and choose Only me, or send the video to your TikTok inbox."
+    ),
+    "reached_active_user_cap": "Too many people posted with TwistClip today, so TikTok stopped taking more. Try again tomorrow.",
+}
 
 
 def _tiktok(url: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -598,7 +607,8 @@ def _tiktok(url: str, body: dict[str, Any]) -> dict[str, Any]:
     if code != "ok":
         if code == "access_token_invalid":
             forget_access("tiktok")
-        raise DirectError(_TIKTOK_SAYS.get(code) or f"TikTok refused: {str(error.get('message') or code)[:220]}")
+        says = _TIKTOK_SAYS if _own(_account("tiktok")) else _TIKTOK_SAYS_SITE
+        raise DirectError(says.get(code) or f"TikTok refused: {str(error.get('message') or code)[:220]}")
     return doc.get("data") or {}
 
 

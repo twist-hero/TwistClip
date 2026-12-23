@@ -42,7 +42,7 @@ export function createTikTokPost({ api, esc }) {
     return `<div class="tt-who">Posting to <b>${esc(may.name)}</b>${may.username ? ` <span>@${esc(may.username)}</span>` : ""}</div>
       ${url ? `<video id="tt-video" class="tt-video" src="${esc(url)}" controls playsinline preload="metadata"></video>` : ""}
       <label class="field"><span>Who can see this video</span><select id="tt-privacy"><option value="">Choose one</option>${may.privacy.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
-      <div class="hint">Until TikTok approves your app, only <b>Only me</b> works, and your TikTok account must be set to private.</div>
+      <div class="hint">If TikTok has not approved the app yet, only <b>Only me</b> works, and your TikTok account must be set to private.</div>
       <fieldset class="tt-set"><legend>Let people</legend>
         ${tick("tt-comment", "Comment", "", may.comment ? "" : closed)}${tick("tt-duet", "Duet", "", may.duet ? "" : closed)}${tick("tt-stitch", "Stitch", "", may.stitch ? "" : closed)}</fieldset>
       <fieldset class="tt-set"><legend>About the video</legend>

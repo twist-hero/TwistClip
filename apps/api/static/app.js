@@ -3810,7 +3810,10 @@ document.addEventListener("click", async (event) => {
         const old = busyButton(target, "Opening the sign-in...");
         try {
           if (action === "direct-save") await projects.saveDirect(platform);
-          const res = await api(`/direct/${platform}/connect${target.dataset.onePress ? "?one_press=true" : target.dataset.profile ? "?profile=true" : ""}`, { method: "POST" });
+          const ask = new URLSearchParams();
+          if (target.dataset.onePress) ask.set("one_press", "true");
+          if (target.dataset.profile) ask.set("profile", "true");
+          const res = await api(`/direct/${platform}/connect?${ask}`, { method: "POST" });
           window.open(res.url, "_blank", "noopener");
           toast("Finish signing in on the page that opened.");
           projects.waitForDirect(platform, Boolean(target.dataset.profile)).then((name) => { if (name) { facelessState().integrationsLoaded = false; toast(target.dataset.profile ? "TikTok can now post to your profile." : `${name} is connected.`); } }).catch(() => {});
