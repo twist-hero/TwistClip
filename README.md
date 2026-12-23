@@ -71,7 +71,15 @@ iPhone. TwistClip opens in Safari over your home Wi-Fi, and your PC does the wor
 - Keys, settings, brand style and posting stay on the PC, and a phone cannot open files on it.
 - The connection is plain `http` inside your network. Use it at home, not on public Wi-Fi.
 
-The rules are in `apps/api/phone.py`. A new API route is closed to phones until it is added there.
+**Away from home.** The same page can open TwistClip from anywhere, also on mobile data. It uses
+[Tailscale](https://tailscale.com) Funnel, so nothing is opened on your router. Install Tailscale on the PC, choose a
+password, turn away access on and add your phone while you are at the PC.
+
+- Your PC must be on with TwistClip open. Away access closes when TwistClip closes.
+- A phone needs both the one-time code and your password. It signs in again every 30 days.
+- The connection is encrypted between the phone and your PC.
+
+The rules are in `apps/api/phone.py` and `apps/api/away.py`. A new API route is closed to phones until it is added there.
 
 ### Send updates to friends automatically
 

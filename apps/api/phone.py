@@ -28,7 +28,6 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
-from urllib.parse import urlparse
 
 from twistclip import logs, settings
 from twistclip.domain.errors import NotFound, ValidationError
@@ -94,12 +93,14 @@ def device_name(user_agent: str) -> str:
 class Devices:
     """Paired phones, kept in the data folder. Only a hash of each key is stored."""
 
+    FILE = "phones.json"
+    LIFE = DEVICE_LIFE
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
 
-    @staticmethod
-    def _path() -> Path:
-        return settings.get().data_dir / "phones.json"
+    def _path(self) -> Path:
+        return settings.get().data_dir / self.FILE
 
     def _read(self) -> list[dict[str, Any]]:
         try:
@@ -108,7 +109,7 @@ class Devices:
             return []
         if not isinstance(rows, list):
             return []
-        oldest = time.time() - DEVICE_LIFE
+        oldest = time.time() - self.LIFE
         return [
             r for r in rows
             if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("key"), str)
@@ -165,6 +166,54 @@ class Devices:
 
 
 # --------------------------------------------------------------------------- #
+# A small server of its own for a door
+
+
+def bind(address: str, ports: range) -> socket.socket:
+    for port in ports:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # Windows lets two programs share a port unless one asks for it alone.
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            sock.bind((address, port))
+            return sock
+        except OSError:
+            sock.close()
+    raise ValidationError("Phone access could not start, because its ports are in use. Restart your computer and try again.",
+                          code="phone_ports_busy")
+
+
+def serve(gate: Any, sock: socket.socket, name: str) -> tuple[Any, threading.Thread]:
+    import uvicorn
+
+    server = uvicorn.Server(uvicorn.Config(
+        gate, log_config=None, access_log=False, lifespan="off", ws="none",
+        proxy_headers=False, server_header=False, timeout_graceful_shutdown=2,
+    ))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, name=name, daemon=True)
+    thread.start()
+    ends = time.monotonic() + 10
+    while not server.started and thread.is_alive() and time.monotonic() < ends:
+        time.sleep(0.02)
+    if not server.started:
+        server.should_exit = True
+        sock.close()
+        raise ValidationError("Phone access could not start. Try again.", code="phone_failed")
+    return server, thread
+
+
+def halt(server: Any, thread: threading.Thread | None) -> None:
+    if server is None or thread is None:
+        return
+    server.should_exit = True
+    thread.join(6)
+    if thread.is_alive():
+        server.force_exit = True
+        thread.join(4)
+
+
+# --------------------------------------------------------------------------- #
 # The door
 
 
@@ -187,6 +236,10 @@ class Door:
     @property
     def netloc(self) -> str:
         return f"{self.address}:{self.port}"
+
+    @property
+    def origin(self) -> str:
+        return f"http://{self.netloc}"
 
     def is_open(self) -> bool:
         return bool(self._thread and self._thread.is_alive() and self._server is not None)
@@ -232,8 +285,6 @@ class Door:
             }
 
     def start(self, app: Any, address: str = "") -> None:
-        import uvicorn
-
         with self._lock:
             found = addresses()
             if not found:
@@ -246,39 +297,11 @@ class Door:
                 if address == self.address:
                     return
                 self.stop()
-            sock = self._bind(address)
+            sock = bind(address, PORTS)
             self.address, self.port = address, sock.getsockname()[1]
-            server = uvicorn.Server(uvicorn.Config(
-                PhoneGate(app, self), log_config=None, access_log=False, lifespan="off", ws="none",
-                proxy_headers=False, server_header=False, timeout_graceful_shutdown=2,
-            ))
-            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, name="phone-door", daemon=True)
-            thread.start()
-            ends = time.monotonic() + 10
-            while not server.started and thread.is_alive() and time.monotonic() < ends:
-                time.sleep(0.02)
-            if not server.started:
-                server.should_exit = True
-                sock.close()
-                raise ValidationError("Phone access could not start. Try again.", code="phone_failed")
-            self._server, self._thread = server, thread
+            self._server, self._thread = serve(PhoneGate(app, self), sock, "phone-door")
             self.new_code()
             logs.get_logger().info("Phone access is on at %s", self.netloc)
-
-    @staticmethod
-    def _bind(address: str) -> socket.socket:
-        for port in PORTS:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            # Windows lets two programs share a port unless one asks for it alone.
-            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            try:
-                sock.bind((address, port))
-                return sock
-            except OSError:
-                sock.close()
-        raise ValidationError("Phone access could not start, because its ports are in use. Restart your computer and try again.",
-                              code="phone_ports_busy")
 
     def stop(self) -> None:
         with self._lock:
@@ -288,11 +311,7 @@ class Door:
                 self._code = ""
             if server is None or thread is None:
                 return
-            server.should_exit = True
-            thread.join(6)
-            if thread.is_alive():
-                server.force_exit = True
-                thread.join(4)
+            halt(server, thread)
             logs.get_logger().info("Phone access is off")
 
 
@@ -335,6 +354,9 @@ JSON_RULES = _rules(
     "GET /faceless/(catalog|images|videos)",
     "GET /faceless/(image|music|soundtrack)/{name}",
     "GET /faceless/videos/{id}(/file)?",
+    "POST /uploads/parts",
+    "POST /uploads/parts/{id}/finish",
+    "DELETE /uploads/parts/{id}",
     "POST /projects(/batch)?",
     "PATCH /projects/{id}",
     "DELETE /projects/{id}",
@@ -351,6 +373,7 @@ JSON_RULES = _rules(
     "DELETE /faceless/videos/{id}",
 )
 FILE_RULES = _rules("POST /(uploads|assets|faceless/music)")
+PIECE_RULES = _rules("PUT /uploads/parts/{id}/{n}")
 
 
 def _listed(rules: list[tuple[str, re.Pattern[str]]], method: str, path: str) -> bool:
@@ -428,10 +451,10 @@ def _header(scope: Scope, name: str) -> str:
     return values[0].decode("latin-1").strip() if len(values) == 1 else ""
 
 
-def _cookie(scope: Scope) -> str:
+def _cookie(scope: Scope, name: str) -> str:
     for part in _header(scope, "cookie").split(";"):
         key, _, value = part.strip().partition("=")
-        if key == COOKIE:
+        if key == name:
             return value
     return ""
 
@@ -451,7 +474,9 @@ async def _refuse(send: Send, status: int, code: str, message: str) -> None:
 
 
 class PhoneGate:
-    def __init__(self, app: Any, door: Door) -> None:
+    cookie = COOKIE
+
+    def __init__(self, app: Any, door: Any) -> None:
         self.app = app
         self.door = door
 
@@ -471,23 +496,23 @@ class PhoneGate:
             return await _refuse(send, 404, "not_found", "Page not found.")
         writes = method not in {"GET", "HEAD"}
         if writes:
-            origin = _header(scope, "origin")
+            origin = _header(scope, "origin").lower()
             sent = any(k.lower() == b"origin" for k, _ in scope["headers"])
-            if (sent and urlparse(origin).netloc.lower() != netloc) or _header(scope, "x-twistclip") != "1":
+            if (sent and origin != self.door.origin) or _header(scope, "x-twistclip") != "1":
                 return await _refuse(send, 403, "cross_origin", "Cross-origin writes are not accepted.")
 
-        if path == "/phone/pair" and method == "POST":
-            return await self._pair(scope, receive, send)
-        if not self.door.devices.knows(_cookie(scope)):
-            if method == "GET" and path == "/":
-                return await _answer(send, 200, PAIR_PAGE, "text/html; charset=utf-8", [(b"content-security-policy", PAIR_CSP)])
-            return await _refuse(send, 401, "phone_not_paired", "This phone is not connected to TwistClip any more.")
+        if await self._entrance(scope, receive, send):
+            return
 
         if not writes and (path in {"/", "/favicon.svg"} or path.startswith("/static/")):
             return await self._pass(scope, receive, send)
         if writes and _listed(FILE_RULES, method, path):
             if not _header(scope, "content-type").lower().startswith("multipart/form-data"):
                 return await _refuse(send, 415, "bad_type", "Send a file.")
+            return await self._pass(scope, receive, send)
+        if writes and _listed(PIECE_RULES, method, path):
+            if _header(scope, "content-type").lower() != "application/octet-stream":
+                return await _refuse(send, 415, "bad_type", "Send a piece of a file.")
             return await self._pass(scope, receive, send)
         if not _listed(JSON_RULES, "GET" if method == "HEAD" else method, path):
             return await self._pc_only(send)
@@ -503,6 +528,23 @@ class PhoneGate:
                 return await self._pc_only(send)
             receive = _replay(body, receive)
         await self._pass(scope, receive, send)
+
+    def _token(self, scope: Scope) -> str:
+        return _cookie(scope, self.cookie)
+
+    async def _entrance(self, scope: Scope, receive: Receive, send: Send) -> bool:
+        """Answers everybody who may not come in. False when this phone may."""
+        path, method = scope["path"], scope["method"]
+        if path == "/phone/pair" and method == "POST":
+            await self._pair(scope, receive, send)
+            return True
+        if self.door.devices.knows(self._token(scope)):
+            return False
+        if method == "GET" and path == "/":
+            await _answer(send, 200, PAIR_PAGE, "text/html; charset=utf-8", [(b"content-security-policy", PAIR_CSP)])
+        else:
+            await _refuse(send, 401, "phone_not_paired", "This phone is not connected to TwistClip any more.")
+        return True
 
     async def _pass(self, scope: Scope, receive: Receive, send: Send) -> None:
         await self.app({**scope, FLAG: True}, receive, send)
@@ -577,13 +619,17 @@ button:disabled{opacity:.6}input:focus-visible,button:focus-visible{outline:2px 
 #says{min-height:44px;margin:16px 0 0;color:#fff}
 """
 
+LOGO = (
+    "<svg viewBox='0 0 64 64' width='64' height='64' aria-hidden='true'><circle cx='32' cy='32' r='28' fill='#fff'/>"
+    "<path d='M25 23L43 32L25 41Z' fill='#0a0a0a' stroke='#0a0a0a' stroke-width='3' stroke-linejoin='round'/>"
+    "<path d='M2 41C22 58 40 6 62 23' fill='none' stroke='#0a0a0a' stroke-width='4'/></svg>"
+)
+
 PAIR_PAGE = (
     "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'><title>TwistClip</title>"
     f"<style>{_PAIR_STYLE}</style></head><body><main>"
-    "<svg viewBox='0 0 64 64' width='64' height='64' aria-hidden='true'><circle cx='32' cy='32' r='28' fill='#fff'/>"
-    "<path d='M25 23L43 32L25 41Z' fill='#0a0a0a' stroke='#0a0a0a' stroke-width='3' stroke-linejoin='round'/>"
-    "<path d='M2 41C22 58 40 6 62 23' fill='none' stroke='#0a0a0a' stroke-width='4'/></svg>"
+    f"{LOGO}"
     "<h1>Connect this phone</h1><p>On your PC, open TwistClip and choose Use on your phone. Type the code you see there.</p>"
     "<form><label for='code'>Code from your PC</label>"
     "<input id='code' autocomplete='off' autocapitalize='characters' autocorrect='off' spellcheck='false' maxlength='9'>"

@@ -14,8 +14,16 @@ computer. On Windows, keys and sign-ins are encrypted for your Windows account.
 
 If you turn on phone access, a phone you connected with the code can see your projects and videos over
 your home network. They go straight from your computer to the phone, not through the internet or us.
-This connection is not encrypted, so use it only on a network you trust. TwistClip keeps the type of
-phone, when it was connected and when it was last used. You can remove a phone at any time.
+
+This home connection is not encrypted, so use it only on a network you trust.
+
+If you turn on away access, phones you added can do the same over the internet. The connection runs through
+Tailscale, a separate service with its own account and privacy policy. It is encrypted between the phone and
+your computer, so Tailscale cannot see your videos. We receive nothing. Your password is stored only on your
+computer, as a hash that cannot be read back.
+
+For both, TwistClip keeps the type of phone, when it was connected and when it was last used. You can
+remove a phone at any time.
 
 ## What is sent to other services
 

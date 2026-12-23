@@ -106,6 +106,7 @@ WINDOWS
 7. Use it on your iPhone
    Open "Use on your phone" in the left bar, turn it on and scan the code.
    The iPhone must be on the same Wi-Fi, and the PC must stay on.
+   To use it away from home, follow "Away from home" on the same page.
 
 TROUBLESHOOTING
 ---------------

@@ -1005,6 +1005,24 @@ span.fv-play{background:none}
 .ph-list b,.ph-list small{display:block}
 .ph-list small{color:var(--muted);font-size:14px}
 .ph-safe p{max-width:44em;color:var(--body)}
+.ph-part{margin-top:44px}
+.ph-part+.ph-part{margin-top:56px;padding-top:44px;border-top:1px solid var(--line)}
+.ph-part h2{margin:0}
+.ph-part h3{margin:0;color:#fff;font-size:18px;line-height:26px;font-weight:650}
+.ph-part #ph-box>section,.ph-part .ph-safe{margin-top:36px}
+.ph-part #aw-box>h3{margin-top:36px}
+.ph-part .ph-safe p{margin:8px 0 0}
+.aw-steps{list-style:none;margin:28px 0 0;padding:0;max-width:640px}
+.aw-steps li{display:flex;gap:18px;padding:20px 0;border-bottom:1px solid var(--line)}
+.aw-steps li:last-child{border-bottom:0}
+.aw-steps li>div{flex:1;min-width:0}
+.aw-steps p{margin:4px 0 14px;color:var(--body)}
+.aw-steps button,.aw-steps .fv-acts{margin-top:10px}
+.aw-n{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;background:#232427;color:#fff;font-size:14px;font-weight:700}
+.aw-steps .done .aw-n{background:#fff;color:#0a0a0a}
+.aw-pass{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.aw-pass .fv-field{flex:1 1 260px}
+.aw-pass .fv-field input{margin-top:8px}
 @media (max-width:760px){.ph-card{grid-template-columns:minmax(0,1fr);gap:24px;padding:22px}.ph-qr{width:min(260px,100%)}}
 
 /* ---------- on the phone ---------- */

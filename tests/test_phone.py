@@ -142,6 +142,8 @@ def test_a_paired_phone_can_work_on_its_videos(paired):
 
 
 OPEN_TO_PHONES = {
+    "POST /uploads/parts", "PUT /uploads/parts/{upload_id}/{number}", "POST /uploads/parts/{upload_id}/finish",
+    "DELETE /uploads/parts/{upload_id}",
     "GET /me", "GET /capabilities", "GET /projects", "POST /projects", "POST /projects/batch",
     "GET /projects/{project_id}", "PATCH /projects/{project_id}", "DELETE /projects/{project_id}",
     "POST /projects/{project_id}/auto-edit", "POST /projects/{project_id}/split", "GET /projects/{project_id}/auto-edit/file",
@@ -170,10 +172,10 @@ def test_every_other_route_is_closed_to_phones():
 
     opened = set()
     for route in router.routes:
-        path = re.sub(r"\{(index)\}", "1", route.path)
+        path = re.sub(r"\{(index|number)\}", "1", route.path)
         path = API + re.sub(r"\{\w+\}", "abc", path)
         for method in route.methods - {"HEAD", "OPTIONS"}:
-            if phone._listed(phone.JSON_RULES, method, path) or phone._listed(phone.FILE_RULES, method, path):
+            if any(phone._listed(rules, method, path) for rules in (phone.JSON_RULES, phone.FILE_RULES, phone.PIECE_RULES)):
                 opened.add(f"{method} {route.path}")
     # "abc" also fits routes such as /faceless/image, so compare against the written list only.
     assert opened == OPEN_TO_PHONES
@@ -183,7 +185,7 @@ def test_every_other_route_is_closed_to_phones():
     ("GET", "settings"), ("POST", "settings/keys"), ("GET", "logs"), ("GET", "mcp"), ("POST", "mcp"), ("GET", "system"),
     ("PUT", "brand"), ("POST", "brand/logo"), ("GET", "social/accounts"), ("POST", "social/publish"), ("GET", "docs/url"),
     ("POST", "direct/tiktok/connect"), ("POST", "clips/abc/publish"), ("POST", "storage/clean"), ("POST", "speech/install"),
-    ("GET", "phone"), ("POST", "phone/start"), ("POST", "phone/code"), ("DELETE", "phone/devices/abc"),
+    ("GET", "away"), ("POST", "away/start"), ("PUT", "away/password"), ("GET", "phone"), ("POST", "phone/start"), ("POST", "phone/code"), ("DELETE", "phone/devices/abc"),
 ])
 def test_the_private_parts_stay_on_the_pc(paired, method, path):
     answer = paired.request(method, f"{API}/{path}", json={} if method != "GET" else None)

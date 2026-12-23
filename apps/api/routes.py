@@ -27,7 +27,7 @@ from typing import Any, AsyncIterator
 from fastapi import (APIRouter, File, Request, UploadFile)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse)
-from apps.api import phone
+from apps.api import away, phone, pieces
 from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, CaptionDraft, ClipPatch, ClipPostPut, ClipPostWrite, LookRequest, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
 from twistclip import logs, settings
 from twistclip.domain.entitlements import for_plan
@@ -760,6 +760,35 @@ async def upload(request: Request, file: UploadFile=File(...)) -> dict[str, Any]
     finally:
         stage.unlink(missing_ok=True)
     return {'source': _source_view(source)}
+
+@router.post('/uploads/parts', status_code=201)
+def upload_begin(body: dict[str, Any]) -> dict[str, Any]:
+    '''Start sending a video in pieces. Needs its name and size in bytes.'''
+
+    return pieces.begin(body.get('name'), body.get('size'))
+
+@router.put('/uploads/parts/{upload_id}/{number}')
+async def upload_piece(request: Request, upload_id: str, number: int) -> dict[str, Any]:
+    '''Store one piece, counted from 0. The body is the raw bytes.'''
+
+    return await pieces.store(upload_id, number, request.stream())
+
+@router.post('/uploads/parts/{upload_id}/finish', status_code=201)
+def upload_finish(request: Request, upload_id: str) -> dict[str, Any]:
+    '''Register the video once every piece has arrived.'''
+
+    ws = workspace_id(request)
+    stage = pieces.take(upload_id)
+    try:
+        source = ingest.ingest_local(ws, stage, kind='upload', language_hint=None, move=True)
+    finally:
+        stage.unlink(missing_ok=True)
+    return {'source': _source_view(source)}
+
+@router.delete('/uploads/parts/{upload_id}')
+def upload_drop(upload_id: str) -> dict[str, Any]:
+    pieces.drop(upload_id)
+    return {'ok': True}
 
 @router.post('/assets', status_code=201)
 async def upload_asset(request: Request, file: UploadFile=File(...)) -> dict[str, Any]:
@@ -1498,6 +1527,49 @@ def phone_remove(request: Request, device_id: str) -> dict[str, Any]:
     _require_this_pc(request)
     phone.door.devices.remove(device_id)
     return phone.door.status()
+
+@router.get('/away')
+def away_status(request: Request) -> dict[str, Any]:
+    '''Whether TwistClip can be opened away from home, and the phones that were added for it.'''
+
+    _require_this_pc(request)
+    return away.door.status()
+
+@router.put('/away/password')
+def away_password(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    '''Set the password for away use. Every added phone has to sign in again.'''
+
+    _require_this_pc(request)
+    away.door.set_password(body.get('password'))
+    return away.door.status()
+
+@router.post('/away/start')
+def away_start(request: Request) -> dict[str, Any]:
+    _require_this_pc(request)
+    away.door.start(request.app)
+    return away.door.status()
+
+@router.post('/away/stop')
+def away_stop(request: Request) -> dict[str, Any]:
+    _require_this_pc(request)
+    away.door.stop()
+    return away.door.status()
+
+@router.post('/away/link')
+def away_link(request: Request) -> dict[str, Any]:
+    '''Make a one-time link that adds a phone.'''
+
+    _require_this_pc(request)
+    if not away.door.is_open():
+        raise ValidationError('Turn on away access first.', code='away_off')
+    away.door.new_link()
+    return away.door.status()
+
+@router.delete('/away/devices/{device_id}')
+def away_remove(request: Request, device_id: str) -> dict[str, Any]:
+    _require_this_pc(request)
+    away.door.devices.remove(device_id)
+    return away.door.status()
 
 @router.get('/speech/install')
 def speech_install_status() -> dict[str, Any]:

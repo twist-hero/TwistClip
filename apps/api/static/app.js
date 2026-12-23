@@ -22,6 +22,7 @@ import { createSettings } from "/static/settings-view.js";
 
 import { createAgents } from "/static/agents-view.js";
 import { createPhone } from "/static/phone-view.js";
+import { sendVideo } from "/static/send-video.js";
 
 import { createGuide } from "/static/guide.js";
 
@@ -778,6 +779,20 @@ async function startAutoEditProject(body) {
 
 
 
+/** A phone sends a video in pieces, because its connection can drop. The PC itself sends it in one go. */
+async function postVideo(file) {
+  if (phone.here()) {
+    let shown = 0;
+    return sendVideo(api, file, (part) => {
+      const now = Math.floor(part * 100);
+      if (part < 1 && now >= shown + 5) toast(`Uploading ${file.name}, ${shown = now}%. Keep this page open.`);
+    });
+  }
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  return api("/uploads", { method: "POST", form: fd });
+}
+
 async function uploadFile(file) {
 
   if (!file) return;
@@ -792,11 +807,7 @@ async function uploadFile(file) {
 
     try {
 
-      const fd = new FormData();
-
-      fd.append("file", file, file.name);
-
-      const res = await api("/uploads", { method: "POST", form: fd });
+      const res = await postVideo(file);
 
       state.busy = false;
 
@@ -820,11 +831,7 @@ async function uploadFile(file) {
 
   try {
 
-    const fd = new FormData();
-
-    fd.append("file", file, file.name);
-
-    const res = await api("/uploads", { method: "POST", form: fd });
+    const res = await postVideo(file);
 
     state.draft = { source: res.source, title: file.name.replace(/\.[^.]+$/, ""), options: { ...(state.draft?.options || defaultOptions()), source_range: null }, preset: state.draft?.preset, mode: state.draft?.mode || "clips" };
 
@@ -846,11 +853,7 @@ async function uploadFile(file) {
 
 async function uploadSource(file) {
 
-  const fd = new FormData();
-
-  fd.append("file", file, file.name);
-
-  const res = await api("/uploads", { method: "POST", form: fd });
+  const res = await postVideo(file);
 
   return { source_id: res.source.id, title: file.name.replace(/\.[^.]+$/, "") };
 

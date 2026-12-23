@@ -28,6 +28,7 @@ import functools
 import json
 import os
 import secrets
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -42,7 +43,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from apps.api import phone
+from apps.api import away, phone
 from apps.api.routes import router
 from twistclip import logs, settings
 from twistclip.domain.entitlements import for_plan
@@ -151,9 +152,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     job_runner = runner.get_runner()
     job_runner.start()
+    threading.Thread(target=away.door.resume, args=(app,), name="away-resume", daemon=True).start()
     try:
         yield
     finally:
+        await run_in_threadpool(away.door.stop, forget=False)
         await run_in_threadpool(phone.door.stop)
         job_runner.stop()
 
@@ -185,7 +188,8 @@ TAG_NAMES = {
     "check": ("Diagnostics", "Self-check steps for the engine."),
     "logs": ("Logs", "The live log stream."),
     "usage": ("Usage", "Minutes in, renders out and storage."),
-    "phone": ("Phone", "Let a phone on the same Wi-Fi use TwistClip."),
+    "phone": ("Phone", "Let your own phone use TwistClip, at home or away."),
+    "away": ("Phone", "Let your own phone use TwistClip, at home or away."),
     "health": ("System", "Engine, disk and database facts."),
     "me": ("System", "Plan and limits for this workspace."),
     "capabilities": ("System", "What this build can do."),
