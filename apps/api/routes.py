@@ -314,16 +314,20 @@ def publish_clip(request: Request, clip_id: str, body: dict[str, Any] | None = N
     if not isinstance(integration_ids, list) or not integration_ids:
         raise ValidationError('Pick at least one social account.', code='no_integrations')
     content = str(body.get('content') or clip.title or '')
-    media = postiz.upload_file(path)
     schedule_type = str(body.get('schedule_type') or 'now')
     date = body.get('date')
-    result = postiz.create_post(
-        integration_ids=[str(x) for x in integration_ids],
-        content=content,
-        media=media,
-        schedule_type=schedule_type,
-        date=date,
-    )
+    try:
+        media = postiz.upload_file(path)
+        result = postiz.create_post(
+            integration_ids=[str(x) for x in integration_ids],
+            content=content,
+            media=media,
+            schedule_type=schedule_type,
+            date=date,
+            title=str(clip.title or ''),
+        )
+    except postiz.PostizError as exc:
+        raise ValidationError(str(exc), code='postiz_refused') from exc
     return {'ok': True, 'result': result}
 
 

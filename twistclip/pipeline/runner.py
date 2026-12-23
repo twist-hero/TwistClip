@@ -553,6 +553,7 @@ def publish_job(
         schedule_type=stype,
         date=str(date) if date else None,
         integration_settings=integration_settings,
+        title=str(clip.title or ""),
     )
 
     on_stage("done", 1.0, "Published")

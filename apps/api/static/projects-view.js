@@ -290,6 +290,11 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     const [set, link] = await Promise.all([api("/settings").catch(() => ({})), api("/postiz/status").catch(() => ({}))]);
     state.postizKeySet = Boolean(set.keys?.postiz_key?.set);
     state.postizTokenType = link.token_type || "none";
+    // Signing in only works with a client ID from Postiz. Everyone else uses a key.
+    const signIn = Boolean(link.oauth_configured);
+    const keyBox = `<p class="pg-lead">In Postiz, open Settings, Developers, Public API. Copy the key and paste it here. Postiz needs an active plan for this.</p>
+            <div class="so-key"><input id="postiz-key" type="password" placeholder="Your Postiz key" aria-label="Postiz key" autocomplete="off" spellcheck="false">
+            <button type="button" class="${signIn || state.postizKeySet ? "fv-btn" : "fv-make"}" data-action="postiz-save-key">Save key</button></div>`;
     if (!location.hash.startsWith("#/social")) return;
     view().innerHTML = `
       <div class="pg" id="so">
@@ -298,15 +303,14 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
         <section class="so-link">
           <div class="so-state"><h2>Your accounts</h2><span id="postiz-state" class="pill warn">Checking</span></div>
           <div id="social-accounts"></div>
+          ${signIn || state.postizKeySet ? "" : keyBox}
           <div class="fv-acts">
-            <button type="button" class="${state.postizKeySet ? "fv-btn" : "fv-make"}" data-action="postiz-connect">${ic("plug", 16)}${state.postizKeySet ? "Connect again" : "Connect with Postiz"}</button>
+            ${signIn ? `<button type="button" class="${state.postizKeySet ? "fv-btn" : "fv-make"}" data-action="postiz-connect">${ic("plug", 16)}${state.postizKeySet ? "Connect again" : "Connect with Postiz"}</button>` : ""}
             <a class="fv-btn" href="https://app.postiz.com" target="_blank" rel="noopener">Add an account in Postiz</a>
             <button type="button" class="fv-btn" data-action="postiz-check">${ic("refresh", 16)}Check again</button>
           </div>
-          <details class="fv-more"><summary>Use a Postiz key instead</summary>
-            <p class="pg-lead">In Postiz, open Settings, Developers, Public API and copy the key.</p>
-            <div class="so-key"><input id="postiz-key" type="password" placeholder="Your Postiz key" aria-label="Postiz key" autocomplete="off" spellcheck="false">
-            <button type="button" class="fv-btn" data-action="postiz-save-key">Save key</button></div></details>
+          ${signIn || state.postizKeySet ? `<details class="fv-more"><summary>${state.postizKeySet ? "Change the Postiz key" : "Use a Postiz key instead"}</summary>
+            ${keyBox}</details>` : ""}
         </section>
         <section><h2>Ready to post</h2><div id="social-clips"></div></section>
       </div>`;

@@ -1348,7 +1348,7 @@ function publishSettingsFields(integration) {
 
         <div class="hint" style="margin-bottom:6px"><b>${esc(integration.name || id)}</b> on YouTube</div>
 
-        <label class="field"><span>Title</span><input id="pub-yt-title-${esc(id)}" value="" placeholder="Video title"></label>
+        <label class="field"><span>Title</span><input id="pub-yt-title-${esc(id)}" value="" placeholder="Leave empty to use the video's name"></label>
 
         <label class="field"><span>Privacy</span><select id="pub-yt-type-${esc(id)}"><option value="public">Public</option><option value="unlisted">Unlisted</option><option value="private">Private</option></select></label>
 
@@ -1358,7 +1358,7 @@ function publishSettingsFields(integration) {
 
   }
 
-  if (t === "tiktok") {
+  if (t.startsWith("tiktok")) {
 
     return `
 
@@ -1517,7 +1517,7 @@ function collectPublishSettings() {
       settings.type = document.getElementById(`pub-yt-type-${id}`)?.value || "public";
       const tagsRaw = document.getElementById(`pub-yt-tags-${id}`)?.value || "";
       settings.tags = tagsRaw.split(",").map((s) => s.trim()).filter(Boolean).map((v) => ({ value: v, label: v }));
-    } else if (t === "tiktok") {
+    } else if (t.startsWith("tiktok")) {
       settings.privacy_level = document.getElementById(`pub-tt-privacy-${id}`)?.value || "PUBLIC_TO_EVERYONE";
       settings.duet = !!document.getElementById(`pub-tt-duet-${id}`)?.checked;
       settings.stitch = !!document.getElementById(`pub-tt-stitch-${id}`)?.checked;
@@ -3840,7 +3840,7 @@ document.addEventListener("click", async (event) => {
 
           toast("Postiz key saved.");
 
-          await projects.loadAccounts();
+          await projects.renderSocial();
 
         } catch (err) { toast(err, true); }
 

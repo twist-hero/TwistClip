@@ -174,6 +174,114 @@ def test_http_error_becomes_postiz_error(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# what the real Postiz sends and insists on
+# ---------------------------------------------------------------------------
+
+
+# The shape Postiz really answers with: the platform is "identifier", not "type".
+REAL_ACCOUNTS = [
+    {"id": "yt1", "name": "My channel", "identifier": "youtube", "picture": "", "disabled": False, "profile": "me"},
+    {"id": "tt1", "name": "My TikTok", "identifier": "tiktok", "picture": "", "disabled": False, "profile": "me"},
+    {"id": "ig1", "name": "My Insta", "identifier": "instagram-standalone", "picture": "", "disabled": False, "profile": "me"},
+    {"id": "x1", "name": "My X", "identifier": "x", "picture": "", "disabled": False, "profile": "me"},
+    {"id": "fb1", "name": "My page", "identifier": "facebook", "picture": "", "disabled": False, "profile": "me"},
+]
+
+
+def _fake_postiz(monkeypatch):
+    """Answer like Postiz does, and keep the post it was sent."""
+    sent = {}
+
+    def fake_urlopen(req, timeout=120):
+        if req.full_url.endswith("/integrations"):
+            sent["looked_up"] = sent.get("looked_up", 0) + 1
+            return FakeResponse(json.dumps(REAL_ACCOUNTS))
+        sent["body"] = json.loads(req.data.decode("utf-8"))
+        return FakeResponse(json.dumps([{"postId": "p1", "integration": "yt1"}]))
+
+    monkeypatch.setattr("twistclip.publish.postiz.urllib.request.urlopen", fake_urlopen)
+    return sent
+
+
+def _is_date(value):
+    from datetime import datetime
+
+    return isinstance(value, str) and datetime.fromisoformat(value.replace("Z", "+00:00")).tzinfo is not None
+
+
+def test_list_integrations_names_the_platform(monkeypatch):
+    _set_key()
+    _fake_postiz(monkeypatch)
+    assert [i["type"] for i in postiz.list_integrations()] == ["youtube", "tiktok", "instagram-standalone", "x", "facebook"]
+
+
+def test_every_kind_of_post_carries_a_date(monkeypatch):
+    _set_key()
+    sent = _fake_postiz(monkeypatch)
+    for kind in ("now", "draft"):
+        postiz.create_post(integration_ids=["fb1"], content="hi", schedule_type=kind)
+        assert sent["body"]["type"] == kind
+        assert _is_date(sent["body"]["date"]), kind
+    postiz.create_post(integration_ids=["fb1"], content="hi", schedule_type="schedule", date="2030-01-15T10:00:00.000Z")
+    assert sent["body"]["date"] == "2030-01-15T10:00:00.000Z"
+
+
+def test_required_settings_are_filled_in(monkeypatch):
+    _set_key()
+    sent = _fake_postiz(monkeypatch)
+    postiz.create_post(integration_ids=[a["id"] for a in REAL_ACCOUNTS], content="hi", schedule_type="now", title="My clip")
+    got = {p["integration"]["id"]: p["settings"] for p in sent["body"]["posts"]}
+    assert got["yt1"] == {"__type": "youtube", "title": "My clip", "type": "public"}
+    assert got["tt1"] == {
+        "__type": "tiktok",
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "duet": True,
+        "stitch": True,
+        "comment": True,
+        "autoAddMusic": "no",
+        "brand_content_toggle": False,
+        "brand_organic_toggle": False,
+        "content_posting_method": "DIRECT_POST",
+    }
+    assert got["ig1"] == {"__type": "instagram-standalone", "post_type": "post"}
+    assert got["x1"] == {"__type": "x", "who_can_reply_post": "everyone"}
+    assert got["fb1"] == {"__type": "facebook"}
+
+
+def test_chosen_settings_win_over_the_filled_in_ones(monkeypatch):
+    _set_key()
+    sent = _fake_postiz(monkeypatch)
+    postiz.create_post(
+        integration_ids=["yt1", "tt1"],
+        content="hi",
+        schedule_type="now",
+        title="My clip",
+        integration_settings={
+            "yt1": {"__type": "youtube", "title": "", "type": "private"},
+            "tt1": {"__type": "tiktok", "privacy_level": "SELF_ONLY", "duet": False, "stitch": False},
+        },
+    )
+    yt, tt = (p["settings"] for p in sent["body"]["posts"])
+    assert yt["title"] == "My clip" and yt["type"] == "private"
+    assert tt["privacy_level"] == "SELF_ONLY" and tt["duet"] is False and tt["stitch"] is False
+    assert tt["content_posting_method"] == "DIRECT_POST"
+    assert "looked_up" not in sent  # the dialog already said which platform it is
+
+
+def test_youtube_title_always_fits(monkeypatch):
+    _set_key()
+    sent = _fake_postiz(monkeypatch)
+    for title, content, want in (("a" * 140, "x", "a" * 100), ("", "First line\nsecond", "First line"), ("", "", "New video")):
+        postiz.create_post(integration_ids=["yt1"], content=content, schedule_type="now", title=title)
+        assert sent["body"]["posts"][0]["settings"]["title"] == want
+
+
+def test_refused_post_says_why():
+    assert "Board is required" in postiz._friendly_error(400, json.dumps({"message": ["Board is required"], "error": "Bad Request"}))
+    assert "[" not in postiz._friendly_error(400, json.dumps({"message": ["Board is required"]}))
+
+
+# ---------------------------------------------------------------------------
 # routes
 # ---------------------------------------------------------------------------
 
@@ -195,6 +303,21 @@ def test_postiz_integrations_not_configured(client):
     assert r.status_code == 200
     assert r.json().get("items") == []
     assert r.json().get("error")
+
+
+def test_direct_publish_says_why_postiz_refused(client, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("apps.api.routes._require_clip", lambda request, clip_id: (SimpleNamespace(id="c1", title="T"), None))
+    monkeypatch.setattr("apps.api.routes.repo.list_renders", lambda clip_id: [SimpleNamespace(path="x.mp4")])
+
+    def refuse(path):
+        raise postiz.PostizError("My pins: Board is required")
+
+    monkeypatch.setattr("twistclip.publish.postiz.upload_file", refuse)
+    r = client.post("/api/v1/clips/c1/publish", headers={"x-twistclip": "1"}, json={"integration_ids": ["pin1"]})
+    assert 400 <= r.status_code < 500
+    assert "Board is required" in r.text
 
 
 def test_postiz_publish_route_mocked(client, monkeypatch):

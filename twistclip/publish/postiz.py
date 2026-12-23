@@ -128,7 +128,10 @@ def _friendly_error(status: int, body: str) -> str:
     try:
         doc = json.loads(body or "{}")
         if isinstance(doc, dict):
-            msg = str(doc.get("msg") or doc.get("message") or doc.get("error") or "")
+            found = doc.get("msg") or doc.get("message") or doc.get("error") or ""
+            msg = ", ".join(str(x) for x in found) if isinstance(found, list) else str(found)
+            if msg and doc.get("provider") and doc.get("name"):
+                msg = f"{doc['name']}: {msg}"  # which of the accounts it is about
     except json.JSONDecodeError:
         msg = body.strip()
     low = msg.lower()
@@ -197,14 +200,47 @@ def probe_key(key: str) -> None:
 
 
 def list_integrations() -> list[dict[str, Any]]:
+    """The connected accounts. ``type`` is the platform, which Postiz calls ``identifier``."""
     doc = _request("GET", "/public/v1/integrations")
+    items: list[Any] = []
     if isinstance(doc, list):
-        return doc
-    if isinstance(doc, dict):
-        for key in ("integrations", "data", "items"):
-            if isinstance(doc.get(key), list):
-                return doc[key]
-    return []
+        items = doc
+    elif isinstance(doc, dict):
+        items = next((doc[k] for k in ("integrations", "data", "items") if isinstance(doc.get(k), list)), [])
+    return [{**i, "type": i.get("type") or i.get("identifier") or ""} for i in items if isinstance(i, dict)]
+
+
+# Postiz refuses a post when one of these is missing, so each has a usual value.
+_TIKTOK = {
+    "privacy_level": "PUBLIC_TO_EVERYONE",
+    "duet": True,
+    "stitch": True,
+    "comment": True,
+    "autoAddMusic": "no",
+    "brand_content_toggle": False,
+    "brand_organic_toggle": False,
+    "content_posting_method": "DIRECT_POST",
+}
+_REQUIRED: dict[str, dict[str, Any]] = {
+    "tiktok": _TIKTOK,
+    "tiktok-business": _TIKTOK,
+    "youtube": {"type": "public"},
+    "instagram": {"post_type": "post"},
+    "instagram-standalone": {"post_type": "post"},
+    "x": {"who_can_reply_post": "everyone"},
+    "mewe": {"postType": "timeline"},
+}
+
+
+def _complete_settings(platform: str, chosen: dict[str, Any], *, title: str, content: str) -> dict[str, Any]:
+    """The chosen settings, plus whatever this platform needs and nobody chose."""
+    full = {**_REQUIRED.get(platform, {}), **{k: v for k, v in chosen.items() if v is not None}}
+    if platform:
+        full["__type"] = platform
+    if platform == "youtube":
+        lines = (str(full.get("title") or "").strip(), title.strip(), *(x.strip() for x in content.splitlines()))
+        full["title"] = next((x for x in lines if x), "New video")[:100].strip()
+    return full
 
 
 def upload_file(path: str | Path) -> dict[str, Any]:
@@ -242,6 +278,7 @@ def create_post(
     date: str | None = None,
     settings: dict[str, Any] | None = None,
     integration_settings: dict[str, dict[str, Any]] | None = None,
+    title: str = "",
 ) -> dict[str, Any]:
     if not integration_ids:
         raise PostizError("Pick at least one social account.")
@@ -252,20 +289,24 @@ def create_post(
     media_list = []
     if media:
         media_list = [{"id": media.get("id"), "path": media.get("path")}]
+    chosen = {iid: (integration_settings or {}).get(iid) or settings or {} for iid in integration_ids}
+    platforms = {iid: str(per.get("__type") or "") for iid, per in chosen.items()}
+    if not all(platforms.values()):
+        known = {str(i.get("id")): i["type"] for i in list_integrations()}
+        platforms = {iid: name or known.get(iid, "") for iid, name in platforms.items()}
     posts = []
     for iid in integration_ids:
-        per = (integration_settings or {}).get(iid) or settings or {}
-        # Postiz wants the platform type in settings.__type; keep it if provided.
         posts.append(
             {
                 "integration": {"id": iid},
                 "value": [{"content": content, "image": media_list}],
-                "settings": per,
+                "settings": _complete_settings(platforms[iid], chosen[iid], title=title, content=content),
             }
         )
     payload = {
         "type": schedule_type,
-        "date": date if schedule_type == "schedule" else None,
+        # Postiz wants a date on every post, even one that goes out now.
+        "date": date if schedule_type == "schedule" else time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
         "shortLink": False,
         "tags": [],
         "posts": posts,

@@ -1915,6 +1915,7 @@ def schedule_video(spec: dict[str, Any], out_path: Path, cfg: Any) -> dict[str, 
                 media=media,
                 schedule_type=mode,
                 date=date,
+                title=str(spec.get("name") or spec.get("topic") or ""),
             )
             info["posted"] = True
             info["postiz"] = response if isinstance(response, dict) else {"result": response}
