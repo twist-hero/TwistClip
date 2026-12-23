@@ -42,7 +42,7 @@ const OUT_MS = 400;
 const MAX_MOTION = 12;
 const PAUSES = [[1000, "1 s"], [600, "0.6 s"], [350, "0.35 s"]];
 const DEFAULTS = {
-  trim: null, ratio: "9:16", show_headline: true, cuts: [], texts: [], zooms: [], motion: [], caption_cues: null,
+  trim: null, ratio: "9:16", show_headline: false, cuts: [], texts: [], zooms: [], motion: [], caption_cues: null,
   crop: { mode: "fill", zoom: 1, focus_x: 0.5, focus_y: 0.5 },
   captions: { enabled: true, template: "word-cut", font: null, uppercase: false, highlight: "&H0000D7FF", offset_y: 0, headline_position: "top", headline_size: 1, translate_to: "", keywords: [] },
   audio: { normalize: true, target_lufs: -14, highpass_hz: 80, deess: true, music_asset: null, music_gain_db: -18, duck: true, original_gain_db: 0, dub: false, denoise: false },

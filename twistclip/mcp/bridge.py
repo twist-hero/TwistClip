@@ -112,7 +112,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "update_clip",
-        "description": "Update a clip title, headline, or state.",
+        "description": "Update a clip title, headline, or state. The headline is drawn on the video only when state.show_headline is true.",
         "inputSchema": {
             "type": "object",
             "properties": {

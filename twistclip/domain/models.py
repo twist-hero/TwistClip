@@ -606,7 +606,7 @@ class ClipState(BaseModel):
     # while the headline and brand overlays still compile from the state.
     caption_cues: list[CaptionCue] | None = None
     headline: str | None = None
-    show_headline: bool = True
+    show_headline: bool = False
     languages: list[str] = Field(default_factory=list)
     revision: int = 1
 

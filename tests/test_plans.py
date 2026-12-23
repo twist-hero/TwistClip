@@ -232,7 +232,7 @@ def test_template_choice_reaches_the_plan():
 
 
 def test_headline_that_repeats_the_captions_is_dropped():
-    state = ClipState()
+    state = ClipState(show_headline=True)
     state.headline = "The first seconds decide everything"
     plan = plan_for(state=state)
     # The words are already burned in by the caption cues, so no hook line.
@@ -242,7 +242,7 @@ def test_headline_that_repeats_the_captions_is_dropped():
 
 
 def test_headline_with_new_words_still_renders():
-    state = ClipState()
+    state = ClipState(show_headline=True)
     state.headline = "Stop scrolling right now"
     plan = plan_for(state=state)
     assert plan.captions is not None
@@ -253,7 +253,7 @@ def test_headline_with_new_words_still_renders():
 
 
 def test_headline_is_kept_when_captions_are_off():
-    state = ClipState()
+    state = ClipState(show_headline=True)
     state.captions.enabled = False
     state.headline = "The first seconds decide everything"
     plan = plan_for(state=state)
@@ -466,7 +466,7 @@ def test_translation_and_dub_change_the_plan_hash():
     assert base.plan_hash() != dubbed.plan_hash()
 
 
-def test_headline_can_be_turned_off():
-    state = ClipState(headline="Hidden", show_headline=False)
+def test_headline_stays_hidden_until_it_is_turned_on():
+    state = ClipState(headline="Hidden")
     plan = plan_for(state=state)
     assert not plan.captions or "headline" not in (plan.captions.styles or {})

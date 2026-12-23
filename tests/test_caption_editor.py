@@ -167,6 +167,7 @@ def test_edited_cues_replace_transcript_cues_and_keep_headline():
     clip = _clip()
     state = ClipState(
         headline="Watch this",
+        show_headline=True,
         caption_cues=[CaptionCue(start_ms=10_500, end_ms=12_000, text="My edited line")],
     )
     plan = _plan(state, clip=clip)
@@ -208,7 +209,7 @@ def test_edited_cues_work_without_any_transcript():
 
 def test_edited_cues_respect_captions_off_and_speed():
     cues = [CaptionCue(start_ms=1_000, end_ms=2_500, text="Zoom")]
-    off = _plan(ClipState(captions=CaptionSettings(enabled=False), caption_cues=cues, headline="Head"))
+    off = _plan(ClipState(captions=CaptionSettings(enabled=False), caption_cues=cues, headline="Head", show_headline=True))
     assert off.captions is not None
     assert all(cue.style != "base" for cue in off.captions.cues)
     assert any(cue.style == "headline" for cue in off.captions.cues)
