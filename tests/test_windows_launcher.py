@@ -438,6 +438,46 @@ def test_make_share_zip_builds_clean_zip(tmp_path):
                 assert token not in name, name
 
 
+def test_make_share_zip_from_a_zip_install(tmp_path):
+    """No git history: the build comes from the stamp and the person's own videos stay out."""
+    powershell = _powershell()
+    if os.name != "nt" or not powershell:
+        pytest.skip("needs Windows PowerShell")
+
+    app = tmp_path / "app"
+    for rel in (
+        "Start-TwistClip.bat",
+        "HOW-TO-INSTALL-TWISTCLIP.txt",
+        "scripts/start.ps1",
+        "scripts/make-share-zip.ps1",
+        "scripts/update-source.json",
+        "pyproject.toml",
+        "apps/api/main.py",
+        "twistclip/cli.py",
+    ):
+        (app / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, app / rel)
+    sha = "abc1234" + "0" * 33
+    (app / ".twistclip-version").write_text(sha + "\n", encoding="ascii")
+    (app / "my holiday.mp4").write_bytes(b"private")
+
+    out = tmp_path / "share.zip"
+    proc = subprocess.run(
+        [powershell, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+         str(app / "scripts" / "make-share-zip.ps1"), "-Output", str(out), "-NoNetwork"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert "build abc1234" in proc.stdout
+    assert "\x1b[" not in proc.stdout  # piped output stays plain text
+    with zipfile.ZipFile(out) as archive:
+        names = [name.replace("\\", "/") for name in archive.namelist()]
+    assert "TwistClip/.twistclip-version" in names
+    assert not [name for name in names if name.endswith(".mp4")]
+
+
 def test_launcher_git_copy_updates_itself(tmp_path):
     powershell = _powershell()
     if os.name != "nt" or not powershell or not shutil.which("git"):

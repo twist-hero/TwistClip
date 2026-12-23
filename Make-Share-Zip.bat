@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions
+chcp 65001 >nul
 title TWISTCLIP PRO - Make Share Zip
 pushd "%~dp0"
 
@@ -27,5 +28,6 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\ma
 set "RC=%ERRORLEVEL%"
 popd
 echo.
-pause
+echo    Press any key to close this window.
+pause >nul
 exit /b %RC%
