@@ -1378,13 +1378,16 @@ def _probe_groq(key: str, base: str) -> dict[str, Any]:
         base = settings.validate_endpoint(base)
     except settings.SettingsError as exc:
         return {'ok': False, 'detail': f'The speech endpoint is not valid: {exc}'}
-    request = urllib.request.Request(f'{base}/models', headers={'authorization': f'Bearer {key}'})
+    # Groq's Cloudflare refuses Python's default user agent with 403 (error 1010), even for a good key.
+    request = urllib.request.Request(f'{base}/models', headers={'authorization': f'Bearer {key}', 'user-agent': 'twistclip/0.1'})
     try:
         with urllib.request.urlopen(request, timeout=15) as resp:
             doc = json.loads(resp.read().decode('utf-8', 'replace') or '{}')
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
+        if exc.code == 401:
             return {'ok': False, 'detail': 'Groq rejected this key. Copy it again from console.groq.com/keys.'}
+        if exc.code == 403:
+            return {'ok': False, 'detail': 'Groq blocked the request (403), so the key could not be checked. Turn off any VPN or proxy and try again.'}
         return {'ok': False, 'detail': f'Groq answered with an error ({exc.code}).'}
     except (urllib.error.URLError, TimeoutError, OSError):
         return {'ok': False, 'detail': 'Could not reach Groq. Check the internet connection.'}
