@@ -86,7 +86,8 @@ def test_size_scales_the_text_only():
 
 
 def test_size_scales_a_logo_used_as_the_watermark(own_logo):
-    assert plan_for(kit(wm_size=2)).overlays[0].scale == pytest.approx(0.24)
+    # TwistClip's own picture is wider, because of the address under the mark.
+    assert plan_for(kit(wm_size=2)).overlays[0].scale == pytest.approx(0.24 * branding.DEFAULT_LOGO_WIDTH)
     assert plan_for(kit(wm_size=2, wm_use_logo=True, logo_path=own_logo)).overlays[0].scale == pytest.approx(0.24)
     # A plain uploaded logo has its own size setting.
     assert plan_for(kit(wm_size=2, logo_path=own_logo)).overlays[0].scale == pytest.approx(0.12)

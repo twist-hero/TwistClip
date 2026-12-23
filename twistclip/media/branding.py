@@ -1,7 +1,7 @@
 """The logo that renders use when the brand kit has no logo file of its own.
 
 The PNG is bundled with the package: a white circle with the black play mark and
-wave. It is drawn by tools/make_logo_png.py from the supplied logo file.
+wave, and the website's address under it. tools/make_logo_png.py draws it.
 """
 
 from __future__ import annotations
@@ -12,7 +12,9 @@ from typing import Any
 from twistclip import settings
 from twistclip.domain.models import BumperSpec
 
-DEFAULT_LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
+DEFAULT_LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "logo-site.png"
+# The address is wider than the round mark. The mark itself keeps the size it is set to.
+DEFAULT_LOGO_WIDTH = 1.6
 
 
 def default_logo() -> str | None:
@@ -102,6 +104,8 @@ def stamped_logo_scale(brand: Any | None) -> float:
         scale = 0.12
     if logo_is_watermark(brand):
         scale *= wm_size(_extras(brand))
+    if not _own_logo(brand):
+        scale *= DEFAULT_LOGO_WIDTH
     return max(0.01, min(1.0, scale))
 
 

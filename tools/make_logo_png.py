@@ -1,12 +1,13 @@
-"""Draw the TWISTCLIP logo mark into a transparent PNG for clip watermarks.
+"""Draw the TWISTCLIP logo mark into transparent PNGs.
 
 The mark is a white circle, a play triangle, and a wave, taken from the
-supplied logo file. Run once: python tools/make_logo_png.py
+supplied logo file. The app shows the mark alone. Videos carry the mark with
+the website's address under it. Run once: python tools/make_logo_png.py
 """
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 S = 4  # supersample factor
 SIZE = 512
@@ -15,6 +16,27 @@ UNIT = SIZE / 64 * S  # one logo unit (viewBox is 64)
 
 INK = (10, 10, 10, 255)
 PAPER = (255, 255, 255, 255)
+
+SITE = "twistclip.site"
+WIDE = 1.6  # the address is this much wider than the mark; twistclip/media/branding.py uses it too
+EDGE = 9  # dark outline, so the address also reads on a white picture
+
+
+def with_site(mark: Image.Image, font_file: Path) -> Image.Image:
+    """The mark with the website's address centred under it."""
+    width = round(SIZE * WIDE)
+    size = 40
+    while ImageFont.truetype(str(font_file), size + 1).getlength(SITE) + 2 * EDGE <= width:
+        size += 1
+    font = ImageFont.truetype(str(font_file), size)
+    top = round(SIZE * 0.97)
+    left, up, right, down = font.getbbox(SITE, stroke_width=EDGE)
+    img = Image.new("RGBA", (width, top + down - up), (0, 0, 0, 0))
+    img.alpha_composite(mark, ((width - SIZE) // 2, 0))
+    ImageDraw.Draw(img).text(
+        ((width - (right - left)) / 2 - left, top - up), SITE, font=font, fill=PAPER, stroke_width=EDGE, stroke_fill=INK
+    )
+    return img
 
 
 def point(x: float, y: float) -> tuple[float, float]:
@@ -50,9 +72,11 @@ def main() -> None:
 
     out = img.resize((SIZE, SIZE), Image.LANCZOS)
     root = Path(__file__).resolve().parents[1]
-    for target in (root / "twistclip" / "assets" / "logo.png", root / "apps" / "api" / "static" / "logo.png"):
+    static = root / "apps" / "api" / "static"
+    stamp = with_site(out, static / "fonts" / "jakarta-700.ttf")
+    for target, picture in ((root / "twistclip" / "assets" / "logo-site.png", stamp), (static / "logo.png", out)):
         target.parent.mkdir(parents=True, exist_ok=True)
-        out.save(target, "PNG", optimize=True)
+        picture.save(target, "PNG", optimize=True)
         print(f"wrote {target} ({target.stat().st_size} bytes)")
 
 
