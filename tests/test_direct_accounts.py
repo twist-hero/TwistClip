@@ -31,6 +31,12 @@ class Platform:
         self.video = b""
         self.meta = {}
         self.inbox = {}
+        self.post = {}
+        self.creator = {
+            "creator_nickname": "Me Clips", "creator_username": "meclips", "max_video_post_duration_sec": 60,
+            "privacy_level_options": ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"],
+            "comment_disabled": False, "duet_disabled": False, "stitch_disabled": True,
+        }
         self.refresh = 0
         self.scope = None
         self.fail = {}  # path -> list of (status, doc), used up one by one
@@ -101,8 +107,11 @@ def platform(monkeypatch):
                 return self.answer(200, doc)
             if path == "/tt_user":
                 return self.answer(200, {"data": {"user": {"display_name": "meclips"}}, "error": {"code": "ok"}})
-            if path == "/tt_inbox":
+            if path == "/tt_creator":
+                return self.answer(200, {"data": p.creator, "error": {"code": "ok"}})
+            if path in ("/tt_inbox", "/tt_direct"):
                 p.inbox = json.loads(body)["source_info"]
+                p.post = json.loads(body).get("post_info")
                 link = f"http://{self.headers['host']}/tt_bytes"
                 return self.answer(200, {"data": {"publish_id": "pub1", "upload_url": link}, "error": {"code": "ok"}})
             if path == "/tt_bytes":
@@ -324,6 +333,136 @@ def test_tiktok_refusals_are_explained(platform, video):
     with pytest.raises(direct.DirectError) as err:
         direct.post("tiktok", video)
     assert "file format check failed" in str(err.value)
+
+
+def test_a_failed_question_does_not_ask_to_send_the_video_again(platform, video):
+    _sign_in("tiktok")
+    platform.fail["/tt_status"] = [(500, {})] * 20
+    assert "still checking" in direct.post("tiktok", video)["note"]
+    assert len(platform.of("/tt_inbox")) == 1
+
+
+# --- straight to the TikTok profile ---------------------------------------- #
+
+
+def _allow_profile(platform):
+    _codes("tiktok")
+    platform.scope = "user.info.basic,video.upload,video.publish"
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(direct.authorize_url("tiktok", 8080, profile=True)).query))
+    direct.finish_sign_in("tiktok", "the-code", query["state"])
+    return query
+
+
+PROFILE = {"mode": "profile", "privacy": "SELF_ONLY"}
+
+
+def test_the_profile_is_only_asked_for_when_wanted(platform):
+    query, _ = _sign_in("tiktok")
+    assert "video.publish" not in query["scope"]
+    assert direct.status(8080)["tiktok"]["profile"] is False
+    assert "profile" not in direct.list_accounts()[0]
+    assert _allow_profile(platform)["scope"] == "user.info.basic,video.upload,video.publish"
+    assert direct.status(8080)["tiktok"]["profile"] is True
+    assert direct.list_accounts()[0]["profile"] is True
+    direct._ACCESS.clear()
+    direct._access("tiktok")  # a renewed sign-in still knows it
+    assert direct.can_post_to_profile("tiktok")
+
+
+def test_an_unticked_profile_box_keeps_the_old_sign_in(platform):
+    _sign_in("tiktok")
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(direct.authorize_url("tiktok", 8080, profile=True)).query))
+    with pytest.raises(direct.DirectError) as err:
+        direct.finish_sign_in("tiktok", "the-code", query["state"])
+    assert "Turn on Direct Post" in str(err.value)
+    assert direct.connected("tiktok") and not direct.can_post_to_profile("tiktok")
+
+
+def test_the_profile_needs_the_persons_own_app(platform):
+    with pytest.raises(direct.DirectError):
+        direct.authorize_url("tiktok", 8080, own=False, profile=True)
+    _codes("youtube")
+    with pytest.raises(direct.DirectError):
+        direct.authorize_url("youtube", 8080, profile=True)
+
+
+def test_tiktok_goes_straight_to_the_profile(platform, video):
+    _allow_profile(platform)
+    platform.tiktok_state = "PUBLISH_COMPLETE"
+    chosen = {"mode": "profile", "privacy": "PUBLIC_TO_EVERYONE", "comment": True, "stitch": True, "paid": True}
+    done = direct.post("tiktok", video, content="  Hello #cars  ", chosen=chosen)
+    assert not platform.of("/tt_inbox")
+    assert platform.post == {
+        "title": "Hello #cars", "privacy_level": "PUBLIC_TO_EVERYONE",
+        "disable_comment": False, "disable_duet": True, "disable_stitch": True,  # the account itself has stitch off
+        "brand_content_toggle": True, "brand_organic_toggle": False, "is_aigc": False,
+    }
+    assert platform.video == video.read_bytes()
+    assert done["note"] == "Posted to your TikTok profile. Who can see it: Everyone."
+
+
+def test_the_inbox_stays_the_way_unless_the_profile_is_chosen(platform, video):
+    _allow_profile(platform)
+    direct.post("tiktok", video)
+    direct.post("tiktok", video, when="draft", chosen=PROFILE)
+    assert len(platform.of("/tt_inbox")) == 2 and not platform.of("/tt_direct")
+
+
+def test_nothing_is_posted_without_a_proper_choice(platform, video, monkeypatch):
+    _sign_in("tiktok")
+    with pytest.raises(direct.DirectError) as err:
+        direct.post("tiktok", video, chosen=PROFILE)
+    assert "not turned on" in str(err.value)
+    _allow_profile(platform)
+    for chosen, when, says in (
+        ({"mode": "profile"}, {}, "Choose who can see"),
+        ({**PROFILE, "privacy": "FOLLOWER_OF_CREATOR"}, {}, "Choose who can see"),
+        ({**PROFILE, "paid": True}, {}, "paid partnership"),
+        (PROFILE, {"when": "schedule", "date": "2099-01-02T03:04:05Z"}, "cannot wait"),
+    ):
+        with pytest.raises(direct.DirectError) as err:
+            direct.post("tiktok", video, chosen=chosen, **when)
+        assert says in str(err.value)
+    monkeypatch.setattr(direct, "_seconds", lambda v: 75.0)
+    with pytest.raises(direct.DirectError) as err:
+        direct.post("tiktok", video, chosen=PROFILE)
+    assert "75 seconds" in str(err.value) and "60 seconds" in str(err.value)
+    assert not platform.of("/tt_direct")
+
+
+def test_a_time_that_has_passed_posts_now(platform, video):
+    _allow_profile(platform)
+    platform.tiktok_state = "PUBLISH_COMPLETE"
+    done = direct.post("tiktok", video, when="schedule", date="2020-01-02T03:04:05Z", chosen=PROFILE)
+    assert "Only you can see it" in done["note"]
+
+
+def test_an_app_tiktok_has_not_approved_is_explained(platform, video):
+    _allow_profile(platform)
+    code = "unaudited_client_can_only_post_to_private_accounts"
+    platform.fail["/tt_direct"] = [(403, {"error": {"code": code, "message": "x"}})]
+    with pytest.raises(direct.DirectError) as err:
+        direct.post("tiktok", video, chosen=PROFILE)
+    assert "not approved your app yet" in str(err.value)
+
+
+def test_a_long_caption_fits_tiktok():
+    assert direct._caption("\U0001f600" * 2000) == "\U0001f600" * 1100
+    assert direct._caption("a" + "\U0001f600" * 2000) == "a" + "\U0001f600" * 1099
+
+
+def test_profile_choices_through_the_app(platform, client):
+    assert client.get("/api/v1/direct/tiktok/creator").status_code == 400
+    _codes("tiktok")
+    platform.scope = "user.info.basic,video.upload,video.publish"
+    url = client.post("/api/v1/direct/tiktok/connect?profile=true").json()["url"]
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+    assert "video.publish" in query["scope"]
+    assert client.get("/callback/tiktok/", params={"code": "c", "state": query["state"]}).status_code == 200
+    got = client.get("/api/v1/direct/tiktok/creator").json()
+    assert got["name"] == "Me Clips" and got["stitch"] is False and got["max_seconds"] == 60
+    assert [x["name"] for x in got["privacy"]] == ["Everyone", "Friends", "Only me"]
+    assert client.get("/api/v1/social/accounts").json()["items"][0]["profile"] is True
 
 
 # --- TikTok with TwistClip's own app --------------------------------------- #

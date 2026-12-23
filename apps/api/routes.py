@@ -1641,14 +1641,23 @@ def direct_one_press() -> dict[str, Any]:
     found = direct.one_press()
     return {'tiktok': bool(found), 'approved': bool(found.get('approved'))}
 
+@router.get('/direct/tiktok/creator')
+def direct_tiktok_creator() -> dict[str, Any]:
+    '''The account and the choices TikTok offers for a post straight to the profile.'''
+    from twistclip.publish import direct
+    try:
+        return direct.creator()
+    except direct.DirectError as exc:
+        raise ValidationError(str(exc), code='direct_refused') from exc
+
 @router.post('/direct/{platform}/connect')
-def direct_connect(request: Request, platform: str, one_press: bool = False) -> dict[str, Any]:
+def direct_connect(request: Request, platform: str, one_press: bool = False, profile: bool = False) -> dict[str, Any]:
     '''The sign-in page to open. The platform sends the person back to this computer.'''
     from twistclip.publish import direct
     if not _is_local_client(request):
         raise ValidationError('Connect accounts on the computer that runs TwistClip.', code='not_local')
     try:
-        return {'url': direct.authorize_url(platform, request.url.port or settings.get().port, own=not one_press)}
+        return {'url': direct.authorize_url(platform, request.url.port or settings.get().port, own=not one_press, profile=profile)}
     except direct.DirectError as exc:
         raise ValidationError(str(exc), code='direct_refused') from exc
 

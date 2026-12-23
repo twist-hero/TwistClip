@@ -312,6 +312,15 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
   // TwistClip's own TikTok app, once twistclip.site offers it: { tiktok, approved }.
   let onePress = {};
 
+  /** Posting straight to the TikTok profile. It needs one more permission, so it is a step of its own. */
+  const profileStep = (now) => now.profile
+    ? `<p class="fv-note">Videos can go <b>straight to your profile</b>. Choose it when you press Post. Until TikTok approves your app, only you can see those videos and your TikTok account must be set to private.</p>`
+    : `<details class="fv-more"><summary>Post straight to my profile</summary>
+        <ol class="so-steps"><li>In your TikTok app, open <b>Content Posting API</b>, turn on <b>Direct Post</b>, add the scope <b>video.publish</b> if it is missing, and press Apply changes.</li>
+          <li>Press the button below and allow it on TikTok.</li></ol>
+        <p class="fv-note">Until TikTok approves your app, only you can see videos posted this way, and your TikTok account must be set to private. Your TikTok inbox keeps working as before.</p>
+        <div class="fv-acts"><button type="button" class="fv-make" data-action="direct-connect" data-platform="tiktok" data-profile="1">${ic("plug", 16)}Allow posting to my profile</button></div></details>`;
+
   function directCard(p, now) {
     const d = DIRECT[p];
     // Someone connected with their own app keeps that card, so "Connect again" stays with their app.
@@ -324,13 +333,14 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     return `<div class="so-state"><h2>${d.name}</h2><span class="pill ${pill[0]}">${pill[1]}</span></div>
       ${now.connected ? `<ul class="su-accounts"><li><b>${esc(now.name || d.name)}</b><span>${d.name}</span></li></ul>` : ""}
       <p class="pg-lead">${d.says}</p>
+      ${p === "tiktok" && now.connected && !now.one_press ? profileStep(now) : ""}
       ${quick ? `${onePress.tiktok && !onePress.approved && !now.connected ? `<p class="fv-note">This is still being tested, so TikTok only lets in accounts that TwistClip has added. If TikTok refuses yours, use your own TikTok app below.</p>` : ""}
         <div class="fv-acts">
           ${onePress.tiktok ? `<button type="button" class="${now.connected ? "fv-btn" : "fv-make"}" data-action="direct-connect" data-platform="${p}" data-one-press="1">${ic("plug", 16)}${now.connected ? "Connect again" : `Connect ${d.name}`}</button>` : ""}
           ${now.connected ? `<button type="button" class="fv-btn" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}</div>
         <details class="fv-more"${now.configured && !now.connected ? " open" : ""}><summary>Use your own ${d.name} app instead</summary>
           ${now.configured ? `<div class="fv-acts"><button type="button" class="fv-btn" data-action="direct-connect" data-platform="${p}">${ic("plug", 16)}Connect with my own app</button></div>` : ""}${box}</details>` : now.configured ? `<div class="fv-acts">
-          <button type="button" class="${now.connected ? "fv-btn" : "fv-make"}" data-action="direct-connect" data-platform="${p}">${ic("plug", 16)}${now.connected ? "Connect again" : `Connect ${d.name}`}</button>
+          <button type="button" class="${now.connected ? "fv-btn" : "fv-make"}" data-action="direct-connect" data-platform="${p}"${now.profile ? ` data-profile="1"` : ""}>${ic("plug", 16)}${now.connected ? "Connect again" : `Connect ${d.name}`}</button>
           ${now.connected ? `<button type="button" class="fv-btn" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}</div>
         <details class="fv-more"><summary>Change the ${d.idName} and secret</summary>${box}</details>` : box}`;
   }
@@ -355,14 +365,15 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
 
   // Signing in happens in another tab, so ask until it is done.
   const signInTurn = {};
-  async function waitForDirect(platform) {
+  async function waitForDirect(platform, profile = false) {
     const turn = signInTurn[platform] = (signInTurn[platform] || 0) + 1;
     const before = (await api("/direct/status"))[platform] || {};
-    if (before.connected) return;
+    const ready = (now) => now?.connected && (!profile || now.profile);
+    if (ready(before)) return;
     for (let i = 0; i < 200 && turn === signInTurn[platform] && location.hash.startsWith("#/social"); i++) {
       await new Promise((done) => setTimeout(done, 2000));
       const now = await api("/direct/status").catch(() => null);
-      if (now?.[platform]?.connected) { if (turn === signInTurn[platform]) await paintDirect(platform); return DIRECT[platform].name; }
+      if (ready(now?.[platform])) { if (turn === signInTurn[platform]) await paintDirect(platform); return DIRECT[platform].name; }
     }
     return "";
   }

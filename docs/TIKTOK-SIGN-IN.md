@@ -30,11 +30,4 @@ the Sandbox codes then have to connect again.
 
 ## Asking TikTok to approve the app
 
-TikTok's rules are at <https://developers.tiktok.com/docs/en/app-review-guidelines>. In short:
-
-- Website: `https://twistclip.site`. Terms: `https://twistclip.site/terms`. Privacy: `https://twistclip.site/privacy`.
-- Products: Login Kit (Desktop, `http://127.0.0.1:*/callback/tiktok/`) and Content Posting API with
-  **Direct Post off**.
-- Scopes: only `user.info.basic` and `video.upload`.
-- A video of the whole flow in TwistClip, filmed with the Sandbox: open Social accounts, press Connect
-  TikTok, sign in, see the account name, send a finished clip, open the TikTok inbox and post it.
+See [TIKTOK-REVIEW.md](TIKTOK-REVIEW.md).

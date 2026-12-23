@@ -30,6 +30,8 @@ import { createProjects } from "/static/projects-view.js";
 
 import { createSetup } from "/static/setup.js";
 
+import { createTikTokPost } from "/static/tiktok-post.js";
+
 const API = "/api/v1";
 
 
@@ -660,6 +662,8 @@ function openTools(anchor) {
 }
 
 
+
+const tiktokPost = createTikTokPost({ api, esc });
 
 const projects = createProjects({
 
@@ -1356,12 +1360,7 @@ function publishSettingsFields(integration) {
 
   }
 
-  return `
-    <div class="card" style="margin:8px 0">
-      <div class="hint" style="margin-bottom:6px"><b>${esc(integration.name || id)}</b> on TikTok</div>
-      <div class="hint">The video goes to your TikTok inbox right away, whatever time you choose here. Open TikTok on your phone, tap the message, paste your text and press Post.</div>
-      <button type="button" class="btn ghost" data-action="copy-post-text" style="margin-top:8px">Copy the text</button>
-    </div>`;
+  return tiktokPost.card(integration);
 
 }
 
@@ -1375,13 +1374,19 @@ function renderPublishSettings() {
 
   const ints = state.publishIntegrations || [];
 
-  box.innerHTML = checked.map((id) => {
-
+  // Leave the other cards alone, so nothing typed there is lost.
+  for (const el of [...box.children]) if (!checked.includes(el.dataset.account)) el.remove();
+  for (const id of checked) {
     const integration = ints.find((i) => i.id === id);
+    if (!integration || [...box.children].some((el) => el.dataset.account === id)) continue;
+    const el = document.createElement("div");
+    el.dataset.account = id;
+    el.innerHTML = publishSettingsFields(integration);
+    box.append(el);
+    if (integration.type === "tiktok") tiktokPost.open(integration, state.publishClip);
+  }
 
-    return integration ? publishSettingsFields(integration) : "";
-
-  }).join("");
+  tiktokPost.refresh();
 
 }
 
@@ -1416,6 +1421,8 @@ async function openPublish(clipId) {
 
   state.publishIntegrations = integrations;
 
+  state.publishClip = clipId;
+
   const now = new Date();
 
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -1436,6 +1443,8 @@ async function openPublish(clipId) {
 
     <label class="field"><span>Date and time</span><input id="pub-date" type="datetime-local" value="${esc(local)}"></label>
 
+    <div class="hint" id="pub-why" role="status"></div>
+
     <div class="foot">
 
       <button class="btn ghost" data-action="close-modal">Cancel</button>
@@ -1447,6 +1456,13 @@ async function openPublish(clipId) {
   </div></div>`;
 
   document.getElementById("pub-accounts").addEventListener("change", renderPublishSettings);
+
+  const box = root.querySelector(".modal");
+  box.addEventListener("change", (event) => {
+    if (event.target.name === "tt-way") tiktokPost.open(integrations.find((i) => i.type === "tiktok"), clipId);
+    else tiktokPost.refresh();
+  });
+  box.addEventListener("input", () => tiktokPost.refresh());
 
   fillPublishText(clipId);
 
@@ -1485,6 +1501,7 @@ function collectPublishSettings() {
       const tagsRaw = document.getElementById(`pub-yt-tags-${id}`)?.value || "";
       settings.tags = tagsRaw.split(",").map((s) => s.trim()).filter(Boolean).map((v) => ({ value: v, label: v }));
     }
+    if (t === "tiktok") Object.assign(settings, tiktokPost.collect());
 
     out[id] = settings;
   }
@@ -1518,6 +1535,10 @@ async function doPublish(clipId) {
 
   if (!ids.length) { toast("Pick at least one account.", true); return; }
 
+  const why = tiktokPost.problem();
+
+  if (why) { toast(why, true); return; }
+
   const content = document.getElementById("pub-text").value;
 
   const type = document.getElementById("pub-type").value;
@@ -1527,6 +1548,8 @@ async function doPublish(clipId) {
   const date = dateVal ? new Date(dateVal).toISOString() : null;
 
   const integration_settings = collectPublishSettings();
+
+  tiktokPost.remember();
 
   closeModal();
 
@@ -3787,10 +3810,10 @@ document.addEventListener("click", async (event) => {
         const old = busyButton(target, "Opening the sign-in...");
         try {
           if (action === "direct-save") await projects.saveDirect(platform);
-          const res = await api(`/direct/${platform}/connect${target.dataset.onePress ? "?one_press=true" : ""}`, { method: "POST" });
+          const res = await api(`/direct/${platform}/connect${target.dataset.onePress ? "?one_press=true" : target.dataset.profile ? "?profile=true" : ""}`, { method: "POST" });
           window.open(res.url, "_blank", "noopener");
           toast("Finish signing in on the page that opened.");
-          projects.waitForDirect(platform).then((name) => { if (name) { facelessState().integrationsLoaded = false; toast(`${name} is connected.`); } }).catch(() => {});
+          projects.waitForDirect(platform, Boolean(target.dataset.profile)).then((name) => { if (name) { facelessState().integrationsLoaded = false; toast(target.dataset.profile ? "TikTok can now post to your profile." : `${name} is connected.`); } }).catch(() => {});
         } catch (err) { toast(err, true); } finally { if (target.isConnected) restoreButton(target, old); }
         return;
       }

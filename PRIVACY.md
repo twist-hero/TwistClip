@@ -29,7 +29,10 @@ Each service handles what it receives under its own privacy policy.
 
 When you connect TikTok, TwistClip receives your display name, your TikTok ID for this app, and a
 sign-in token. The name is shown in the app. The token is used only to send the videos you choose to
-your TikTok inbox. TwistClip does not read your videos, messages or followers.
+your TikTok inbox or, if you allow it, straight to your profile. Before a post to your profile,
+TwistClip also asks TikTok for your username and the posting choices your account has, such as who can
+see a video, to show them on the posting screen. They are not saved. TwistClip does not read your
+videos, messages or followers.
 
 If you press **Connect TikTok** without using your own TikTok app, the sign-in passes through
 twistclip.site, because TikTok requires a secret code that cannot be inside a public program. The site

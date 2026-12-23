@@ -8,8 +8,10 @@ TikTok wants that app's secret with every sign-in, and this program is public,
 so twistclip.site adds the secret (``SITE``). Videos never go through it.
 
 * YouTube uploads the video, public, unlisted or private, now or at a set time.
-* TikTok only lets a personal app send a video to the person's TikTok inbox.
-  They finish the post in the TikTok app. TikTok does not take the text.
+* TikTok takes the video in one of two ways. To the person's TikTok inbox, where
+  they add the text and finish the post. Or straight to their profile, once they
+  allowed that. Until TikTok has approved the app, it only accepts posts to a
+  private account that nobody else can see.
 """
 
 from __future__ import annotations
@@ -44,6 +46,8 @@ URLS = {
     "tt_revoke": "https://open.tiktokapis.com/v2/oauth/revoke/",
     "tt_user": "https://open.tiktokapis.com/v2/user/info/",
     "tt_inbox": "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/",
+    "tt_creator": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/",
+    "tt_direct": "https://open.tiktokapis.com/v2/post/publish/video/init/",
     "tt_status": "https://open.tiktokapis.com/v2/post/publish/status/fetch/",
     "site": "https://twistclip.site/api/tiktok",
     "site_token": "https://twistclip.site/api/tiktok/token",
@@ -56,6 +60,7 @@ SCOPES = {
     "youtube": f"{YT_UPLOAD} https://www.googleapis.com/auth/youtube.readonly",
     "tiktok": "user.info.basic,video.upload",
 }
+TT_PROFILE = "video.publish"  # asked for only when the person wants posts straight on their profile
 # Where each platform keeps the app's two codes and the sign-in.
 APP_KEYS = {
     "youtube": ("youtube_client_id", "youtube_client_secret"),
@@ -188,10 +193,16 @@ def connected(platform: str) -> bool:
     return bool(account) and (not _own(account) or configured(platform))
 
 
+def can_post_to_profile(platform: str) -> bool:
+    """Did the person allow TikTok posts straight on their profile?"""
+    return platform == "tiktok" and connected(platform) and _account(platform).get("profile") is True
+
+
 def list_accounts() -> list[dict[str, Any]]:
     """The signed-in accounts a video can go to."""
     return [
         {"id": PREFIX + p, "name": _account(p).get("name") or NAMES[p], "type": p, "direct": True}
+        | ({"profile": True} if can_post_to_profile(p) else {})
         for p in NAMES
         if connected(p)
     ]
@@ -209,6 +220,7 @@ def status(port: int | str) -> dict[str, dict[str, Any]]:
             "connected": connected(p),
             "name": _account(p).get("name") or "",
             "one_press": connected(p) and not _own(_account(p)),
+            "profile": can_post_to_profile(p),
             "redirect_uri": redirect_uri(p, port),
         }
         for p in NAMES
@@ -220,9 +232,14 @@ def status(port: int | str) -> dict[str, dict[str, Any]]:
 # --------------------------------------------------------------------------- #
 
 
-def authorize_url(platform: str, port: int | str, *, own: bool = True) -> str:
-    """The sign-in page. ``own`` uses the person's own app, otherwise TwistClip's."""
+def authorize_url(platform: str, port: int | str, *, own: bool = True, profile: bool = False) -> str:
+    """The sign-in page. ``own`` uses the person's own app, otherwise TwistClip's.
+
+    ``profile`` also asks TikTok to let videos go straight to the person's profile.
+    """
     _check(platform)
+    if profile and (platform != "tiktok" or not own):
+        raise DirectError("Posting straight to the profile needs your own TikTok app. Follow the steps on the Social accounts page.")
     if own and not configured(platform):
         raise DirectError(f"Save the two {NAMES[platform]} codes first.")
     if not own and platform != "tiktok":
@@ -235,11 +252,11 @@ def authorize_url(platform: str, port: int | str, *, own: bool = True) -> str:
     with _LOCK:
         for old in [k for k, v in _STATES.items() if time.time() - v["at"] > STATE_LIFE_S]:
             _STATES.pop(old, None)
-        _STATES[state] = {"platform": platform, "verifier": verifier, "redirect": back, "own": own, "at": time.time()}
+        _STATES[state] = {"platform": platform, "verifier": verifier, "redirect": back, "own": own, "profile": profile, "at": time.time()}
     digest = hashlib.sha256(verifier.encode("ascii"))
     query = {
         "response_type": "code",
-        "scope": SCOPES[platform],
+        "scope": SCOPES[platform] + (f",{TT_PROFILE}" if profile else ""),
         "redirect_uri": back,
         "state": state,
         "code_challenge_method": "S256",
@@ -277,11 +294,14 @@ def finish_sign_in(platform: str, code: str, state: str) -> str:
     granted = str(doc.get("scope") or "")
     if (YT_UPLOAD if platform == "youtube" else "video.upload") not in granted:
         raise DirectError(f"{NAMES[platform]} did not allow uploads. Connect again and leave every box ticked.")
+    profile = platform == "tiktok" and TT_PROFILE in granted
+    if started["profile"] and not profile:
+        raise DirectError("TikTok did not allow posting to your profile. Turn on Direct Post in your TikTok app, then try again and leave every box ticked.")
     if not doc.get("access_token") or not doc.get("refresh_token"):
         raise DirectError(f"{NAMES[platform]} did not finish the sign-in. Connect again.")
     name = _account_name(platform, doc["access_token"])
     with _LOCK:
-        _save_account(platform, {"refresh": doc["refresh_token"], "name": name} | ({} if own else {"via": SITE}))
+        _save_account(platform, {"refresh": doc["refresh_token"], "name": name} | ({} if own else {"via": SITE}) | ({"profile": True} if profile else {}))
         _ACCESS[platform] = (doc["access_token"], time.time() + float(doc.get("expires_in") or 3600))
     return name
 
@@ -403,6 +423,9 @@ def post(
     try:
         if platform == "youtube":
             return _post_youtube(video, title, content, when, date, chosen or {}, tell)
+        # A draft is what the TikTok inbox is for.
+        if (chosen or {}).get("mode") == "profile" and when != "draft":
+            return _post_tiktok(video, content, when, date, chosen or {}, tell)
         return _send_tiktok(video, tell)
     except OSError as exc:
         raise DirectError(f"The connection to {NAMES[platform]} was lost. Check the internet and try again.") from exc
@@ -551,6 +574,13 @@ _TIKTOK_SAYS = {
     "spam_risk_user_banned_from_posting": "TikTok does not let this account post right now.",
     "rate_limit_exceeded": "TikTok wants a short break. Wait a minute, then try again.",
     "scope_not_authorized": "TikTok did not allow uploads. Connect TikTok again and leave every box ticked.",
+    "unaudited_client_can_only_post_to_private_accounts": (
+        "TikTok has not approved your app yet, so it only posts to a private account, for you alone. "
+        "Set your TikTok account to private and choose Only me, or send the video to your TikTok inbox."
+    ),
+    "privacy_level_option_mismatch": "TikTok does not offer that choice of who can see the video. Open the post again and choose another.",
+    "spam_risk_too_many_posts": "This account reached TikTok's limit of posts from apps for today. Try again tomorrow.",
+    "reached_active_user_cap": "Your TikTok app reached its limit of people posting today. Try again tomorrow.",
     "access_token_invalid": "The TikTok sign-in has ended. Open Social profiles and connect again.",
 }
 
@@ -572,17 +602,13 @@ def _tiktok(url: str, body: dict[str, Any]) -> dict[str, Any]:
     return doc.get("data") or {}
 
 
-def _send_tiktok(video: Path, tell: Callable[[float], None]) -> dict[str, Any]:
-    size = video.stat().st_size
+def _source(size: int) -> dict[str, Any]:
     count = max(1, size // CHUNK)  # the last piece also takes what is left over
-    piece = size if count == 1 else CHUNK
-    started = _tiktok(
-        URLS["tt_inbox"],
-        {"source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": piece, "total_chunk_count": count}},
-    )
-    link, publish_id = started.get("upload_url"), str(started.get("publish_id") or "")
-    if not link:
-        raise DirectError("TikTok did not start the upload. Try again.")
+    return {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": size if count == 1 else CHUNK, "total_chunk_count": count}
+
+
+def _tiktok_bytes(link: str, video: Path, source: dict[str, Any], tell: Callable[[float], None]) -> None:
+    size, piece, count = source["video_size"], source["chunk_size"], source["total_chunk_count"]
     mime = mimetypes.guess_type(video.name)[0] or "video/mp4"
     with video.open("rb") as fh:
         for i in range(count):
@@ -605,14 +631,110 @@ def _send_tiktok(video: Path, tell: Callable[[float], None]) -> dict[str, Any]:
                         raise
                 time.sleep(min(2**attempt, 16))
             tell((i + 1) / count)
-    note = "Sent to your TikTok inbox. Open TikTok, tap the message, add your text and post it."
-    for _ in range(10):  # TikTok checks the file after it arrives
-        state = _tiktok(URLS["tt_status"], {"publish_id": publish_id})
+
+
+def _tiktok_upload(url: str, extra: dict[str, Any], video: Path, tell: Callable[[float], None], tries: int) -> tuple[str, bool]:
+    """Start, send the file, and wait for TikTok's check. Returns (its id, is it finished)."""
+    source = _source(video.stat().st_size)
+    started = _tiktok(url, {"source_info": source} | extra)
+    link, publish_id = started.get("upload_url"), str(started.get("publish_id") or "")
+    if not link:
+        raise DirectError("TikTok did not start the upload. Try again.")
+    _tiktok_bytes(link, video, source, tell)
+    for _ in range(tries):  # TikTok checks the file after it arrives
+        try:
+            state = _tiktok(URLS["tt_status"], {"publish_id": publish_id})
+        except (DirectError, OSError):
+            state = {}  # the video is there already, so a failed question must not make anyone send it twice
         if state.get("status") == "FAILED":
             raise DirectError(f"TikTok could not use this video: {str(state.get('fail_reason') or 'no reason given').replace('_', ' ')}.")
         if state.get("status") in {"SEND_TO_USER_INBOX", "PUBLISH_COMPLETE"}:
-            break
+            return publish_id, True
         time.sleep(3)
-    else:
-        note = "TikTok has the video and is still checking it. Look in your TikTok inbox in a few minutes."
+    return publish_id, False
+
+
+def _send_tiktok(video: Path, tell: Callable[[float], None]) -> dict[str, Any]:
+    publish_id, finished = _tiktok_upload(URLS["tt_inbox"], {}, video, tell, 10)
+    note = (
+        "Sent to your TikTok inbox. Open TikTok, tap the message, add your text and post it."
+        if finished
+        else "TikTok has the video and is still checking it. Look in your TikTok inbox in a few minutes."
+    )
+    return {"platform": "tiktok", "id": publish_id, "url": "", "note": note}
+
+
+# --- straight to the TikTok profile ---------------------------------------- #
+
+TT_PRIVACY = {
+    "PUBLIC_TO_EVERYONE": "Everyone",
+    "FOLLOWER_OF_CREATOR": "Followers",
+    "MUTUAL_FOLLOW_FRIENDS": "Friends",
+    "SELF_ONLY": "Only me",
+}
+
+
+def creator() -> dict[str, Any]:
+    """What TikTok lets this person choose right now. It has to be asked before every post."""
+    if not can_post_to_profile("tiktok"):
+        raise DirectError("Posting to your TikTok profile is not turned on. Open Social accounts and turn it on.")
+    try:
+        doc = _tiktok(URLS["tt_creator"], {})
+    except OSError as exc:
+        raise DirectError("Could not reach TikTok. Check the internet connection.") from exc
+    offered = doc.get("privacy_level_options")
+    return {
+        "name": str(doc.get("creator_nickname") or _account("tiktok").get("name") or "TikTok")[:100],
+        "username": str(doc.get("creator_username") or "")[:100],
+        "privacy": [{"id": x, "name": TT_PRIVACY[x]} for x in (offered if isinstance(offered, list) else []) if x in TT_PRIVACY],
+        "comment": doc.get("comment_disabled") is not True,
+        "duet": doc.get("duet_disabled") is not True,
+        "stitch": doc.get("stitch_disabled") is not True,
+        "max_seconds": int(doc.get("max_video_post_duration_sec") or 0),
+    }
+
+
+def _caption(text: str) -> str:
+    """TikTok allows 2,200 UTF-16 units, and an emoji takes two."""
+    return text.strip().encode("utf-16-le")[:4400].decode("utf-16-le", "ignore").strip()
+
+
+def _seconds(video: Path) -> float:
+    from twistclip.media.probe import probe
+
+    try:
+        return float(probe(video).get("duration_ms") or 0) / 1000
+    except Exception:  # TikTok checks the length itself, so an unreadable file is its call
+        return 0.0
+
+
+def _post_tiktok(
+    video: Path, content: str, when: str, date: str | None, chosen: dict[str, Any], tell: Callable[[float], None]
+) -> dict[str, Any]:
+    if when == "schedule":
+        at = datetime.fromisoformat(_utc(date or "").replace("Z", "+00:00"))
+        if at.timestamp() > time.time() + 60:
+            raise DirectError("TikTok cannot wait for a time when a video goes straight to your profile. Choose Now.")
+    may = creator()
+    names = {x["id"]: x["name"] for x in may["privacy"]}
+    privacy = str(chosen.get("privacy") or "")
+    if privacy not in names:
+        raise DirectError("Choose who can see the TikTok video.")
+    paid, own_brand = chosen.get("paid") is True, chosen.get("own_brand") is True
+    if paid and privacy == "SELF_ONLY":
+        raise DirectError("TikTok does not allow a paid partnership that only you can see. Choose who can see it again.")
+    length = _seconds(video)
+    if may["max_seconds"] and length > may["max_seconds"]:
+        raise DirectError(f"This video is {round(length)} seconds long. TikTok lets this account post up to {may['max_seconds']} seconds.")
+    info = {
+        "title": _caption(content),
+        "privacy_level": privacy,
+        **{f"disable_{k}": not (may[k] and chosen.get(k) is True) for k in ("comment", "duet", "stitch")},
+        "brand_content_toggle": paid,
+        "brand_organic_toggle": own_brand,
+        "is_aigc": chosen.get("ai") is True,
+    }
+    publish_id, finished = _tiktok_upload(URLS["tt_direct"], {"post_info": info}, video, tell, 40)
+    who = "Only you can see it." if privacy == "SELF_ONLY" else f"Who can see it: {names[privacy]}."
+    note = f"Posted to your TikTok profile. {who}" if finished else "TikTok has the video and is still working on it. It shows on your profile in a few minutes."
     return {"platform": "tiktok", "id": publish_id, "url": "", "note": note}
