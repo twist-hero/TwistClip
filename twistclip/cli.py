@@ -150,7 +150,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
         }
         # One machine-readable line on stdout: the desktop shell parses this and
         # nothing else. Human lines go to stderr above it.
-        print("TWISTCLIP_READY " + json.dumps(payload), flush=True)
+        if launcher_ui:
+            # stderr: the launcher script keeps stdout for its own result.
+            opened = " Opening it in your browser." if getattr(args, "open_browser", False) else ""
+            os.system("")  # turns on colour codes in this Windows console
+            print(f"   \x1b[38;2;74;222;128m\u25cf  TwistClip is running.\x1b[0m{opened}", file=sys.stderr, flush=True)
+        else:
+            print("TWISTCLIP_READY " + json.dumps(payload), flush=True)
         if getattr(args, "open_browser", False):
             try:
                 import webbrowser
@@ -159,14 +165,17 @@ def cmd_serve(args: argparse.Namespace) -> int:
             except Exception:  # noqa: BLE001 - opening a browser is only a convenience
                 pass
 
+    # Start-TwistClip.bat has already shown the address and folders in its own window.
+    launcher_ui = os.environ.get("TWISTCLIP_LAUNCHER_UI") == "1" and sys.stderr.isatty() and not args.watch_parent
     display_host = "localhost" if host in {"127.0.0.1", "localhost", "::1", "[::1]"} else host
     from twistclip.domain.models import ENGINE_VERSION
 
-    print(f"TWISTCLIP v{ENGINE_VERSION} listening on http://{display_host}:{actual_port}")
-    print(f"  version   {ENGINE_VERSION}")
-    print(f"  data      {settings.get().data_dir}")
-    print(f"  workspace {cfg}")
-    sys.stdout.flush()
+    if not launcher_ui:
+        print(f"TWISTCLIP v{ENGINE_VERSION} listening on http://{display_host}:{actual_port}")
+        print(f"  version   {ENGINE_VERSION}")
+        print(f"  data      {settings.get().data_dir}")
+        print(f"  workspace {cfg}")
+        sys.stdout.flush()
 
     threading.Thread(target=_announce, name="ready-announce", daemon=True).start()
     server.run(sockets=[sock])

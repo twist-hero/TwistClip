@@ -41,11 +41,94 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $Root
 
-function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }
-function Step([string]$Text) { Write-Host ""; Write-Host ("  > " + $Text) -ForegroundColor Cyan }
-function Ok([string]$Text) { Write-Host ("    [ok] " + $Text) -ForegroundColor Green }
-function Warn([string]$Text) { Write-Host ("    [!!] " + $Text) -ForegroundColor Yellow }
-function Fail([string]$Text) { Write-Host ("    [XX] " + $Text) -ForegroundColor Red }
+# --------------------------------------------------------------------------- #
+# Look: colours and line characters
+#
+# The pro look needs a real console window with colour support that is wide
+# enough. Everything else (piped output, old consoles, NO_COLOR) gets plain text.
+# This file stays ASCII, so special characters are built from their codes.
+# --------------------------------------------------------------------------- #
+
+$script:UiPro = $false
+try {
+  $script:UiPro = (-not [Console]::IsOutputRedirected) -and
+    [bool]$Host.UI.SupportsVirtualTerminal -and
+    (-not $env:NO_COLOR) -and
+    ([int][Console]::WindowWidth -ge 76)
+} catch { $script:UiPro = $false }
+
+$script:UiEsc = [string][char]27
+$script:UiInCard = $false
+$script:UiBusyLen = 0
+$script:UiRgb = @{
+  Cyan     = '167;164;255'
+  DarkCyan = '92;88;190'
+  Green    = '74;222;128'
+  Yellow   = '255;201;77'
+  Red      = '255;107;94'
+  White    = '245;245;247'
+  Gray     = '184;185;194'
+  DarkGray = '124;126;141'
+}
+$script:UiGlyph = @{ H = '-'; V = '|'; TL = '+'; TR = '+'; BL = '+'; BR = '+'; Full = '#'; Run = '='; Head = '>'; Empty = '.'; BarL = '['; BarR = ']'; Done = '[x] '; Now = '[>] '; Todo = '[ ] ' }
+if ($script:UiPro) {
+  $full = [string][char]0x2588
+  $dot = [string][char]0x25CF
+  $script:UiGlyph = @{
+    H = [string][char]0x2500; V = [string][char]0x2502
+    TL = [string][char]0x250C; TR = [string][char]0x2510; BL = [string][char]0x2514; BR = [string][char]0x2518
+    Full = $full; Run = $full; Head = $full; Empty = [string][char]0x2591; BarL = ''; BarR = ''
+    Done = ([string][char]0x221A + ' '); Now = ($dot + ' '); Todo = ([string][char]0x00B7 + ' ')
+  }
+}
+
+function Write-Ui([string]$Text, [string]$Color = '', [switch]$NoNewline) {
+  if ($script:UiPro -and $Color -and $script:UiRgb.ContainsKey($Color)) {
+    Write-Host ($script:UiEsc + '[38;2;' + $script:UiRgb[$Color] + 'm' + $Text + $script:UiEsc + '[0m') -NoNewline:$NoNewline
+  } elseif ($Color) {
+    Write-Host $Text -ForegroundColor $Color -NoNewline:$NoNewline
+  } else {
+    Write-Host $Text -NoNewline:$NoNewline
+  }
+}
+
+# A short "working on it" line that disappears when the next message is written.
+function Show-Busy([string]$Text) {
+  if (-not $script:UiPro) { return }
+  Clear-Busy
+  $line = '   ' + $script:UiGlyph.Todo + ' ' + $Text + '...'
+  Write-Ui $line 'DarkGray' -NoNewline
+  $script:UiBusyLen = $line.Length
+}
+
+function Clear-Busy {
+  if ($script:UiBusyLen -gt 0) {
+    Write-Host ("`r" + (' ' * $script:UiBusyLen) + "`r") -NoNewline
+    $script:UiBusyLen = 0
+  }
+}
+
+function Write-Mark([string]$Plain, [int]$Code, [string]$Text, [string]$Color) {
+  Clear-Busy
+  if ($script:UiPro) {
+    Write-Ui ('   ' + [string][char]$Code + '  ') $Color -NoNewline
+    $textColor = $Color
+    if ($Color -eq 'Green') { $textColor = 'White' }
+    Write-Ui $Text $textColor
+  } else {
+    Write-Host ('    [' + $Plain + '] ' + $Text) -ForegroundColor $Color
+  }
+}
+
+function Say([string]$Text, [string]$Color = 'Gray') {
+  Clear-Busy
+  if ($script:UiPro -and $Text.StartsWith('    ')) { $Text = '  ' + $Text }
+  Write-Ui $Text $Color
+}
+function Step([string]$Text) { Clear-Busy; Write-Host ""; Write-Ui ("  > " + $Text) 'Cyan' }
+function Ok([string]$Text) { Write-Mark 'ok' 0x221A $Text 'Green' }
+function Warn([string]$Text) { Write-Mark '!!' 0x0021 $Text 'Yellow' }
+function Fail([string]$Text) { Write-Mark 'XX' 0x00D7 $Text 'Red' }
 
 function Fatal([string]$Message) {
   Fail $Message
@@ -90,12 +173,27 @@ function Get-DataDir {
 }
 
 function Write-Field([string]$Label, [string]$Value, [string]$Color = 'White') {
+  if ($script:UiPro) {
+    if ($script:UiInCard) {
+      $room = 53
+      if ($Value.Length -gt $room) { $Value = $Value.Substring(0, 17) + '...' + $Value.Substring($Value.Length - ($room - 20)) }
+      Write-Ui ('  ' + $script:UiGlyph.V) 'DarkCyan' -NoNewline
+      Write-Ui ('  {0,-11}' -f $Label) 'DarkGray' -NoNewline
+      Write-Ui $Value.PadRight($room + 2) $Color -NoNewline
+      Write-Ui $script:UiGlyph.V 'DarkCyan'
+      return
+    }
+    Write-Ui ('   {0,-11}' -f $Label) 'DarkGray' -NoNewline
+    Write-Ui $Value $Color
+    return
+  }
   Write-Host ("  {0,-10} " -f ($Label + ':')) -ForegroundColor DarkGray -NoNewline
   Write-Host $Value -ForegroundColor $Color
 }
 
 function Write-Rule([string]$Char = '-', [string]$Color = 'DarkGray') {
-  Write-Host ("  " + ($Char * 68)) -ForegroundColor $Color
+  if ($script:UiPro) { $Char = $script:UiGlyph.H }
+  Write-Ui ("  " + ($Char * 68)) $Color
 }
 
 # --------------------------------------------------------------------------- #
@@ -124,17 +222,21 @@ $script:UiPanelLineWidth = 0
 $script:UiPanelContentWidth = 0
 
 function Write-UiBoxTop([string]$Color = 'DarkCyan') {
-  Write-Host ('  +' + ('-' * 68) + '+') -ForegroundColor $Color
+  Clear-Busy
+  $g = $script:UiGlyph
+  Write-Ui ('  ' + $g.TL + ($g.H * 68) + $g.TR) $Color
 }
 
 function Write-UiBoxTitle([string]$Title, [string]$Color = 'Cyan') {
   $text = [string]$Title
   if ($text.Length -gt 64) { $text = $text.Substring(0, 64) }
-  Write-Host ('  |  ' + $text.PadRight(64) + '  |') -ForegroundColor $Color
+  $g = $script:UiGlyph
+  Write-Ui ('  ' + $g.V + '  ' + $text.PadRight(64) + '  ' + $g.V) $Color
 }
 
 function Write-UiBoxBottom([string]$Color = 'DarkCyan') {
-  Write-Host ('  +' + ('-' * 68) + '+') -ForegroundColor $Color
+  $g = $script:UiGlyph
+  Write-Ui ('  ' + $g.BL + ($g.H * 68) + $g.BR) $Color
 }
 
 function Get-UiConsoleWidth {
@@ -166,11 +268,7 @@ function Write-UiSegments {
   foreach ($seg in $Segments) {
     $text = [string]$seg.Text
     if ($text.Length -eq 0) { continue }
-    if ($seg.Color) {
-      Write-Host -NoNewline $text -ForegroundColor $seg.Color
-    } else {
-      Write-Host -NoNewline $text
-    }
+    Write-Ui $text ([string]$seg.Color) -NoNewline
   }
   if (-not $NoNewline) { Write-Host '' }
 }
@@ -178,7 +276,7 @@ function Write-UiSegments {
 function New-UiBoxedRow {
   param([object[]]$Content, [int]$ContentWidth)
   $out = @()
-  $out += @{ Text = '  | '; Color = 'DarkGray' }
+  $out += @{ Text = ('  ' + $script:UiGlyph.V + ' '); Color = 'DarkGray' }
   $used = 0
   foreach ($seg in $Content) {
     if ($used -ge $ContentWidth) { break }
@@ -192,7 +290,7 @@ function New-UiBoxedRow {
   if ($used -lt $ContentWidth) {
     $out += @{ Text = (' ' * ($ContentWidth - $used)); Color = $null }
   }
-  $out += @{ Text = ' |'; Color = 'DarkGray' }
+  $out += @{ Text = (' ' + $script:UiGlyph.V); Color = 'DarkGray' }
   return $out
 }
 
@@ -200,11 +298,12 @@ function New-UiBarSegments {
   param([int]$Percent, [int]$BarWidth, [int]$Tick)
   if ($BarWidth -lt 4) { $BarWidth = 4 }
   $segs = @()
-  $segs += @{ Text = '['; Color = 'DarkGray' }
+  $g = $script:UiGlyph
+  $segs += @{ Text = $g.BarL; Color = 'DarkGray' }
   $chars = @()
   $colors = @()
   for ($i = 0; $i -lt $BarWidth; $i++) {
-    $chars += '.'
+    $chars += $g.Empty
     $colors += 'DarkGray'
   }
   if ($Percent -ge 0) {
@@ -212,11 +311,11 @@ function New-UiBarSegments {
     $filled = [int][Math]::Floor(($p * $BarWidth) / 100)
     if ($filled -gt $BarWidth) { $filled = $BarWidth }
     for ($i = 0; $i -lt $filled; $i++) {
-      $chars[$i] = '#'
+      $chars[$i] = $g.Full
       $colors[$i] = 'Cyan'
     }
     if ($filled -lt $BarWidth) {
-      $chars[$filled] = '>'
+      $chars[$filled] = $g.Head
       $colors[$filled] = 'White'
     }
   } else {
@@ -233,10 +332,10 @@ function New-UiBarSegments {
       $idx = $pos + $i
       if ($idx -ge 0 -and $idx -lt $BarWidth) {
         if ($i -eq ($span - 1)) {
-          $chars[$idx] = '>'
+          $chars[$idx] = $g.Head
           $colors[$idx] = 'White'
         } else {
-          $chars[$idx] = '='
+          $chars[$idx] = $g.Run
           $colors[$idx] = 'Cyan'
         }
       }
@@ -253,7 +352,7 @@ function New-UiBarSegments {
     $runColor = $colors[$i]
   }
   if ($run.Length -gt 0) { $segs += @{ Text = $run; Color = $runColor } }
-  $segs += @{ Text = ']'; Color = 'DarkGray' }
+  $segs += @{ Text = $g.BarR; Color = 'DarkGray' }
   return $segs
 }
 
@@ -288,6 +387,7 @@ function Write-UiSpinner {
     [switch]$AllowCancel
   )
   if (-not $script:UiCanAnimate) { return }
+  Clear-Busy
   if ($script:UiCanPosition -and $Title) {
     $panelDone = $false
     try {
@@ -321,13 +421,13 @@ function Write-UiSpinner {
           if (-not $name) { continue }
           if ($i -gt 0) { $stepSegs += @{ Text = '  '; Color = $null } }
           if ($StageIndex -gt $i) {
-            $stepSegs += @{ Text = '[x] '; Color = 'DarkGray' }
+            $stepSegs += @{ Text = $script:UiGlyph.Done; Color = 'DarkGray' }
             $stepSegs += @{ Text = $name; Color = 'Gray' }
           } elseif ($StageIndex -eq $i) {
-            $stepSegs += @{ Text = '[>] '; Color = 'Cyan' }
+            $stepSegs += @{ Text = $script:UiGlyph.Now; Color = 'Cyan' }
             $stepSegs += @{ Text = $name; Color = 'Cyan' }
           } else {
-            $stepSegs += @{ Text = '[ ] '; Color = 'DarkGray' }
+            $stepSegs += @{ Text = $script:UiGlyph.Todo; Color = 'DarkGray' }
             $stepSegs += @{ Text = $name; Color = 'DarkGray' }
           }
         }
@@ -373,16 +473,17 @@ function Write-UiSpinner {
         $cleanTitle = Limit-UiText $Title ($inner - 5)
         $topSegs = @()
         if ($cleanTitle) {
+          $g = $script:UiGlyph
           $labelPart = '-- ' + $cleanTitle + ' '
           $dashCount = $inner - $labelPart.Length
           if ($dashCount -lt 0) { $dashCount = 0 }
-          $topSegs += @{ Text = '  +-- '; Color = 'DarkGray' }
+          $topSegs += @{ Text = ('  ' + $g.TL + ($g.H * 2) + ' '); Color = 'DarkGray' }
           $topSegs += @{ Text = $cleanTitle; Color = 'Cyan' }
-          $topSegs += @{ Text = (' ' + ('-' * $dashCount) + '+'); Color = 'DarkGray' }
+          $topSegs += @{ Text = (' ' + ($g.H * $dashCount) + $g.TR); Color = 'DarkGray' }
         } else {
-          $topSegs += @{ Text = ('  +' + ('-' * $inner) + '+'); Color = 'DarkGray' }
+          $topSegs += @{ Text = ('  ' + $script:UiGlyph.TL + ($script:UiGlyph.H * $inner) + $script:UiGlyph.TR); Color = 'DarkGray' }
         }
-        $bottomSegs = @(@{ Text = ('  +' + ('-' * $inner) + '+'); Color = 'DarkGray' })
+        $bottomSegs = @(@{ Text = ('  ' + $script:UiGlyph.BL + ($script:UiGlyph.H * $inner) + $script:UiGlyph.BR); Color = 'DarkGray' })
         $script:UiPanelLineWidth = $lineWidth
         $script:UiPanelContentWidth = $contentWidth
         Write-UiSegments $topSegs
@@ -828,6 +929,61 @@ function Get-FfmpegVersion([string]$Dir) {
   return ''
 }
 
+# Big block logo. The rows use stand-ins (7 J L F = |) for the double line characters.
+function Write-ProLogo {
+  $rows = @(
+    '########7##7    ##7##7#######7########7 ######7##7     ##7######7 ',
+    'L==##F==J##|    ##|##|##F====JL==##F==J##F====J##|     ##|##F==##7',
+    '   ##|   ##| #7 ##|##|#######7   ##|   ##|     ##|     ##|######FJ',
+    '   ##|   ##|###7##|##|L====##|   ##|   ##|     ##|     ##|##F===J ',
+    '   ##|   L###F###FJ##|#######|   ##|   L######7#######7##|##|     ',
+    '   L=J    L==JL==J L=JL======J   L=J    L=====JL======JL=JL=J     '
+  )
+  $map = @{ '#' = 0x2588; '7' = 0x2557; 'J' = 0x255D; 'L' = 0x255A; 'F' = 0x2554; '=' = 0x2550; '|' = 0x2551 }
+  # Night violet to sunset orange, the colours of the picture in AI setup.
+  $from = @(124, 120, 255)
+  $to = @(255, 170, 110)
+  foreach ($row in $rows) {
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('   ')
+    for ($i = 0; $i -lt $row.Length; $i++) {
+      $c = [string]$row[$i]
+      if ($c -eq ' ') { [void]$sb.Append(' '); continue }
+      if (($i % 3) -eq 0 -or $row[$i - 1] -eq ' ' -or $row[$i - 2] -eq ' ') {
+        $t = $i / ($row.Length - 1)
+        $rgb = foreach ($k in 0..2) { [int]($from[$k] + ($to[$k] - $from[$k]) * $t) }
+        [void]$sb.Append($script:UiEsc + '[38;2;' + ($rgb -join ';') + 'm')
+      }
+      [void]$sb.Append([char]$map[$c])
+    }
+    [void]$sb.Append($script:UiEsc + '[0m')
+    Write-Host $sb.ToString()
+  }
+}
+
+# Old console windows can open with the blocky raster font, which has no smooth
+# line characters. Use Consolas there. Windows Terminal ignores this.
+function Set-ProFont {
+  try {
+    Add-Type -Namespace TwistClip -Name ConsoleFont -ErrorAction Stop -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct Info { public uint Size; public uint Index; public short X; public short Y; public int Family; public int Weight;
+  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Face; }
+[DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool GetCurrentConsoleFontEx(IntPtr h, bool max, ref Info i);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool SetCurrentConsoleFontEx(IntPtr h, bool max, ref Info i);
+public static void Smooth() {
+  IntPtr h = GetStdHandle(-11);
+  Info i = new Info(); i.Size = (uint)Marshal.SizeOf(i);
+  if (!GetCurrentConsoleFontEx(h, false, ref i) || (i.Family & 4) != 0) return;
+  i.Index = 0; i.X = 0; i.Y = 18; i.Family = 54; i.Weight = 400; i.Face = "Consolas";
+  SetCurrentConsoleFontEx(h, false, ref i);
+}
+'@
+    [TwistClip.ConsoleFont]::Smooth()
+  } catch {}
+}
+
 function Show-Banner {
   $version = Get-AppVersion
   $build = 'dev'
@@ -835,6 +991,18 @@ function Show-Banner {
     $sha = Get-LocalSha
     if ($sha) { $build = Get-ShortSha $sha }
   } catch {}
+
+  if ($script:UiPro) {
+    Set-ProFont
+    Write-Host ''
+    Write-ProLogo
+    Write-Host ''
+    Write-Host ('   ' + $script:UiEsc + '[48;2;245;245;247m' + $script:UiEsc + '[38;2;17;18;20m PRO ' + $script:UiEsc + '[0m') -NoNewline
+    Write-Ui '  Long videos in. Captioned short clips out.' 'White' -NoNewline
+    Write-Ui (("v{0} {1} {2}" -f $version, [string][char]0x00B7, $build).PadLeft(20)) 'DarkGray'
+    Write-Host ''
+    return
+  }
 
   Write-Host ''
   foreach ($row in @(
@@ -1553,7 +1721,9 @@ function Update-TwistClipViaZip {
 function Update-TwistClip {
   param([switch]$Quiet, [switch]$Prompt)
   $source = Get-UpdateSource
+  Show-Busy 'Checking for a new version'
   $remote = Get-RemoteSha $source
+  Clear-Busy
   if (-not $remote) {
     if (-not $Quiet) {
       Warn "Update check skipped (could not reach GitHub). Starting the installed version."
@@ -1695,6 +1865,7 @@ function Invoke-Main {
   $venvDir = Join-Path $Root '.venv'
   $venvPy = Join-Path $venvDir 'Scripts\python.exe'
   $pyLabel = ''
+  Show-Busy 'Checking Python'
 
   if (Test-PythonOk $venvPy) {
     $pyVer = Get-PythonVersion $venvPy
@@ -1759,6 +1930,7 @@ function Invoke-Main {
       }
     } catch {}
   }
+  Show-Busy 'Checking Python packages'
   $needInstall = -not (Test-PythonDeps $venvPy)
   if (-not $needInstall -and $pyHash) {
     if ($readyHash -ne $pyHash) { $needInstall = $true }
@@ -1798,6 +1970,7 @@ function Invoke-Main {
 
   # ---- 4b. ClipsAI (optional scorer) -------------------------------------- #
   $clipsaiOk = $false
+  Show-Busy 'Checking the clip finder'
   try {
     & $venvPy -c "import clipsai" 2>$null
     if ($LASTEXITCODE -eq 0) { $clipsaiOk = $true }
@@ -1811,10 +1984,15 @@ function Invoke-Main {
     try { $clipsaiSkip = ((Get-Content -LiteralPath $clipsaiFailed -Raw -ErrorAction Stop).Trim() -eq $clipsaiPy) } catch {}
   }
   if ($clipsaiSkip) {
-    Warn "ClipsAI did not install on Python $clipsaiPy before; using the heuristic scorer."
-    Say "    To try again, delete: $clipsaiFailed" 'DarkGray'
+    if ($script:UiPro) {
+      Write-Mark '' 0x00B7 "Clip finder: built-in (the optional ClipsAI does not install on Python $clipsaiPy)" 'DarkGray'
+    } else {
+      Warn "ClipsAI did not install on Python $clipsaiPy before; using the heuristic scorer."
+      Say "    To try again, delete: $clipsaiFailed" 'DarkGray'
+    }
     $clipsaiLabel = 'not installed - heuristic scorer'
   } elseif (-not $clipsaiOk) {
+    Clear-Busy
     Write-Host ''
     Write-UiBoxTop 'Cyan'
     Write-UiBoxTitle 'CLIPSAI  -  optional smart clip finder' 'Cyan'
@@ -1868,6 +2046,7 @@ function Invoke-Main {
   }
 
   # ---- 5. ffmpeg / ffprobe ------------------------------------------------ #
+  Show-Busy 'Checking the video tools'
   $ffDir = Find-FfmpegDir
   if (-not $ffDir) { $ffDir = Install-Ffmpeg }
   $ffLabel = ''
@@ -1877,7 +2056,7 @@ function Invoke-Main {
     $ffVer = Get-FfmpegVersion $ffDir
     if ($ffVer) {
       $ffLabel = $ffVer
-      Ok "ffmpeg $ffVer ready"
+      Ok ("ffmpeg " + ($ffVer -split '-')[0] + " is ready")
     } else {
       $ffLabel = 'ready'
       Ok "ffmpeg ready ($ffDir)"
@@ -1894,21 +2073,38 @@ function Invoke-Main {
     $shaNow = Get-LocalSha
     if ($shaNow) { $buildLabel = Get-ShortSha $shaNow }
   } catch {}
-  Write-Host ''
-  Write-Rule '=' 'DarkCyan'
-  Write-Host "   TWISTCLIP READY" -ForegroundColor Green
-  Write-Field 'Version' ("v{0}  (build {1})" -f (Get-AppVersion), $buildLabel) 'White'
-  Write-Field 'URL' $url 'Cyan'
-  if ($pyLabel) { Write-Field 'Python' $pyLabel 'White' }
-  if ($packagesLabel) { Write-Field 'Packages' $packagesLabel 'White' }
-  if ($clipsaiLabel) { Write-Field 'ClipsAI' $clipsaiLabel 'White' }
-  if ($ffLabel) { Write-Field 'ffmpeg' $ffLabel 'White' }
-  Write-Field 'Data' (Get-DataDir) 'Gray'
-  Write-Rule '=' 'DarkCyan'
-  Write-Host ''
-  Step "Starting server..."
-  Say "    Keep this window open while you use the app. Press Ctrl+C to stop." 'DarkGray'
-  Say ""
+  Clear-Busy
+  if ($script:UiPro) {
+    Write-Host ''
+    Write-UiBoxTop
+    $script:UiInCard = $true
+    Write-Field 'Address' $url 'Cyan'
+    Write-Field 'Your data' (Get-DataDir) 'Gray'
+    Write-Field 'Folder' $Root 'Gray'
+    $script:UiInCard = $false
+    Write-UiBoxBottom
+    Write-Host ''
+    Write-Ui '   Keep this window open while you use TwistClip. Press Ctrl+C to stop.' 'DarkGray'
+    Write-Host ''
+    # The server then writes one clean line when it is really up (see cmd_serve).
+    $env:TWISTCLIP_LAUNCHER_UI = '1'
+  } else {
+    Write-Host ''
+    Write-Rule '=' 'DarkCyan'
+    Write-Host "   TWISTCLIP READY" -ForegroundColor Green
+    Write-Field 'Version' ("v{0}  (build {1})" -f (Get-AppVersion), $buildLabel) 'White'
+    Write-Field 'URL' $url 'Cyan'
+    if ($pyLabel) { Write-Field 'Python' $pyLabel 'White' }
+    if ($packagesLabel) { Write-Field 'Packages' $packagesLabel 'White' }
+    if ($clipsaiLabel) { Write-Field 'ClipsAI' $clipsaiLabel 'White' }
+    if ($ffLabel) { Write-Field 'ffmpeg' $ffLabel 'White' }
+    Write-Field 'Data' (Get-DataDir) 'Gray'
+    Write-Rule '=' 'DarkCyan'
+    Write-Host ''
+    Step "Starting server..."
+    Say "    Keep this window open while you use the app. Press Ctrl+C to stop." 'DarkGray'
+    Say ""
+  }
 
   $serverArgs = @('-X', 'utf8', '-m', 'twistclip.cli', 'serve', '--port', "$chosen", '--log-level', 'warning')
   if (-not $NoBrowser) { $serverArgs += '--open-browser' }
