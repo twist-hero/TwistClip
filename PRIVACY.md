@@ -2,8 +2,8 @@
 
 Last updated: 23 December 2026
 
-TwistClip runs on your own computer. The people who make TwistClip do not run a server for it, do not
-collect your data and cannot see your videos, keys or accounts.
+TwistClip runs on your own computer. The people who make TwistClip do not collect your data and cannot
+see your videos or keys.
 
 ## What is stored, and where
 
@@ -12,8 +12,7 @@ computer. On Windows, keys and sign-ins are encrypted for your Windows account.
 
 ## What is sent to other services
 
-Something is sent only when you use the feature that needs it, and it goes straight from your computer
-to that service:
+Something is sent only when you use the feature that needs it:
 
 - **Groq**: the sound of a video, to write captions, when you add a Groq key.
 - **OpenRouter**: text from a video, to choose moments and write titles, when you add an OpenRouter key.
@@ -21,6 +20,8 @@ to that service:
 - **TikTok, YouTube or Postiz**: the video you choose to send, and the text you wrote where the service
   accepts it.
 - **GitHub and software download sites**: a request to look for updates or to get parts TwistClip needs.
+- **twistclip.site**: a request to see whether TikTok sign-in is available, when you open the Social
+  accounts page, and the sign-in itself, as described below.
 
 Each service handles what it receives under its own privacy policy.
 
@@ -29,6 +30,14 @@ Each service handles what it receives under its own privacy policy.
 When you connect TikTok, TwistClip receives your display name, your TikTok ID for this app, and a
 sign-in token. The name is shown in the app. The token is used only to send the videos you choose to
 your TikTok inbox. TwistClip does not read your videos, messages or followers.
+
+If you press **Connect TikTok** without using your own TikTok app, the sign-in passes through
+twistclip.site, because TikTok requires a secret code that cannot be inside a public program. The site
+passes the sign-in code or token to TikTok and hands the answer back to your computer. It does this when
+you connect, when the sign-in is renewed and when you disconnect. It does not store or log your codes,
+tokens or TikTok details. Your videos never pass through it: they go straight from your computer to
+TikTok. The site is hosted by Vercel, which may keep short technical records of requests, such as an
+internet address and the time.
 
 ## YouTube
 

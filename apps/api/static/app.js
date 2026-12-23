@@ -3837,7 +3837,7 @@ document.addEventListener("click", async (event) => {
         const old = busyButton(target, "Opening the sign-in...");
         try {
           if (action === "direct-save") await projects.saveDirect(platform);
-          const res = await api(`/direct/${platform}/connect`, { method: "POST" });
+          const res = await api(`/direct/${platform}/connect${target.dataset.onePress ? "?one_press=true" : ""}`, { method: "POST" });
           window.open(res.url, "_blank", "noopener");
           toast("Finish signing in on the page that opened.");
           projects.waitForDirect(platform).then((name) => { if (name) { facelessState().integrationsLoaded = false; toast(`${name} is connected.`); } }).catch(() => {});

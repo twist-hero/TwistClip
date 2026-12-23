@@ -35,6 +35,7 @@ class Platform:
         self.scope = None
         self.fail = {}  # path -> list of (status, doc), used up one by one
         self.tiktok_state = "SEND_TO_USER_INBOX"
+        self.site = {"ready": True, "client_key": "twistclip-key", "approved": True}
 
     def of(self, path):
         return [s for s in self.seen if s[1].split("?")[0] == path]
@@ -92,6 +93,12 @@ def platform(monkeypatch):
                 return self.answer(
                     200, {"access_token": f"tt-access-{p.refresh}", "refresh_token": f"tt-refresh-{p.refresh}", "expires_in": 7200, "scope": scope}
                 )
+            if path == "/site":
+                return self.answer(200, p.site)
+            if path == "/site_token":
+                p.refresh += 1
+                doc = {"access_token": f"tt-access-{p.refresh}", "refresh_token": f"tt-refresh-{p.refresh}", "expires_in": 7200, "scope": direct.SCOPES["tiktok"]}
+                return self.answer(200, doc)
             if path == "/tt_user":
                 return self.answer(200, {"data": {"user": {"display_name": "meclips"}}, "error": {"code": "ok"}})
             if path == "/tt_inbox":
@@ -125,6 +132,7 @@ def clean():
         settings.refresh()
         direct._ACCESS.clear()
         direct._STATES.clear()
+        direct._SITE.update(at=0.0, doc={})
 
     wipe()
     yield
@@ -316,6 +324,82 @@ def test_tiktok_refusals_are_explained(platform, video):
     with pytest.raises(direct.DirectError) as err:
         direct.post("tiktok", video)
     assert "file format check failed" in str(err.value)
+
+
+# --- TikTok with TwistClip's own app --------------------------------------- #
+
+
+def _one_press():
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(direct.authorize_url("tiktok", 8080, own=False)).query))
+    return query, direct.finish_sign_in("tiktok", "the-code", query["state"])
+
+
+def test_one_press_needs_no_codes(platform, video):
+    query, name = _one_press()
+    assert name == "meclips" and query["client_key"] == "twistclip-key"
+    sent = json.loads(platform.of("/site_token")[0][3])
+    assert sent == {"grant_type": "authorization_code", "code": "the-code", "redirect_uri": query["redirect_uri"], "code_verifier": sent["code_verifier"]}
+    assert query["code_challenge"] == hashlib.sha256(sent["code_verifier"].encode()).hexdigest()
+    assert not platform.of("/tt_token") and not direct.configured("tiktok")
+    now = direct.status(8080)["tiktok"]
+    assert now["connected"] and now["one_press"]
+    direct.post("tiktok", video)
+    assert platform.video == video.read_bytes()
+
+
+def test_one_press_renews_and_ends_through_the_site(platform):
+    _one_press()
+    direct._ACCESS.clear()
+    assert direct._access("tiktok") == "tt-access-2"
+    direct._ACCESS.clear()
+    direct._access("tiktok")
+    assert json.loads(platform.of("/site_token")[-1][3]) == {"grant_type": "refresh_token", "refresh_token": "tt-refresh-2"}
+    direct.disconnect("tiktok")
+    assert json.loads(platform.of("/site_revoke")[0][3]) == {"token": "tt-access-3"}
+    assert not platform.of("/tt_revoke") and not direct.connected("tiktok")
+
+
+def test_a_site_that_is_down_does_not_end_the_sign_in(platform, video):
+    _one_press()
+    for status, doc in ((503, {"error": "not_ready"}), (429, {}), (403, {}), (404, {})):
+        direct._ACCESS.clear()
+        platform.fail["/site_token"] = [(status, doc)]
+        with pytest.raises(direct.DirectError) as err:
+            direct.post("tiktok", video)
+        assert "having trouble" in str(err.value)
+    direct._ACCESS.clear()
+    platform.fail["/site_token"] = [(400, {"error": "invalid_grant"})]
+    with pytest.raises(direct.DirectError) as err:
+        direct.post("tiktok", video)
+    assert "connect again" in str(err.value)
+
+
+def test_no_button_while_the_site_does_not_offer_it(platform, client):
+    platform.site = {"ready": False}
+    assert client.get("/api/v1/direct/one-press").json() == {"tiktok": False, "approved": False}
+    r = client.post("/api/v1/direct/tiktok/connect?one_press=true")
+    assert r.status_code == 400 and "use your own TikTok app" in r.text
+    direct._SITE.update(at=0.0, doc={})
+    platform.fail["/site"] = [(500, {})]
+    assert direct.one_press() == {}
+
+
+def test_one_press_through_the_app(platform, client):
+    assert client.get("/api/v1/direct/one-press").json() == {"tiktok": True, "approved": True}
+    assert client.post("/api/v1/direct/youtube/connect?one_press=true").status_code == 400
+    url = client.post("/api/v1/direct/tiktok/connect?one_press=true").json()["url"]
+    state = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))["state"]
+    assert "TikTok is connected" in client.get("/callback/tiktok/", params={"code": "c", "state": state}).text
+
+
+def test_own_app_still_uses_its_own_codes(platform):
+    _one_press()
+    _sign_in("tiktok")
+    assert not direct.status(8080)["tiktok"]["one_press"]
+    direct._ACCESS.clear()
+    direct._access("tiktok")
+    assert b"tiktok-secret-123" in platform.of("/tt_token")[-1][3]
+    assert len(platform.of("/site_token")) == 1
 
 
 # --- all accounts together ------------------------------------------------ #

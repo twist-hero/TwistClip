@@ -298,7 +298,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     },
     tiktok: {
       name: "TikTok", id: "tiktok_client_key", secret: "tiktok_client_secret", idName: "Client key", secretName: "Client secret",
-      says: "Videos go to your TikTok inbox. You add the text and press Post in the TikTok app, because TikTok does not let a personal app do that part. Up to 5 videos can wait there each day.",
+      says: "Videos go to your TikTok inbox. You add the text and press Post in the TikTok app. Up to 5 videos can wait there each day.",
       steps: () => [
         `Sign in at <a href="https://developers.tiktok.com/apps/" target="_blank" rel="noopener">TikTok for Developers</a> and create an app. Switch it to <b>Sandbox</b> and create a sandbox. No review is needed.`,
         "Add the products <b>Login Kit</b> and <b>Content Posting API</b>.",
@@ -309,8 +309,13 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     },
   };
 
+  // TwistClip's own TikTok app, once twistclip.site offers it: { tiktok, approved }.
+  let onePress = {};
+
   function directCard(p, now) {
     const d = DIRECT[p];
+    // Someone connected with their own app keeps that card, so "Connect again" stays with their app.
+    const quick = p === "tiktok" && (now.one_press || (onePress.tiktok && !now.connected));
     const box = `<ol class="so-steps">${d.steps().map((s) => `<li>${s}</li>`).join("")}</ol>
       <div class="so-key"><input id="so-${p}-id" type="text" placeholder="${d.idName}" aria-label="${d.name} ${d.idName}" autocomplete="off" spellcheck="false">
         <input id="so-${p}-secret" type="password" placeholder="${d.secretName}" aria-label="${d.name} ${d.secretName}" autocomplete="off" spellcheck="false">
@@ -319,7 +324,12 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     return `<div class="so-state"><h2>${d.name}</h2><span class="pill ${pill[0]}">${pill[1]}</span></div>
       ${now.connected ? `<ul class="su-accounts"><li><b>${esc(now.name || d.name)}</b><span>${d.name}</span></li></ul>` : ""}
       <p class="pg-lead">${d.says}</p>
-      ${now.configured ? `<div class="fv-acts">
+      ${quick ? `${onePress.tiktok && !onePress.approved && !now.connected ? `<p class="fv-note">This is still being tested, so TikTok only lets in accounts that TwistClip has added. If TikTok refuses yours, use your own TikTok app below.</p>` : ""}
+        <div class="fv-acts">
+          ${onePress.tiktok ? `<button type="button" class="${now.connected ? "fv-btn" : "fv-make"}" data-action="direct-connect" data-platform="${p}" data-one-press="1">${ic("plug", 16)}${now.connected ? "Connect again" : `Connect ${d.name}`}</button>` : ""}
+          ${now.connected ? `<button type="button" class="fv-btn" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}</div>
+        <details class="fv-more"${now.configured && !now.connected ? " open" : ""}><summary>Use your own ${d.name} app instead</summary>
+          ${now.configured ? `<div class="fv-acts"><button type="button" class="fv-btn" data-action="direct-connect" data-platform="${p}">${ic("plug", 16)}Connect with my own app</button></div>` : ""}${box}</details>` : now.configured ? `<div class="fv-acts">
           <button type="button" class="${now.connected ? "fv-btn" : "fv-make"}" data-action="direct-connect" data-platform="${p}">${ic("plug", 16)}${now.connected ? "Connect again" : `Connect ${d.name}`}</button>
           ${now.connected ? `<button type="button" class="fv-btn" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}</div>
         <details class="fv-more"><summary>Change the ${d.idName} and secret</summary>${box}</details>` : box}`;
@@ -332,6 +342,15 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
       if (box) box.innerHTML = directCard(p, got[p] || {});
     });
     return got;
+  }
+
+  /** Ask twistclip.site without holding the page up. Nothing changes when it cannot be reached. */
+  async function offerOnePress() {
+    const got = await api("/direct/one-press").catch(() => ({}));
+    const changed = Boolean(got.tiktok) !== Boolean(onePress.tiktok) || Boolean(got.approved) !== Boolean(onePress.approved);
+    onePress = got;
+    const typing = [...document.querySelectorAll("#so-tiktok input")].some((i) => i.value || i === document.activeElement);
+    if (changed && !typing) await paintDirect("tiktok");
   }
 
   // Signing in happens in another tab, so ask until it is done.
@@ -388,7 +407,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
         </section>
         <section><h2>Ready to post</h2><div id="social-clips"></div></section>
       </div>`;
-    await Promise.all([loadAccounts(), finished(document.getElementById("social-clips"), `<p class="pg-lead">No finished videos yet. Export a clip and it shows up here.</p>`)]);
+    await Promise.all([offerOnePress(), loadAccounts(), finished(document.getElementById("social-clips"), `<p class="pg-lead">No finished videos yet. Export a clip and it shows up here.</p>`)]);
   }
 
   async function loadAccounts() {
