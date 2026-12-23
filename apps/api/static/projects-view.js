@@ -297,6 +297,8 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     youtube: {
       name: "YouTube", id: "youtube_client_id", secret: "youtube_client_secret", idName: "Client ID", secretName: "Client secret",
       says: "Post to your channel, now or at a time you choose.",
+      sees: "TwistClip sees your channel's name and uploads only the videos you choose. It does not change or delete your other videos.",
+      rules: [["YouTube terms", "https://www.youtube.com/t/terms"], ["Google privacy policy", "https://policies.google.com/privacy"]],
       testing: "Google has not checked TwistClip yet, so it shows a warning before you sign in, and only a limited number of people can connect. You can also use your own YouTube app.",
       steps: [
         ["Make a sign-in at Google", "Use the Google account that owns your channel. Choose <b>Desktop app</b>, tick the terms and press Continue. Google shows the secret only once, so keep that page open.",
@@ -308,6 +310,8 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     tiktok: {
       name: "TikTok", id: "tiktok_client_key", secret: "tiktok_client_secret", idName: "Client key", secretName: "Client secret",
       says: "Send clips to your TikTok inbox, or straight to your profile.",
+      sees: "TwistClip sees your TikTok name and sends only the videos you choose. It does not read your other videos or messages.",
+      rules: [["TikTok terms", "https://www.tiktok.com/legal/terms-of-service"]],
       testing: "This is still being tested, so TikTok only lets in accounts that TwistClip has added. If TikTok refuses yours, use your own TikTok app.",
       steps: [
         ["Make a TikTok app", "Sign in and create an app. Switch it to <b>Sandbox</b> and create a sandbox. No review is needed.",
@@ -325,6 +329,10 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
 
   const connectButton = (p, words, { quick, profile, main } = {}) =>
     `<button type="button" class="${main ? "fv-make" : "so-quiet"}" data-action="direct-connect" data-platform="${p}"${quick ? ` data-one-press="1"` : ""}${profile ? ` data-profile="1"` : ""}>${main ? ic("plug", 16) : ""}${words}</button>`;
+
+  /** What TwistClip gets from the account, shown before and after connecting. Google asks for this inside the app. */
+  const privacyNote = (d) => `<p class="so-says so-note">${d.sees} ${[["TwistClip privacy policy", "https://twistclip.site/privacy"], ...d.rules]
+    .map(([words, url]) => `<a href="${url}" target="_blank" rel="noopener">${words}</a>`).join(" ")}</p>`;
 
   /** One place a video can go. */
   const place = (on, name, says, act = "") => `<li class="${on ? "on" : ""}"><i>${on ? ic("check", 15) : ""}</i><div><b>${name}</b><p>${says}</p>${act}</div></li>`;
@@ -368,6 +376,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
       </div>
       ${now.connected ? `<ul class="so-to">${places(p, now)}</ul>` : `<p class="so-says">${d.says}</p>`}
       ${quick && offer && !offer.approved && !now.connected ? `<p class="so-says">${d.testing}</p>` : ""}
+      ${privacyNote(d)}
       <div class="so-acts">${connect}
         ${now.connected ? `<button type="button" class="so-quiet" data-action="direct-disconnect" data-platform="${p}">Disconnect</button>` : ""}
         ${own}<button type="button" class="${main && !connect ? "fv-make" : "so-quiet"}" data-action="direct-setup" data-platform="${p}" aria-expanded="${open}" aria-controls="so-${p}-setup">${words}</button></div>

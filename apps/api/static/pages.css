@@ -572,6 +572,7 @@ span.fv-play{background:none}
 .so-is{margin-top:2px;color:var(--muted)}
 .so-is.on{color:var(--teal)}
 .so-says{margin:18px 0 0;max-width:36em}
+.so-note a{margin-right:12px;color:var(--fg);text-decoration:underline;text-underline-offset:4px}
 .so-to{list-style:none;margin:26px 0 0;padding:0;display:grid;gap:18px}
 .so-to li{display:flex;gap:14px}
 .so-to li>i{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line2);color:#0B0B0C}
