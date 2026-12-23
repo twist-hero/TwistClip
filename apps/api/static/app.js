@@ -1456,7 +1456,7 @@ async function openPublish(clipId) {
   }
 
     if (!integrations.length) {
-    root.innerHTML = `<div class="modal-back"><div class="modal"><h2>Post this video</h2><div class="sub">You have no accounts in Postiz yet. Add TikTok, YouTube or Instagram there, then come back.</div><div class="foot"><a class="btn ghost" href="https://app.postiz.com" target="_blank" rel="noopener">Open Postiz</a><button class="btn ghost" data-action="close-modal">Close</button></div></div></div>`;
+    root.innerHTML = `<div class="modal-back"><div class="modal"><h2>Connect your accounts first</h2><div class="sub">Connect YouTube or TikTok once, then every finished video can be posted from here.</div><div class="foot"><button class="btn ghost" data-action="close-modal">Not now</button><a class="btn primary" href="#/social">Connect an account</a></div></div></div>`;
     return;
   }
 

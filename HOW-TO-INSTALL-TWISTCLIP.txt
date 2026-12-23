@@ -63,9 +63,10 @@ WINDOWS
      TWISTCLIP still finds clips, with simpler rules.
    - Draws pictures for faceless videos (optional)
      Pollinations: https://enter.pollinations.ai/keys
-   - Posts it for you (optional)
+   - Posts to more accounts (optional)
      Postiz: https://app.postiz.com
-     Sends finished videos to TikTok, YouTube and more.
+     Only for Instagram, Facebook, X and others. YouTube and TikTok do not
+     need it: connect them on the Social accounts page.
 
    To add a key: open the helper, open the website it names, sign in and
    create a key, then copy it. Paste it in the box at the top of AI setup and

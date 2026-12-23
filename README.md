@@ -84,8 +84,8 @@ which refuses to create a project until two provider keys are configured.
 The same two free keys the reference asks for also work here, and you can paste them in the app:
 **Settings → AI setup**. Paste any key in the box on top and press **Add key**: TwistClip sees whose key
 it is, tests it and stores it. The clip below shows what each helper makes: OpenRouter picks the moments
-and writes the title, Pollinations draws faceless videos, Groq writes the captions and Postiz posts to
-more social accounts. YouTube and TikTok need no helper: connect them on the **Social accounts** page. TikTok can be
+and writes the title, Pollinations draws faceless videos, Groq writes the captions and Postiz (optional)
+posts to more social accounts. YouTube and TikTok need no helper: connect them on the **Social accounts** page. TikTok can be
 connected with one press when twistclip.site offers it; the steps for the website's owner are in `docs/TIKTOK-SIGN-IN.md`. Open a helper to get, change or remove its key.
 They are saved in `<data dir>/settings.json`, which only your user account can read, and the browser
 never gets the value back, only a mask. A saved key wins over `GROQ_API_KEY` /

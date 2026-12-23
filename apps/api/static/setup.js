@@ -15,9 +15,9 @@ const JOBS = [
   { id: "groq", key: "groq_key", title: "Listens and writes the captions", part: "the captions", who: "Groq", home: "https://console.groq.com/keys", starts: ["gsk_"], sample: "gsk_…",
     does: "Turns the voice in your video into words with the exact time of each one. Captions and clips are made from them.",
     without: "Without this, a video needs its own subtitle file (.srt or .vtt)." },
-  { id: "postiz", key: "postiz_key", title: "Posts it for you", part: "posting", who: "Postiz", home: "https://app.postiz.com", starts: ["pos_"], sample: "Your Postiz key",
+  { id: "postiz", key: "postiz_key", title: "Posts to more accounts", part: "posting", who: "Postiz", optional: true, home: "https://app.postiz.com", starts: ["pos_"], sample: "Your Postiz key",
     does: "Sends finished clips to Instagram, Facebook, X and more, now or at a time you choose.",
-    without: "YouTube and TikTok work without this: connect them on the Social accounts page.",
+    without: "You do not need this for YouTube and TikTok: connect them on the Social accounts page.",
     more: [["postiz_base", "Address", "https://api.postiz.com", "Change this only if you run your own Postiz."], ["postiz_client_id", "Client ID", "pca_…", "Only for signing in with Postiz."],
       ["postiz_client_secret", "Client secret", "pcs_…", ""]] },
 ];
@@ -46,6 +46,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     if (saved(j).set) return ["ok", `${j.who} ${checks[j.id]?.ok ? "works" : "is ready"}`];
     if (j.id === "groq" && local()) return ["ok", "Works on this computer"];
     if (j.id === "or") return ["soft", "Works, better with a key"];
+    if (j.optional) return ["opt", "Optional"];
     return ["", "Needs a key"];
   }
 
@@ -101,6 +102,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
   // ---- the clip ------------------------------------------------------------
 
   // Every part takes the state of its helper: full colour, or grey and dotted.
+  // A part with an optional helper works without it, so only its line is dotted.
   function clip(open) {
     const tone = Object.fromEntries(JOBS.map((j) => [j.id, status(j)[0] || "no"]));
     const part = (id, art) => `<g class="cp ${tone[id]}${lit === id ? " lit" : ""}${open && open !== id ? " off" : ""}" data-su="open" data-to="${id}">${art}</g>`;
@@ -136,9 +138,9 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
 
   function headline() {
     const broken = JOBS.filter((j) => status(j)[0] === "bad");
-    const missing = JOBS.filter((j) => status(j)[0] !== "ok");
+    const missing = JOBS.filter((j) => !["ok", "opt"].includes(status(j)[0]));
     if (broken.length) return ["A key stopped working", `Look at ${list(broken.map((j) => j.who))} below to fix it.`];
-    if (!missing.length) return ["Your clip is complete", "Every helper is ready, from the first word to the post."];
+    if (!missing.length) return ["Your clip is complete", "Every helper it needs is ready."];
     if (status(job("groq"))[0] !== "ok") return ["Start with the captions", "Without them TwistClip cannot hear what is said in your videos."];
     return [missing.length === 1 ? "Your clip is almost complete" : "Your clip is coming together", `Each helper makes one part of it. Still to add: ${list(missing.map((j) => j.part))}.`];
   }
