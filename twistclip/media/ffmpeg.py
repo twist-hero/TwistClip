@@ -102,6 +102,7 @@ def run_with_progress(
     timeout: float | None = 1800,
     cwd: str | Path | None = None,
     input_bytes: bytes | None = None,
+    env: dict[str, str] | None = None,
 ) -> None:
     """Run ffmpeg while reading its progress pipe and reporting real encode progress."""
     import threading
@@ -123,6 +124,7 @@ def run_with_progress(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             cwd=str(cwd) if cwd else None,
+            env=env,
             bufsize=0,
         )
     except FileNotFoundError as exc:

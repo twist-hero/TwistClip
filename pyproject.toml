@@ -37,7 +37,7 @@ twistclip = "twistclip.cli:main"
 include = ["twistclip*", "apps*"]
 
 [tool.setuptools.package-data]
-"twistclip" = ["assets/*.png"]
+"twistclip" = ["assets/*.png", "assets/motion/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

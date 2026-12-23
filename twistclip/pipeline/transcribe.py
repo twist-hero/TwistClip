@@ -518,6 +518,7 @@ def _transcribe_local(
     device: str,
     compute_type: str,
     on_progress: Any = None,
+    spell_words: str = "",
 ) -> tuple[list[Word], list[Segment], str]:
     _patch_av_open()
     _configure_hf_download_timeouts()
@@ -563,6 +564,7 @@ def _transcribe_local(
         beam_size=beam_size,
         best_of=beam_size,
         condition_on_previous_text=False,
+        **({"hotwords": spell_words} if spell_words else {}),
     )
 
     total_ms = _duration_ms(media_path) or 1
@@ -701,7 +703,7 @@ def _groq_words(doc: dict) -> list[Word]:
     return words
 
 
-def _groq_request(data: bytes, language: str | None) -> list[Word]:
+def _groq_request(data: bytes, language: str | None, spell_words: str = "") -> list[Word]:
     """One audio chunk to Groq Whisper. Raises RuntimeError with a short reason."""
     cfg = settings.get()
     fields = [
@@ -712,6 +714,8 @@ def _groq_request(data: bytes, language: str | None) -> list[Word]:
     ]
     if language and language not in {"auto", ""}:
         fields.append(("language", language))
+    if spell_words:
+        fields.append(("prompt", spell_words))
     body, content_type = _multipart(fields, "audio.m4a", data, "audio/mp4")
     try:
         base_url = settings.validate_endpoint(cfg.groq_base_url)
@@ -752,6 +756,7 @@ def _groq_one_chunk(
     length_s: float,
     total_parts: int,
     language: str | None,
+    spell_words: str = "",
 ) -> list[Word]:
     """Cut one audio slice and transcribe it. Raises on any failure so the caller can abort."""
     chunk = folder / f"audio{idx}.m4a"
@@ -784,7 +789,7 @@ def _groq_one_chunk(
         raise RuntimeError(f"the audio could not be cut: {exc}") from exc
     log.info("Groq: sending part %d of %d (%.0f s of audio)", idx + 1, total_parts, length_s)
     try:
-        part = _groq_request(chunk.read_bytes(), language)
+        part = _groq_request(chunk.read_bytes(), language, spell_words)
     except RuntimeError as exc:
         raise RuntimeError(f"Groq: {exc}") from exc
     finally:
@@ -796,7 +801,9 @@ def _groq_one_chunk(
     return [Word(text=w.text, start_ms=w.start_ms + offset, end_ms=w.end_ms + offset) for w in part]
 
 
-def _transcribe_groq(media_path: Path, language: str | None, on_progress: Any = None) -> tuple[list[Word], list[Segment]] | None:
+def _transcribe_groq(
+    media_path: Path, language: str | None, on_progress: Any = None, spell_words: str = ""
+) -> tuple[list[Word], list[Segment]] | None:
     """Cut the audio into 10-minute parts and send them to Groq in parallel. Returns None on any failure."""
     total_ms = _duration_ms(media_path)
     if total_ms <= 0:
@@ -828,6 +835,7 @@ def _transcribe_groq(media_path: Path, language: str | None, on_progress: Any = 
                     length_s,
                     total_parts,
                     language,
+                    spell_words,
                 ): idx
                 for idx, start_s, length_s in chunks
             }
@@ -854,6 +862,21 @@ def _transcribe_groq(media_path: Path, language: str | None, on_progress: Any = 
         log.warning("Groq: the audio had no words in it")
         return None
     return words, segment_words(words)
+
+
+_NUMBER_TAIL = re.compile(r"[.,]\d|%")
+
+
+def join_numbers(words: list[Word]) -> list[Word]:
+    """Whisper cuts "$12,480" into "$12" and ",480", and "85%" into two. Put them together."""
+    out: list[Word] = []
+    for word in words:
+        last = out[-1] if out else None
+        if last and last.text[-1:].isdigit() and _NUMBER_TAIL.match(word.text) and word.start_ms - last.end_ms < 200:
+            out[-1] = last.model_copy(update={"text": last.text + word.text, "end_ms": word.end_ms})
+        else:
+            out.append(word)
+    return out
 
 
 _TRANSCRIPT_CACHE_VERSION = "1"
@@ -888,6 +911,7 @@ def _transcript_cache_key(
     model_size: str | None = None,
     device: str | None = None,
     compute: str | None = None,
+    spell_words: str = "",
 ) -> str:
     """A stable key for the cached transcript of ``media_path``."""
     cfg = settings.get()
@@ -908,6 +932,8 @@ def _transcript_cache_key(
             )
         ),
     }
+    if spell_words:
+        context["spell_words"] = spell_words
     return hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -960,12 +986,15 @@ def transcribe(
     backend: str | None = None,
     on_progress: Any = None,
     cache_only: bool = False,
+    spell_words: str = "",
 ) -> Transcript:
     """Produce the best available transcript for ``media_path``. Never raises for absence.
 
     When ``cache_only`` is true, only a cached transcript is returned; no ASR
-    runs and an empty transcript is returned on a cache miss.
+    runs and an empty transcript is returned on a cache miss. ``spell_words`` are
+    names the speech model should know, so it writes them the right way.
     """
+    spell_words = " ".join(spell_words.split())[:300]
     cfg = settings.get()
     path = Path(media_path)
     chosen = (backend or cfg.asr_backend or "auto").strip().lower()
@@ -985,6 +1014,7 @@ def transcribe(
         model_size=_model_size,
         device=_device,
         compute=_compute,
+        spell_words=spell_words,
     )
     cached = _load_cached_transcript(cache_key)
     if cached is not None:
@@ -998,6 +1028,7 @@ def transcribe(
     if cache_only:
         return Transcript(language=language or "en", provider="none", model="none")
     log.info("Transcript cache miss: %s", cache_key)
+    known = {"spell_words": spell_words} if spell_words else {}
 
     if chosen in {"auto", "sidecar"}:
         found = _load_sidecar(path)
@@ -1023,9 +1054,10 @@ def transcribe(
             return Transcript(language=language or "en", provider="none", model="none")
 
     if chosen in {"auto", "groq"} and cfg.groq_api_key:
-        groq = _transcribe_groq(path, language, on_progress=on_progress)
+        groq = _transcribe_groq(path, language, on_progress=on_progress, **known)
         if groq is not None:
             words, segments = groq
+            words = join_numbers(words)
             log.info("Groq wrote %d words", len(words))
             _transcript = Transcript(
                 language=language or "en",
@@ -1051,6 +1083,7 @@ def transcribe(
                     device=device,
                     compute_type=compute,
                     on_progress=on_progress,
+                    **known,
                 )
             except _AsrTimeout as exc:
                 log.warning("faster-whisper timed out: %s", exc)
@@ -1067,11 +1100,13 @@ def transcribe(
                         device="cpu",  # a graphics card that failed once can hang on a second try
                         compute_type="int8",
                         on_progress=on_progress,
+                        **known,
                     )
                 except Exception as retry_exc:  # noqa: BLE001
                     log.warning("faster-whisper retry failed: %s", retry_exc)
                     return Transcript(language=language or "en", provider="none", model="none")
             if words:
+                words = join_numbers(words)
                 _transcript = Transcript(
                     language=lang or language or "en",
                     provider="faster-whisper",

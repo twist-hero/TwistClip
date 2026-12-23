@@ -393,6 +393,35 @@ class TextLayer(BaseModel):
         return self
 
 
+class MotionGraphic(BaseModel):
+    """An animated graphic over the video. Times are clip-local milliseconds."""
+
+    kind: Literal["title", "name", "number", "quote", "follow", "list"] = "title"
+    text: str = Field(min_length=1, max_length=200)
+    # The smaller line. For a list, one point on each line.
+    detail: str = Field(default="", max_length=400)
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    # The middle of the graphic, as a share of the frame's height.
+    y: float = Field(default=0.3, ge=0.0, le=1.0)
+    color: str = "#FFD400"
+
+    @field_validator("color")
+    @classmethod
+    def _color(cls, v: str) -> str:
+        if not re.fullmatch(r"#[0-9A-Fa-f]{6}", v):
+            raise ValueError("a graphic colour looks like #FFD400")
+        return v.upper()
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "MotionGraphic":
+        if self.end_ms <= self.start_ms:
+            raise ValueError("a graphic must end after it starts")
+        if not self.text.strip():
+            raise ValueError("a graphic needs some text")
+        return self
+
+
 class ZoomSpan(BaseModel):
     """A move closer to the picture. ``snap`` jumps in, ``slow`` creeps in."""
 
@@ -445,6 +474,8 @@ class RenderPlan(BaseModel):
     keep: list[list[int]] | None = None
     # Zooms in the finished clip's own time, after cuts and speed.
     zooms: list[ZoomSpan] = Field(default_factory=list)
+    # Animated graphics, also in the finished clip's own time.
+    motion: list[MotionGraphic] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _span(self) -> "RenderPlan":
@@ -480,7 +511,7 @@ class RenderPlan(BaseModel):
         # brand_kit_version is already folded into overlays/styles by the compiler;
         # it is included so a kit bump invalidates the cache explicitly.
         data = self.model_dump(mode="json")
-        for key in ("intro", "outro", "keep", "zooms"):
+        for key in ("intro", "outro", "keep", "zooms", "motion"):
             # Left out when unused, so files exported before these existed stay cached.
             if not data[key]:
                 del data[key]
@@ -569,6 +600,7 @@ class ClipState(BaseModel):
     cuts: list[list[int]] = Field(default_factory=list, max_length=500)
     texts: list[TextLayer] = Field(default_factory=list, max_length=20)
     zooms: list[ZoomSpan] = Field(default_factory=list, max_length=40)
+    motion: list[MotionGraphic] = Field(default_factory=list, max_length=12)
     # Hand-edited caption cues, in clip-local milliseconds. ``None`` means the
     # cues are generated from the transcript; a list replaces the word cues
     # while the headline and brand overlays still compile from the state.
@@ -691,7 +723,10 @@ class ProjectOptions(BaseModel):
     safe_areas: list[str] = Field(default_factory=lambda: ["tiktok", "reels"])
     normalize_audio: bool = True
     target_lufs: float = -14.0
+    # Only this part of a linked video is downloaded, as [start, end] ms.
     source_range: tuple[int, int] | None = None
+    # Names and unusual words, so the captions spell them right.
+    spell_words: str = Field(default="", max_length=300)
     scorer: Literal["auto", "heuristic", "model", "clipsai"] = "auto"
     genre: str = "auto"
 
@@ -701,6 +736,8 @@ class ProjectOptions(BaseModel):
             raise ValueError("max_duration_ms must exceed min_duration_ms")
         if self.ratio not in RATIOS:
             raise ValueError(f"unsupported ratio {self.ratio!r}")
+        if self.source_range is not None and not 0 <= self.source_range[0] < self.source_range[1]:
+            raise ValueError("the part of the video must end after it starts")
         return self
 
 

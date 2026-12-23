@@ -14,7 +14,7 @@ const FPS = 30;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const copy = (v) => JSON.parse(JSON.stringify(v));
 const TABS = [
-  ["script", "Script", "list"], ["captions", "Captions", "cc"], ["text", "Text", "type"], ["zoom", "Zoom", "search"],
+  ["script", "Script", "list"], ["captions", "Captions", "cc"], ["text", "Text", "type"], ["motion", "Motion", "sparkles"], ["zoom", "Zoom", "search"],
   ["frame", "Frame", "crop"], ["colour", "Colour", "sliders"], ["sound", "Sound", "audio"], ["speed", "Speed", "bolt"],
 ];
 // Styles with their own highlight colour. The rest use the standard yellow.
@@ -22,9 +22,27 @@ const OWN_HIGHLIGHT = { neon: "&H00FF00FF", "lime-pop": "&H003BFFB6", punch: "&H
 const LANGS = [["es", "Spanish"], ["fr", "French"], ["de", "German"], ["pt", "Portuguese"], ["it", "Italian"], ["hi", "Hindi"], ["ar", "Arabic"], ["id", "Indonesian"], ["tr", "Turkish"], ["ru", "Russian"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"], ["en", "English"]];
 const LOOKS = [["none", "Original"], ["warm", "Warm"], ["cool", "Cool"], ["vivid", "Vivid"], ["cinema", "Cinema"], ["vintage", "Vintage"], ["mono", "Black and white"], ["noir", "Noir"]];
 const SWATCHES = ["#FFFFFF", "#FFD700", "#B6FF3B", "#39D98A", "#5CC8FF", "#FF7AC6", "#FF3B30", "#000000"];
+// The moving graphics: name, picture for the button, and what a new one starts with.
+// The server draws them (twistclip/media/motion.py); `in` is how long each takes to arrive.
+const KINDS = {
+  title: { name: "Big title", in: 1000, y: 0.3, stay: 2400, text: "Your title", detail: "", second: "Small line under it",
+    pic: '<rect x="8" y="9" width="32" height="8" fill="currentColor"/><rect x="5" y="18" width="38" height="8" fill="currentColor"/><rect x="14" y="28" width="20" height="4" opacity=".45" fill="currentColor"/>' },
+  name: { name: "Name tag", in: 1000, y: 0.62, stay: 2600, text: "Name", detail: "What they do", second: "What they do",
+    pic: '<rect x="6" y="12" width="3" height="16" fill="currentColor"/><rect x="11" y="12" width="26" height="9" fill="currentColor"/><rect x="11" y="23" width="18" height="5" opacity=".45" fill="currentColor"/>' },
+  number: { name: "Rolling number", in: 1700, y: 0.3, stay: 2200, text: "100%", detail: "what it means", second: "What the number means",
+    pic: '<rect x="5" y="8" width="38" height="24" rx="4" opacity=".28" fill="currentColor"/><text x="24" y="26" text-anchor="middle" font-size="16" font-weight="800" fill="currentColor">123</text>' },
+  quote: { name: "Quote", in: 2000, y: 0.36, stay: 3000, text: "Write the quote here", detail: "", second: "Who said it",
+    pic: '<path d="M8 18v-5c0-3 2-5 5-5v3c-1.600 0-2 1-2 2h2v5zM16 18v-5c0-3 2-5 5-5v3c-1.600 0-2 1-2 2h2v5z" fill="currentColor"/><rect x="8" y="21" width="32" height="4" opacity=".45" fill="currentColor"/><rect x="8" y="28" width="22" height="4" opacity=".45" fill="currentColor"/>' },
+  follow: { name: "Follow button", in: 2200, y: 0.24, stay: 1800, text: "@yourname", detail: null,
+    pic: '<rect x="3" y="12" width="42" height="16" rx="8" opacity=".28" fill="currentColor"/><rect x="25" y="14.500" width="17.500" height="11" rx="5.500" fill="currentColor"/><rect x="9" y="18" width="12" height="4" fill="currentColor"/>' },
+  list: { name: "List", in: 2200, y: 0.36, stay: 3400, text: "Remember this", detail: "First point\nSecond point\nThird point", second: "Points, one on each line, up to 5",
+    pic: '<rect x="8" y="8" width="6" height="6" rx="1.500" fill="currentColor"/><rect x="8" y="17" width="6" height="6" rx="1.500" fill="currentColor"/><rect x="8" y="26" width="6" height="6" rx="1.500" fill="currentColor"/><rect x="18" y="9" width="22" height="4" opacity=".45" fill="currentColor"/><rect x="18" y="18" width="18" height="4" opacity=".45" fill="currentColor"/><rect x="18" y="27" width="20" height="4" opacity=".45" fill="currentColor"/>' },
+};
+const OUT_MS = 400;
+const MAX_MOTION = 12;
 const PAUSES = [[1000, "1 s"], [600, "0.6 s"], [350, "0.35 s"]];
 const DEFAULTS = {
-  trim: null, ratio: "9:16", show_headline: true, cuts: [], texts: [], zooms: [], caption_cues: null,
+  trim: null, ratio: "9:16", show_headline: true, cuts: [], texts: [], zooms: [], motion: [], caption_cues: null,
   crop: { mode: "fill", zoom: 1, focus_x: 0.5, focus_y: 0.5 },
   captions: { enabled: true, template: "word-cut", font: null, uppercase: false, highlight: "&H0000D7FF", offset_y: 0, headline_position: "top", headline_size: 1, translate_to: "", keywords: [] },
   audio: { normalize: true, target_lufs: -14, highpass_hz: 80, deess: true, music_asset: null, music_gain_db: -18, duck: true, original_gain_db: 0, dub: false, denoise: false },
@@ -94,6 +112,7 @@ export function createEditor(deps) {
       clip, root, doc, tab: "script", past: [], future: [], last: JSON.stringify(doc), saved: JSON.stringify(doc),
       words: null, quiet: [], wave: null, look: null, auto: [], sel: null, cueSel: -1, scale: 1, gap: 600, mark: null, raf: 0, draftNo: 0,
       draftTimer: 0, saving: false, find: "", swap: "", off: new AbortController(), music: null, brandHides: false, wordAt: 0,
+      draws: new Map(), kit: null, engine: null, engineTimer: 0,
     };
     root.innerHTML = shell();
     wire();
@@ -112,13 +131,14 @@ export function createEditor(deps) {
       renderPane();
     }).catch(() => { if (ed === mine) { ed.words = []; renderPane(); } });
     api(`/clips/${clip.id}/envelope`).then((d) => { if (ed === mine) { ed.wave = d; drawWave(); } }).catch(() => {});
-    api("/brand").then((kit) => { if (ed === mine && kit?.extras?.hide_captions) { ed.brandHides = true; renderPane(); } }).catch(() => {});
+    api("/brand").then((kit) => { if (ed !== mine) return; ed.kit = kit; if (kit?.extras?.hide_captions) { ed.brandHides = true; renderPane(); } }).catch(() => {});
   }
 
   function destroy() {
     if (!ed) return;
     cancelAnimationFrame(ed.raf);
     clearTimeout(ed.draftTimer);
+    clearTimeout(ed.engineTimer);
     ed.off.abort();
     ed.watch?.disconnect();
     ed.music?.pause();
@@ -181,6 +201,7 @@ export function createEditor(deps) {
     const [a, b] = trim();
     out.trim = a <= 0 && b >= dur() ? null : [Math.round(a), Math.round(b)];
     out.texts = out.texts.filter((t) => t.text.trim() && t.end_ms > t.start_ms);
+    out.motion = out.motion.filter((m) => m.text.trim() && m.end_ms > m.start_ms);
     if (out.caption_cues) out.caption_cues = out.caption_cues.filter((c) => c.text.trim() && c.end_ms > c.start_ms).sort((x, y) => x.start_ms - y.start_ms);
     return out;
   }
@@ -288,8 +309,11 @@ export function createEditor(deps) {
     ed.draftTimer = setTimeout(async () => {
       const no = ++mine.draftNo;
       try {
-        const data = await api(`/clips/${mine.clip.id}/captions/draft`, { method: "POST", body: { state: sendable(), headline: mine.doc.headline } });
-        if (ed !== mine || no !== mine.draftNo) return;
+        const state = sendable();
+        const data = await api(`/clips/${mine.clip.id}/captions/draft`, { method: "POST", body: { state, headline: mine.doc.headline } });
+        if (ed !== mine) return;
+        state.motion.forEach((m, i) => { if (data.motion?.[i]) ed.draws.set(drawKey(m, state.ratio), data.motion[i]); });
+        if (no !== mine.draftNo) return;
         ed.look = data.look || null;
         paintLogo(data.logo);
         const fresh = JSON.stringify(data.editable_cues || []);
@@ -342,7 +366,7 @@ export function createEditor(deps) {
           <div class="ved-warn" role="alert" hidden></div>
           <div class="ved-fit"><div class="ved-frame">
             <div class="ved-zoom"><div class="ved-pic"><video playsinline preload="auto" poster="${API}/clips/${esc(ed.clip.id)}/poster?w=720"></video></div><i class="ved-vig"></i></div>
-            <img class="ved-logo" alt="" hidden><div class="ved-caps" aria-hidden="true"></div><div class="ved-texts"></div><i class="ved-fade"></i>
+            <img class="ved-logo" alt="" hidden><div class="ved-caps" aria-hidden="true"></div><div class="ved-texts"></div><div class="ved-motion"></div><i class="ved-fade"></i>
             <div class="ved-wait"><span class="spinner"></span>Getting the clip ready</div>
           </div></div>
           <div class="ved-play">
@@ -355,7 +379,7 @@ export function createEditor(deps) {
       <footer class="ved-tl">
         <div class="ved-tlbar"><button data-do="trim-in" title="Start the clip here (I)">Start here</button><button data-do="trim-out" title="End the clip here (O)">End here</button><button data-do="mark" title="Cut out a part (X)">Cut from here</button><span class="ved-len"></span>
           <span class="ved-scale"><button data-do="zoom-out" aria-label="Show more of the timeline">−</button><button data-do="zoom-in" aria-label="Show the timeline closer">+</button></span></div>
-        <div class="ved-lanes"><div class="ved-names"><span></span><span>Sound</span><span>Captions</span><span>Text</span><span>Zoom</span></div><div class="ved-scroll"><div class="ved-track"></div></div></div>
+        <div class="ved-lanes"><div class="ved-names"><span></span><span>Sound</span><span>Captions</span><span>Text</span><span>Motion</span><span>Zoom</span></div><div class="ved-scroll"><div class="ved-track"></div></div></div>
       </footer>
     </div>`;
   }
@@ -475,7 +499,7 @@ export function createEditor(deps) {
     v.playbackRate = fx.speed;
     v.volume = clamp(10 ** (Math.min(0, st().audio.original_gain_db) / 20), 0, 1);
     frame.classList.toggle("grab", ed.tab === "frame" && !box.fit);
-    ed.capKey = ed.textKey = "";
+    ed.capKey = ed.textKey = ed.motionKey = "";
     paint();
   }
 
@@ -500,6 +524,7 @@ export function createEditor(deps) {
     paintZoom(ms);
     paintCaps(out);
     paintTexts(ms);
+    paintMotion(out);
     const { fade_in: fi, fade_out: fo } = st().effects;
     const s = out / 1000;
     const total = bodyMs() / 1000;
@@ -552,6 +577,132 @@ export function createEditor(deps) {
       const edge = t.box ? unit * 0.18 : 2.5 * k;
       return `<div class="ved-text ${i === picked ? "sel" : ""} ${t.box ? "boxed" : ""}" data-text="${i}" style="left:${t.x * 100}%;top:${t.y * 100}%;max-width:${ed.frameW * 0.92}px;color:${esc(t.color)};font-size:${(size * EM).toFixed(2)}px;line-height:${size.toFixed(2)}px;font-family:'${String(st().captions.font || "Inter").replace(/['";<>]/g, "")}',Arial,sans-serif;${t.box ? "" : `-webkit-text-stroke:${edge * 2}px #000`}"><span ${t.box ? `style="padding:${(edge * 0.4).toFixed(1)}px ${edge.toFixed(1)}px"` : ""}>${esc(t.text || " ")}</span></div>`;
     }).join("");
+  }
+
+  // ---- moving graphics ---------------------------------------------------------
+  const drawKey = (m, ratio = st().ratio) => JSON.stringify([m.kind, m.text, m.detail, m.color, ratio]);
+
+  /** The drawing an export films, played here by hand so it follows the playhead. */
+  function paintMotion(out) {
+    const box = el(".ved-motion");
+    const picked = ed.sel?.kind === "motion" ? ed.sel.i : -1;
+    const live = st().motion.map((m, i) => {
+      const from = finished(m.start_ms);
+      const long = finished(m.end_ms) - from;
+      // While words are typed, the last drawing stays until the new one arrives.
+      const draw = ed.draws.get(drawKey(m)) || (ed.lastDraw?.[i]?.kind === m.kind ? ed.lastDraw[i].draw : null);
+      return { m, i, at: out - from, long, draw };
+    }).filter((x) => x.draw && x.long >= 200 && ((x.at >= 0 && x.at < x.long) || (x.i === picked && ed.dragging)));
+    live.sort((a, b) => a.m.start_ms - b.m.start_ms);
+    const key = JSON.stringify([live.map((x) => [x.i, x.draw.html, x.draw.width]), ed.frameW, picked]);
+    if (key !== ed.motionKey) {
+      ed.motionKey = key;
+      box.innerHTML = "";
+      ed.playing = live.map((x) => {
+        const host = document.createElement("div");
+        const k = ed.frameW / x.draw.width;
+        host.dataset.mg = x.i;
+        host.style.cssText = `width:${x.draw.width}px;height:${x.draw.height}px;transform:scale(${k})`;
+        const inside = host.attachShadow({ mode: "open" });
+        inside.innerHTML = `<style>${x.draw.css}.all>*{pointer-events:auto;cursor:move}${x.i === picked ? ".all>*{outline:3px dashed #fff;outline-offset:14px}" : ""}</style>${x.draw.html}`;
+        box.appendChild(host);
+        const moves = inside.getAnimations ? inside.getAnimations() : [];
+        moves.forEach((a) => a.pause());
+        return { host, moves, high: (x.draw.height * k) / 2 };
+      });
+    }
+    const tall = el(".ved-frame").clientHeight;
+    live.forEach((x, n) => {
+      const { host, moves, high } = ed.playing[n];
+      host.style.top = `${x.m.y * tall - high}px`;
+      const { in_ms: come, out_ms: go } = x.draw;
+      const at = clamp(x.at, 0, x.long - 1);
+      const t = x.long <= come + go ? at : at < come ? at : at < x.long - go ? come - 1 : come + at - (x.long - go);
+      if (host.dataset.t === String(t)) return;
+      host.dataset.t = t;
+      moves.forEach((a) => { a.currentTime = t; });
+      ed.lastDraw = ed.lastDraw || {};
+      ed.lastDraw[x.i] = { kind: x.m.kind, draw: x.draw };
+    });
+  }
+
+  const ink = () => (/^#[0-9a-f]{6}$/i.test(ed.kit?.accent || "") ? ed.kit.accent.toUpperCase() : "#FFD400");
+  const handle = () => { const t = (ed.kit?.watermark_text || "").trim(); return t.startsWith("@") ? t : ""; };
+
+  function newMotion(kind, when = now(), more = {}) {
+    const k = KINDS[kind];
+    const speed = st().effects.speed || 1;
+    const long = Math.round((k.in + k.stay + OUT_MS) * speed);
+    const start = Math.round(clamp(when, 0, Math.max(0, trim()[1] - long)));
+    return { kind, text: k.text, detail: k.detail || "", start_ms: start, end_ms: Math.min(dur(), start + long), y: k.y, color: ink(), ...more };
+  }
+
+  /** The sentence being said at the playhead, when it is short enough for a quote. */
+  function sentenceHere() {
+    const w = (ed.words || []).filter((x) => !isCut(x.start_ms, x.end_ms));
+    let i = w.findIndex((x) => x.end_ms > now());
+    if (i < 0) return "";
+    while (i > 0 && !/[.?!]$/.test(w[i - 1].text)) i -= 1;
+    let j = i;
+    while (j < w.length - 1 && !/[.?!]$/.test(w[j].text)) j += 1;
+    return j - i < 24 ? w.slice(i, j + 1).map((x) => x.text).join(" ") : "";
+  }
+
+  /** Graphics from what the clip already has: its headline, numbers that are said, your name. */
+  function autoMotion() {
+    const out = [];
+    const [a, b] = trim();
+    const title = (ed.doc.headline || "").trim();
+    // A headline that already stands on the video would say the same thing twice.
+    if (title && !(st().show_headline && st().captions.enabled)) out.push(newMotion("title", a, { text: title.slice(0, 200) }));
+    const w = [];
+    // Speech programs often write "$12 ,480" and "85 %": put those back together.
+    for (const x of (ed.words || []).filter((y) => !isCut(y.start_ms, y.end_ms))) {
+      const before = w[w.length - 1];
+      if (before && /\d$/.test(before.text) && /^([.,]\d|%)/.test(x.text)) w[w.length - 1] = { ...before, text: before.text + x.text, end_ms: x.end_ms };
+      else w.push(x);
+    }
+    let free = out.length ? out[0].end_ms + 500 : a + 400;
+    const last = handle() ? b - 4600 : b - 1500;
+    w.forEach((x, i) => {
+      const word = x.text.replace(/[^\p{L}\p{N}$€£¥₵₦%.,+-]/gu, "").replace(/[.,]+$/, "");
+      const size = Number(word.replace(/[^\d.]/g, ""));
+      const year = /^(19|20)\d\d$/.test(word);
+      if (!/\d/.test(word) || !(size >= 10 || /[$€£¥₵₦%]/.test(word)) || year || x.start_ms < free || x.start_ms > last || out.length >= 5) return;
+      const after = [];
+      for (let j = i + 1; j < w.length && after.length < 5 && !/[.?!,]$/.test(w[j - 1].text); j += 1) after.push(w[j].text);
+      const m = newMotion("number", x.start_ms - 200, { text: word, detail: after.join(" ").replace(/[.?!,]+$/, "") });
+      out.push(m);
+      free = m.end_ms + 2500;
+    });
+    if (handle() && b - a > 8000) out.push(newMotion("follow", b - 4400, { text: handle() }));
+    return out;
+  }
+
+  /** One download, asked for once. Adding and seeing graphics works without it. */
+  function engineCard() {
+    const e = ed.engine;
+    if (!e || e.ready) return "";
+    if (e.running) return `<div class="ved-get" role="status"><b><span class="spinner"></span>${esc(e.step || "Getting ready")}</b><p>You can keep editing. This takes a minute or two.</p></div>`;
+    return `<div class="ved-get"><b>One download before you export</b><p>${e.state === "failed" ? esc(e.detail) : "You can add and watch graphics now. To put them in the finished video, TwistClip needs HyperFrames, a free drawing program. It uses about 150 MB of disk space."}</p><button class="btn small primary" data-do="motion-get">${e.state === "failed" ? "Try again" : "Get moving graphics"}</button></div>`;
+  }
+
+  async function checkEngine(start = false) {
+    const mine = ed;
+    clearTimeout(ed.engineTimer);
+    try {
+      const was = ed.engine;
+      const got = await api("/motion/engine", start ? { method: "POST" } : {});
+      if (ed !== mine) return null;
+      ed.engine = got;
+      if (was?.running && got.ready) toast("Moving graphics are ready. You can export them now.");
+      if (got.running) ed.engineTimer = setTimeout(() => { if (ed === mine) checkEngine(); }, 1200);
+      if (ed.tab === "motion" && (was?.state !== got.state || was?.step !== got.step || was?.ready !== got.ready)) {
+        const old = el(".ved-get-at");
+        if (old) old.innerHTML = engineCard();
+      }
+      return got;
+    } catch (err) { if (start) toast(err, true); return null; }
   }
 
   // ---- tools -------------------------------------------------------------------
@@ -632,6 +783,25 @@ export function createEditor(deps) {
           ${toggleRow(`texts.${i}.box`, "Dark box behind it")}
           ${choice(`texts.${i}.animation`, [["none", "Still"], ["fade", "Fade"], ["pop", "Pop"]])}
           <div class="ved-row"><button class="btn small ghost" data-do="del">${ic("trash", 13)}Delete</button><button class="btn small ghost" data-do="text-all">Show all the time</button></div>` : ""}`;
+    },
+    motion() {
+      const i = ed.sel?.kind === "motion" ? ed.sel.i : -1;
+      const list = st().motion;
+      const m = list[i];
+      const k = m && KINDS[m.kind];
+      const full = list.length >= MAX_MOTION ? "disabled" : "";
+      return `${head("Moving graphics")}
+        <p class="ved-p">Pick one. It starts where the video stands now.</p>
+        <div class="ved-kinds" role="group" aria-label="Add a moving graphic">${Object.entries(KINDS).map(([id, x]) => `<button type="button" data-do="motion-add" data-kind="${id}" ${full}><svg viewBox="0 0 48 40" aria-hidden="true">${x.pic}</svg>${x.name}</button>`).join("")}</div>
+        <button class="btn small" data-do="motion-auto" ${ed.words && !full ? "" : "disabled"}>Add graphics for me</button>
+        <div class="ved-get-at">${engineCard()}</div>
+        ${list.length ? `<div class="ved-list">${list.map((x, n) => `<button type="button" data-pick="motion" data-i="${n}" aria-pressed="${n === i}"><b>${esc(x.text || "Empty")}</b><span>${tm(x.start_ms)} to ${tm(x.end_ms)}</span></button>`).join("")}</div>` : ""}
+        ${m ? `${head(k.name)}
+          <textarea rows="2" maxlength="200" data-path="motion.${i}.text" aria-label="${m.kind === "follow" ? "Your name" : "Text"}">${esc(m.text)}</textarea>
+          ${k.second ? `<label class="ved-f"><span>${k.second}</span><textarea rows="${m.kind === "list" ? 4 : 1}" maxlength="400" data-path="motion.${i}.detail">${esc(m.detail)}</textarea></label>` : ""}
+          ${swatches(`motion.${i}.color`, m.color, "Colour")}
+          ${slider(`motion.${i}.y`, "Lower on the video", 0.05, 0.95, 0.01, pct)}
+          <div class="ved-row"><button class="btn small" data-do="motion-play">Play it</button><button class="btn small ghost" data-do="del">${ic("trash", 13)}Delete</button></div>` : ""}`;
     },
     zoom() {
       const i = ed.sel?.kind === "zooms" ? ed.sel.i : -1;
@@ -748,6 +918,7 @@ export function createEditor(deps) {
 
   function showTab(id) {
     ed.tab = id;
+    if (id === "motion" && !ed.engine?.ready) checkEngine();
     renderPane();
     paintStage();
   }
@@ -770,6 +941,7 @@ export function createEditor(deps) {
         <button class="tr in" data-trim="0" style="left:${p(a)}" aria-label="Clip start"></button><button class="tr out" data-trim="1" style="left:${p(b)}" aria-label="Clip end"></button></div>
       <div class="ln caps">${cues().slice(0, 600).map((c, i) => `<div class="cu ${ed.cueSel === i ? "sel" : ""}" data-cu="${i}" style="${wide(c.start_ms, c.end_ms)}" title="${esc(c.text)}">${((c.end_ms - c.start_ms) / dur()) * px > 44 ? esc(c.text) : ""}</div>`).join("")}</div>
       <div class="ln texts">${st().texts.map((t, i) => block("texts", t, i, t.text || "Text")).join("")}</div>
+      <div class="ln motions">${st().motion.map((m, i) => block("motion", m, i, m.text || KINDS[m.kind].name)).join("")}</div>
       <div class="ln zooms">${st().zooms.map((z, i) => block("zooms", z, i, z.style === "slow" ? "Slow" : "Quick")).join("")}</div>
       <i class="ved-head" style="left:${p(now())}"></i>`;
     drawWave();
@@ -858,6 +1030,17 @@ export function createEditor(deps) {
       });
       return;
     }
+    const graphic = t.closest("[data-mg]");
+    if (graphic) {
+      const i = Number(graphic.dataset.mg);
+      ed.sel = { kind: "motion", i };
+      if (ed.tab !== "motion") showTab("motion"); else renderPane();
+      renderTimeline();
+      const y = st().motion[i].y;
+      const high = el(".ved-frame").clientHeight;
+      drag(ev, (dx, dy) => { st().motion[i].y = Number(clamp(y + dy / high, 0.05, 0.95).toFixed(3)); paint(); paintTop(); }, () => { renderPane(); changed(); });
+      return;
+    }
     if (t.closest(".ved-frame") && !t.closest(".ved-wait")) {
       const box = cropBox();
       if (ed.tab !== "frame" || box.fit) { ev.preventDefault(); toggle(); return; }
@@ -914,13 +1097,14 @@ export function createEditor(deps) {
       const side = t.dataset.edge;
       const was = { ...st()[kind][i] };
       ed.sel = { kind, i };
-      showTab(kind === "texts" ? "text" : "zoom");
+      showTab({ texts: "text", zooms: "zoom", motion: "motion" }[kind]);
+      const least = kind === "motion" ? 1000 : 300;
       renderTimeline();
       drag(ev, (dx) => {
         const x = st()[kind][i];
         const by = ms(dx);
-        if (side === "start_ms") x.start_ms = Math.round(clamp(was.start_ms + by, 0, was.end_ms - 300));
-        else if (side === "end_ms") x.end_ms = Math.round(clamp(was.end_ms + by, was.start_ms + 300, dur()));
+        if (side === "start_ms") x.start_ms = Math.round(clamp(was.start_ms + by, 0, was.end_ms - least));
+        else if (side === "end_ms") x.end_ms = Math.round(clamp(was.end_ms + by, was.start_ms + least, dur()));
         else { const len = was.end_ms - was.start_ms; x.start_ms = Math.round(clamp(was.start_ms + by, 0, dur() - len)); x.end_ms = x.start_ms + len; }
         renderTimeline();
         changed();
@@ -969,13 +1153,20 @@ export function createEditor(deps) {
     "ask-save": async () => { if (await save(true)) close(true); else el(".ved-ask")?.remove(); },
     leave: (n, ev) => { ev.preventDefault(); if (dirty()) askSave(); else { close(true); location.hash = "#/brand"; } },
     save: () => save(),
-    export: async () => { if (await save(true)) openExport([ed.clip.id]); },
+    export: async () => {
+      if (st().motion.length && !ed.engine?.ready) {
+        const got = await checkEngine();
+        if (!ed) return;
+        if (got && !got.ready) { showTab("motion"); el(".ved-get")?.scrollIntoView({ block: "center" }); toast(got.running ? "The download for moving graphics is still running. Export when it is done." : { code: "motion_not_ready" }, !got.running); return; }
+      }
+      if (await save(true)) openExport([ed.clip.id]);
+    },
     undo, redo, play: toggle,
     start: () => seek(trim()[0]),
     reload: () => { const w = el(".ved-wait"); w.className = "ved-wait"; w.innerHTML = '<span class="spinner"></span>Getting the clip ready'; el("video").src = `${API}/clips/${ed.clip.id}/preview?again=${Date.now()}`; },
     keys: () => {
       if (el(".ved-ask")) return;
-      const rows = [["Space", "Play or pause"], ["Left, Right", "One frame. With Shift, one second"], ["I, O", "Start or end the clip here"], ["X", "Mark a part, press again to cut it"], ["Delete", "Remove the chosen text or zoom"], ["Ctrl+Z, Ctrl+Y", "Undo, redo"], ["Ctrl+S", "Save"]];
+      const rows = [["Space", "Play or pause"], ["Left, Right", "One frame. With Shift, one second"], ["I, O", "Start or end the clip here"], ["X", "Mark a part, press again to cut it"], ["Delete", "Remove the chosen text, graphic or zoom"], ["Ctrl+Z, Ctrl+Y", "Undo, redo"], ["Ctrl+S", "Save"]];
       const box = document.createElement("div");
       box.className = "ved-ask";
       box.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><dl class="ved-keys">${rows.map(([k, v]) => `<dt>${k.split(", ").map((x) => `<kbd>${x}</kbd>`).join(" ")}</dt><dd>${v}</dd>`).join("")}</dl><div class="foot"><button class="btn primary" data-do="ask-stay">Close</button></div></div>`;
@@ -1027,6 +1218,26 @@ export function createEditor(deps) {
     "zoom-add": () => { if (st().zooms.length >= 40) { toast("A clip can have 40 zooms."); return; } act((s) => { s.zooms.push({ ...here(1800), scale: 1.25, style: "snap" }); ed.sel = { kind: "zooms", i: s.zooms.length - 1 }; }); },
     "zoom-auto": () => { const z = autoZooms(); if (!z.length) { toast("This clip is too short for zooms."); return; } act((s) => { s.zooms = z; ed.sel = null; }); toast(`Added ${z.length} zoom${z.length === 1 ? "" : "s"}. Press Undo to take them out.`); },
     "zoom-clear": () => act((s) => { s.zooms = []; ed.sel = null; }),
+    "motion-add": (n) => {
+      const kind = n.dataset.kind;
+      const more = kind === "title" && ed.doc.headline ? { text: ed.doc.headline.slice(0, 200) } : kind === "follow" && handle() ? { text: handle() } : kind === "quote" && sentenceHere() ? { text: sentenceHere().slice(0, 200) } : {};
+      const m = newMotion(kind, now(), more);
+      if (m.end_ms - m.start_ms < 1000) { toast("This clip is too short for a moving graphic."); return; }
+      act((s) => { s.motion.push(m); ed.sel = { kind: "motion", i: s.motion.length - 1 }; });
+      seek(m.start_ms + KINDS[kind].in * (st().effects.speed || 1));
+      const box = el('textarea[data-path^="motion."]');
+      box?.focus();
+      box?.select();
+    },
+    "motion-auto": () => {
+      const found = autoMotion().slice(0, MAX_MOTION - st().motion.length);
+      if (!found.length) { toast("No numbers or headline to work with here. Pick a graphic above instead."); return; }
+      act((s) => { s.motion.push(...found); ed.sel = { kind: "motion", i: s.motion.length - found.length }; });
+      seek(found[0].start_ms + KINDS[found[0].kind].in);
+      toast(`Added ${found.length} graphic${found.length === 1 ? "" : "s"}. Press Undo to take ${found.length === 1 ? "it" : "them"} out.`);
+    },
+    "motion-play": () => { const v = el("video"); if (!ed.ready || !ed.sel) return; v.currentTime = st().motion[ed.sel.i].start_ms / 1000 + 0.001; v.play().catch(() => {}); },
+    "motion-get": () => checkEngine(true),
     del: () => { if (ed.sel) act((s) => { s[ed.sel.kind].splice(ed.sel.i, 1); ed.sel = null; }); },
     centre: () => act((s) => { s.crop.focus_x = 0.5; s.crop.focus_y = 0.5; }),
     "colour-reset": () => act((s) => { Object.assign(s.effects, { look: "none", brightness: 0, contrast: 1, saturation: 1 }); }),
@@ -1068,7 +1279,7 @@ export function createEditor(deps) {
       if (d.set) { act(() => set(d.set, JSON.parse(d.val))); return; }
       if (d.gap) { ed.gap = Number(d.gap); renderPane(); return; }
       if (d.colour) { act(() => set(d.colour, d.colour.startsWith("captions") ? hexToAss(d.hex) : d.hex)); return; }
-      if (d.pick) { ed.sel = { kind: d.pick, i: Number(d.i) }; seek(st()[d.pick][ed.sel.i].start_ms + 300); renderPane(); renderTimeline(); paint(); return; }
+      if (d.pick) { ed.sel = { kind: d.pick, i: Number(d.i) }; const it = st()[d.pick][ed.sel.i]; seek(it.start_ms + (d.pick === "motion" ? Math.min(KINDS[it.kind].in * (st().effects.speed || 1), it.end_ms - it.start_ms - 20) : 300)); renderPane(); renderTimeline(); paint(); return; }
       if (d.gapcut) { const i = Number(d.gapcut); const [a, b] = [ed.words[i - 1].end_ms + 90, ed.words[i].start_ms - 90]; setCuts(isCut(a, b) ? dropCut(st().cuts, ed.words[i - 1].end_ms, ed.words[i].start_ms) : addCut(st().cuts, a, b)); }
     }, opt);
     root.addEventListener("input", (ev) => {
@@ -1080,7 +1291,8 @@ export function createEditor(deps) {
         else if ("list" in d) v = v.split(",").map((x) => x.trim()).filter(Boolean);
         else if (d.path === "captions.font") v = v || null;
         set(d.path, v);
-        if (/^texts\.\d+\.text$/.test(d.path)) el(`[data-pick="texts"][data-i="${ed.sel.i}"] b`).textContent = v || "Empty text";
+        const named = /^(texts|motion)\.(\d+)\.text$/.exec(d.path);
+        if (named) el(`[data-pick="${named[1]}"][data-i="${named[2]}"] b`).textContent = v || "Empty text";
         if ("num" in d) n.closest(".ved-sl").querySelector("output").textContent = FORMATS[Number(d.show)](v);
       } else if (d.cueText !== undefined) {
         const i = Number(d.cueText);
@@ -1093,14 +1305,14 @@ export function createEditor(deps) {
     root.addEventListener("change", (ev) => {
       if (ev.target.matches("[data-music]")) { addMusic(ev.target); return; }
       commit();
-      if (ev.target.dataset.cueText !== undefined || ev.target.dataset.path?.startsWith("texts.") || ev.target.dataset.path?.startsWith("zooms.")) renderTimeline();
+      if (ev.target.dataset.cueText !== undefined || /^(texts|motion)\./.test(ev.target.dataset.path || "") || ev.target.dataset.path?.startsWith("zooms.")) renderTimeline();
       if (ev.target.dataset.colourAny) renderPane();
     }, opt);
     root.addEventListener("focusin", (ev) => { if (ev.target.dataset.cueText !== undefined) pickCue(Number(ev.target.dataset.cueText)); }, opt);
     el(".ved-scroll").addEventListener("wheel", (ev) => { if (ev.ctrlKey) { ev.preventDefault(); setScale(ed.scale * (ev.deltaY < 0 ? 1.25 : 0.8)); } }, { ...opt, passive: false });
     document.addEventListener("keydown", onKey, { ...opt, capture: true });
     window.addEventListener("beforeunload", (ev) => { if (dirty()) ev.preventDefault(); }, opt);
-    ed.watch = new ResizeObserver(() => { if (ed) { sizeFrame(); ed.capKey = ed.textKey = ""; paint(); drawWave(); } });
+    ed.watch = new ResizeObserver(() => { if (ed) { sizeFrame(); ed.capKey = ed.textKey = ed.motionKey = ""; paint(); drawWave(); } });
     ed.watch.observe(el(".ved-fit"));
   }
 

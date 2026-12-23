@@ -24,8 +24,9 @@ from twistclip.domain.models import (
     RenderPlan,
     Source,
     Transcript,
+    canvas_for,
 )
-from twistclip.media import branding, ffmpeg, plans, probe
+from twistclip.media import branding, ffmpeg, motion, plans, probe
 from twistclip.store import db, repo
 
 PREVIEW = OutputPlan(short_side=480, crf=26, preset="veryfast", audio_bitrate="128k")
@@ -121,7 +122,25 @@ def render_clip(
             # A dub reads the captions aloud, so they are only dropped after it.
             plan = plans.without_captions(plan)
         plans.write_ass(plan, work)
-        argv = plans.to_ffmpeg(plan, source.storage_path, target, workdir=work)
+        films = []
+        encoding = on_progress
+        if plan.motion:
+            # Drawing comes first and takes about as long as encoding half a minute.
+            share = 0.5 if on_progress is not None else 0.0
+            drew = False
+
+            def drawing(done: float) -> None:
+                nonlocal drew
+                drew = True
+                on_progress(done * share, "Drawing the moving graphics")
+
+            # Always drawn at the full size, so every export size shares one film.
+            films = motion.films(
+                plan.motion, *canvas_for(plan.ratio, 1080), on_progress=drawing if on_progress is not None else None
+            )
+            if drew:
+                encoding = lambda done, message: on_progress(share + done * (1 - share), message)  # noqa: E731
+        argv = plans.to_ffmpeg(plan, source.storage_path, target, workdir=work, films=films)
 
         # Speed changes the output length, so the check follows the plan, not the trim.
         intro_ms = plan.intro.duration_ms if plan.intro else 0
@@ -133,7 +152,7 @@ def render_clip(
             ffmpeg.run_with_progress(
                 [ffmpeg.MediaBinaries().require_ffmpeg(), *argv],
                 total_ms=out_ms,
-                on_progress=on_progress,
+                on_progress=encoding,
                 timeout=timeout,
                 cwd=work,
             )

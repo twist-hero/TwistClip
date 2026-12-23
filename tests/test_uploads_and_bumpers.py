@@ -137,7 +137,7 @@ def test_plans_without_an_intro_are_unchanged():
     from twistclip.domain.models import short_hash
 
     data = plan.model_dump(mode="json")
-    for unused in ("intro", "outro", "keep", "zooms"):
+    for unused in ("intro", "outro", "keep", "zooms", "motion"):
         del data[unused]
     assert plan.plan_hash() == short_hash(data, length=40)
 

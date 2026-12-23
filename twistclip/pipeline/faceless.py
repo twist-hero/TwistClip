@@ -38,7 +38,7 @@ from twistclip import settings
 from twistclip.domain.errors import MediaError, NotFound, ValidationError
 from twistclip.domain.models import FacelessVideo, Word
 from twistclip.media import captions as cap
-from twistclip.media import branding, ffmpeg, probe
+from twistclip.media import branding, comic, ffmpeg, probe
 from twistclip.store import db, repo
 
 log = logging.getLogger("twistclip")
@@ -105,16 +105,25 @@ VISUAL_LOOKS: list[dict[str, Any]] = [
     {
         "id": "comic-stickman",
         "label": "Comic stickman",
-        "desc": "Thick ink lines, flat colours, dynamic poses",
+        "desc": "The same stickman acts out every scene, in comic panels",
         "tint": "#FFD43B",
-        "prompt": "bold comic-book stickman illustration, thick ink outlines, flat colors, dynamic pose, simple background, faceless stick figure, no visible face",
+        # TwistClip draws and moves the stickman (media/comic.py). The model only paints the place.
+        "comic": "hero",
+        "prompt": (
+            "bold black ink outlines, flat bright cel colours, halftone dots, deep spot blacks, detailed foreground and far distance, "
+            "dramatic light, open flat ground across the lower middle, printed 1980s comic book background art"
+        ),
     },
     {
         "id": "creepy-comic",
         "label": "Creepy comic",
-        "desc": "Heavy shadows, muted palette, unsettling mood",
+        "desc": "Ink shadows, flickering light, panels that slide in",
         "tint": "#7C3AED",
-        "prompt": "creepy horror comic book illustration, heavy ink shadows, muted palette, disturbing atmosphere, grainy paper texture, faceless figure, no visible face",
+        "comic": "creepy",
+        "prompt": (
+            "horror comic book panel inked by hand, heavy black shadows, scratchy cross hatching, sickly green and deep violet with one blood red accent, "
+            "old yellowed paper grain, fog, strong contrast, low tilted camera, figures only from behind or as dark silhouettes"
+        ),
     },
     {
         "id": "lego",
@@ -730,7 +739,7 @@ def _script_from_text(text: str, spec: dict[str, Any]) -> dict[str, Any] | None:
         prompt = _clean(item.get("image_prompt") or item.get("image") or item.get("visual"), 400)
         if not narration or not prompt:
             continue
-        scenes.append({"narration": narration, "image_prompt": prompt})
+        scenes.append({"narration": narration, "image_prompt": prompt, "act": _clean(item.get("action"), 20)})
     if len(scenes) < 3:
         return None
     count = int(spec.get("scenes", 4))
@@ -749,6 +758,23 @@ def _script_from_text(text: str, spec: dict[str, Any]) -> dict[str, Any] | None:
             scenes.append({"narration": narration, "image_prompt": beat})
     title = _clean(doc.get("title"), 70) or spec["name"]
     return {"title": title, "scenes": scenes, "source": "pollinations"}
+
+
+def _picture_rules(look: dict[str, Any]) -> str:
+    """What the script writer is told about the pictures of a look."""
+    if look.get("comic") != "hero":
+        return (
+            f"Each image_prompt describes ONE vivid visual moment in the {look.get('label')} style "
+            f"({look.get('prompt')}). Image prompts must explicitly say no text, no captions, no letters, no watermark, no visible face. "
+        )
+    acts = ", ".join(f"{name} ({act.says})" for name, act in comic.ACTS.items())
+    return (
+        "The video is a comic. The app itself draws a stickman hero in front of every picture, so each image_prompt describes ONLY the place "
+        "behind him: a different real location for every scene, with big things that belong to the story in it, near and far. "
+        "Never write a person, a character or a stickman in an image_prompt. "
+        f'Give every scene one more field, "action", with what the hero does there. Use exactly one of these words: {acts}. '
+        "Choose the action that fits the narration and do not use the same one twice in a row. "
+    )
 
 
 def generate_script(spec: dict[str, Any], cfg: Any) -> dict[str, Any]:
@@ -770,8 +796,7 @@ def generate_script(spec: dict[str, Any], cfg: Any) -> dict[str, Any]:
         f"if a line has fewer than {_lo} words, extend it with concrete detail about {spec['topic']}. "
         f"Spoken in {language}, with a strong hook in scene 1 and a clear closing line. "
         f"Aim for roughly {_aim_s} seconds of speech per scene so the finished video lands near {_target_duration} seconds. "
-        f"Each image_prompt describes ONE vivid visual moment in the {look.get('label')} style "
-        f"({look.get('prompt')}). Image prompts must explicitly say no text, no captions, no letters, no watermark, no visible face. "
+        f"{_picture_rules(look)}"
         "Keep each image_prompt under 45 words. Do not include anything except the JSON object."
     )
     user = (
@@ -976,8 +1001,15 @@ def generate_scene_image(
     }
 
 
+_STICKMAN = re.compile(r"[^.,;]*\b(?:stick[ -]?(?:man|men|figures?)|faceless|no visible face)\b[^.,;]*[.,;]?", re.IGNORECASE)
+
+
 def scene_image_prompt(base_prompt: str, spec: dict[str, Any]) -> str:
     look = _entry(VISUAL_LOOKS, spec["look"])
+    if look.get("comic") == "hero":
+        # He is drawn on top, so a second one in the picture would be in the way.
+        place = _STICKMAN.sub("", base_prompt).strip(" .,;") or f"a place that fits the story: {spec['topic']}"
+        return f"Comic book background art, an empty place with nobody in it: {place}. {look['prompt']}, no people, no text, no letters, no watermark"
     return (
         f"{base_prompt}, {look.get('prompt', '')}, clean composition, "
         "no text, no captions, no letters, no watermark, faceless, no visible face"
@@ -1283,7 +1315,9 @@ def probe_audio_ms(path: str | Path) -> int:
     """Return the duration of an audio file in ms; reject anything without audio."""
     from twistclip.media import ffmpeg as media_ffmpeg
     from twistclip.domain.errors import MediaError
+    from twistclip.media.probe import require_media
 
+    require_media(path)
     proc = media_ffmpeg.ffprobe(
         ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
         timeout=120,
@@ -1457,6 +1491,46 @@ def render_scene_video(
     ffmpeg.run(argv, timeout=240)
     if not Path(out_path).is_file() or Path(out_path).stat().st_size == 0:
         raise MediaError(f"ffmpeg produced no video for scene {index + 1}.", code="scene_render_failed")
+
+
+def cast_scenes(scenes: list[dict[str, Any]], spec: dict[str, Any]) -> None:
+    """Decide what the stickman does in every scene, when the look has one."""
+    if _entry(VISUAL_LOOKS, spec["look"]).get("comic") != "hero":
+        for scene in scenes:
+            scene.pop("act", None)
+        return
+    used: list[str] = []
+    for i, scene in enumerate(scenes):
+        scene["act"] = comic.choose_act(scene.get("act"), scene["narration"], i, used)
+        used.append(scene["act"])
+
+
+def film_scene(scene: dict[str, Any], image_path: str | Path, spec: dict[str, Any], *, width: int, height: int, duration_ms: int, index: int, fps: int, cfg: Any) -> None:
+    """Turn one picture into the moving scene, in the way its look asks for."""
+    kind = _entry(VISUAL_LOOKS, spec["look"]).get("comic")
+    # Comic videos from before this look was redrawn have the stickman inside the picture.
+    if not kind or (kind == "hero" and not scene.get("act")):
+        render_scene_video(
+            image_path, scene["scene_path"], width=width, height=height, duration_ms=duration_ms, extras=spec["extras"], index=index, fps=fps,
+        )
+        return
+    comic.render_scene(
+        image_path, scene["scene_path"], width=width, height=height, duration_ms=duration_ms, extras=spec["extras"], index=index, fps=fps,
+        act=scene.get("act"), creepy=kind == "creepy",
+    )
+    if kind == "hero":  # the painted place alone would be a dull cover
+        name = f"comic-still-{uuid.uuid4().hex[:16]}.jpg"
+        comic.still(scene["scene_path"], cfg.data_dir / "images" / name)
+        scene["still"] = name
+
+
+def _show_still(scene: dict[str, Any]) -> None:
+    if name := scene.pop("still", None):
+        scene["image_url"] = f"/api/v1/faceless/image/{name}"
+
+
+def _scene_picture(scene: dict[str, Any]) -> str:
+    return str(scene.get("still") or scene["image"]["filename"])
 
 
 # --------------------------------------------------------------------------- #
@@ -1687,6 +1761,8 @@ def regenerate_scene_image(
         cleaned = _clean(prompt, 400)
         if cleaned:
             scene["image_prompt"] = cleaned
+    if not scene.get("act"):
+        cast_scenes([scene], spec)
     full_prompt = scene_image_prompt(scene["image_prompt"], spec)
     image = generate_scene_image(full_prompt, width=width, height=height, cfg=cfg)
     scene["image_filename"] = image["filename"]
@@ -1696,17 +1772,21 @@ def regenerate_scene_image(
     workdir = Path(result.get("work_dir") or (cfg.renders_dir / "faceless" / video_id / "work"))
     workdir.mkdir(parents=True, exist_ok=True)
     scene_path = workdir / f"scene-{index:02d}.mp4"
-    render_scene_video(
+    scene["scene_path"] = str(scene_path)
+    film_scene(
+        scene,
         image["path"],
-        scene_path,
+        spec,
         width=width,
         height=height,
         duration_ms=int(scene["end_ms"]) - int(scene["start_ms"]),
-        extras=spec["extras"],
         index=index,
         fps=30,
+        cfg=cfg,
     )
-    scene["scene_path"] = str(scene_path)
+    _show_still(scene)
+    if index == 0 and scene.get("act"):
+        result["poster_url"] = scene["image_url"]
     result["scenes"] = scenes
     result = _assemble_from_result(video_id, spec, cfg, result)
     repo.update_faceless_video(video_id, result=result, updated_at=db.now_ms())
@@ -1783,17 +1863,19 @@ def regenerate_scene_voice(
         if image_path is None or not Path(image_path).is_file():
             raise ValidationError("Scene image is missing; regenerate the image first.", code="image_missing")
         scene_path = workdir / f"scene-{i:02d}.mp4"
-        render_scene_video(
+        scene["scene_path"] = str(scene_path)
+        film_scene(
+            scene,
             image_path,
-            scene_path,
+            spec,
             width=width,
             height=height,
             duration_ms=int(scene["end_ms"]) - int(scene["start_ms"]),
-            extras=spec["extras"],
             index=i,
             fps=30,
+            cfg=cfg,
         )
-        scene["scene_path"] = str(scene_path)
+        _show_still(scene)
     result["scenes"] = scenes
     result = _assemble_from_result(video_id, spec, cfg, result)
     repo.update_faceless_video(video_id, result=result, updated_at=db.now_ms())
@@ -2016,6 +2098,7 @@ def _produce(
     scenes: list[dict[str, Any]] = [dict(s) for s in script["scenes"]]
     title = str(spec.get("name") or script.get("title") or spec["topic"]).strip()[:80]
     total = len(scenes)
+    cast_scenes(scenes, spec)
 
     # Scene images (parallel: each image is an independent network call)
     image_prompts = [scene_image_prompt(s["image_prompt"], spec) for s in scenes]
@@ -2053,15 +2136,16 @@ def _produce(
         for i, (scene, timing) in enumerate(zip(scenes, spoken)):
             scene_path = workdir / f"scene-{i:02d}.mp4"
             futures[pool.submit(
-                render_scene_video,
+                film_scene,
+                scene,
                 scene["image"]["path"],
-                scene_path,
+                spec,
                 width=width,
                 height=height,
                 duration_ms=timing["end_ms"] - timing["start_ms"],
-                extras=spec["extras"],
                 index=i,
                 fps=fps,
+                cfg=cfg,
             )] = (i, scene_path)
         done = 0
         for fut in concurrent.futures.as_completed(futures):
@@ -2134,7 +2218,7 @@ def _produce(
         )
 
     schedule = schedule_video(spec, out_path, cfg)
-    poster = scenes[0]["image"]["filename"] if scenes else None
+    poster = _scene_picture(scenes[0]) if scenes else None
     result = {
         "work_dir": str(workdir),
         "ass_path": str(ass_file),
@@ -2160,7 +2244,8 @@ def _produce(
                 "image_prompt": scene["image_prompt"],
                 "prompt_full": scene["prompt_full"],
                 "image_filename": scene["image"]["filename"],
-                "image_url": scene["image"]["url"],
+                "image_url": f"/api/v1/faceless/image/{_scene_picture(scene)}",
+                "act": scene.get("act"),
                 "start_ms": scene["start_ms"],
                 "end_ms": scene["end_ms"],
                 "audio_ms": scene["audio_ms"],

@@ -82,6 +82,11 @@ WINDOWS
    - Press "Make clips" again. The page shows how far it has got.
    - Open the project to play each clip and see its score. Press "Edit" to
      cut words, move captions, add music or undo a change.
+   - Long video on a link? Pick "Only a part" and type the times you want.
+   - Names spelled wrong in the captions? Type them in "Names to spell right"
+     before you make the clips.
+   - For moving titles, name tags and numbers, press "Edit", then "Motion".
+     The first time, press "Get moving graphics" (about 150 MB).
    - Press "Save" or "Export" to get the finished video. Finished videos are
      kept in the Asset library.
 

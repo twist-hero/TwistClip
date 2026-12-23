@@ -1080,10 +1080,52 @@ function Find-FfmpegDir {
   return $null
 }
 
+# Find the SHA-256 for one file in the text a download site publishes. The text
+# is either only the hash, or lines of "hash  filename".
+function Find-PublishedHash([string]$Text, [string]$FileName) {
+  foreach ($line in ($Text -split "`r?`n")) {
+    if ($line -match '^\s*([0-9A-Fa-f]{64})\s*$') { return $Matches[1].ToLowerInvariant() }
+    if ($line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(\S+)\s*$' -and $Matches[2] -eq $FileName) {
+      return $Matches[1].ToLowerInvariant()
+    }
+  }
+  return ''
+}
+
+function Get-FileSha256([string]$Path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($Path)
+  try { return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant() }
+  finally { $stream.Dispose(); $sha.Dispose() }
+}
+
+# True only when the file is exactly the one the download site published.
+function Test-PublishedDownload([string]$Path, [string]$HashUrl, [string]$FileName) {
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $content = (Invoke-WebRequest -Uri $HashUrl -UseBasicParsing -TimeoutSec 60).Content
+    if ($content -is [byte[]]) { $content = [Text.Encoding]::ASCII.GetString($content) }
+    $expected = Find-PublishedHash $content $FileName
+  } catch { $expected = '' }
+  if (-not $expected) {
+    Warn "Could not get the safety code for this ffmpeg download, so it was not used."
+    return $false
+  }
+  if ((Get-FileSha256 $Path) -ne $expected) {
+    Warn "This ffmpeg download does not match the published file, so it was not used."
+    return $false
+  }
+  return $true
+}
+
 function Install-Ffmpeg {
   $urls = @(
     'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
     'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
+  )
+  $hashUrls = @(
+    'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256',
+    'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256'
   )
   $stamp = [Guid]::NewGuid().ToString('N').Substring(0, 8)
   $tmp = Join-Path $env:TEMP "twistclip-ffmpeg-$stamp"
@@ -1096,20 +1138,24 @@ function Install-Ffmpeg {
   $mirror = 0
   foreach ($url in $urls) {
     $mirror++
+    $got = $false
     try {
       if ($curl -and $curl.Source) {
         if (Invoke-UiDownload -Url $url -OutFile $zip -Label "Downloading ffmpeg (mirror $mirror of $($urls.Count))" -TimeoutSec 900 -MinBytes 5000000) {
-          $downloaded = $true
-          break
+          $got = $true
+        } else {
+          Warn "Download failed from this mirror."
         }
-        Warn "Download failed from this mirror."
       } else {
         Say "    Downloading $url"
         Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 900
         if ((Test-Path -LiteralPath $zip -PathType Leaf) -and ((Get-Item -LiteralPath $zip).Length -gt 5000000)) {
-          $downloaded = $true
-          break
+          $got = $true
         }
+      }
+      if ($got -and (Test-PublishedDownload $zip $hashUrls[$mirror - 1] ($url -split '/')[-1])) {
+        $downloaded = $true
+        break
       }
     } catch {
       Warn "Download failed from this mirror: $($_.Exception.Message)"
@@ -1118,7 +1164,7 @@ function Install-Ffmpeg {
   }
   if (-not $downloaded) {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    Fail "Could not download ffmpeg. Check the internet connection, then run the launcher again."
+    Fail "Could not download a safe copy of ffmpeg. Check the internet connection, then run the launcher again."
     return $null
   }
   Ok ("Downloaded ffmpeg ({0})" -f (Format-UiSize (Get-Item -LiteralPath $zip).Length))

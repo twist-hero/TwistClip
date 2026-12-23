@@ -20,6 +20,7 @@ from twistclip.domain.models import (
     ClipState,
     CropPlan,
     CropPoint,
+    MotionGraphic,
     OutputPlan,
     OverlaySpec,
     ProjectOptions,
@@ -34,6 +35,7 @@ from twistclip.domain.models import (
 from twistclip.domain.errors import ValidationError
 from twistclip.media import branding
 from twistclip.media import captions as cap
+from twistclip.media import probe
 from twistclip.media.tracking import FaceTrack, find_overlay, subject_path
 
 # Where platform chrome lives, as a fraction of frame height. Used by the crop
@@ -217,7 +219,21 @@ def compile_plan(
         outro=branding.bumper(brand, "outro"),
         keep=keep,
         zooms=_solve_zooms(st, keep=keep, offset=trim_start - clip.start_ms, span=trim_end - trim_start),
+        motion=_solve_motion(st, keep=keep, offset=trim_start - clip.start_ms, span=trim_end - trim_start),
     )
+
+
+def _solve_motion(
+    state: ClipState, *, keep: list[list[int]] | None, offset: int, span: int
+) -> list[MotionGraphic]:
+    """Animated graphics moved to the finished clip's time. Later ones lie on top."""
+    out: list[MotionGraphic] = []
+    for item in sorted(state.motion, key=lambda m: m.start_ms):
+        start = after_cuts(max(0, min(span, item.start_ms - offset)), keep) / state.effects.speed
+        end = after_cuts(max(0, min(span, item.end_ms - offset)), keep) / state.effects.speed
+        if end - start >= 200:
+            out.append(item.model_copy(update={"start_ms": int(round(start)), "end_ms": int(round(end))}))
+    return out
 
 
 def _solve_zooms(
@@ -675,6 +691,29 @@ def _bumper_filters(kind: str, idx: int, spec: BumperSpec, plan: RenderPlan) -> 
     return parts
 
 
+def _motion_filters(plan: RenderPlan, index: int, item: MotionGraphic, draw: dict, last: str, out: str) -> list[str]:
+    """Lay one filmed graphic over the picture: in, stand still, out."""
+    fps = plan.canvas.fps
+    first = int(round(item.start_ms * fps / 1000))
+    wanted = max(1, int(round((item.end_ms - item.start_ms) * fps / 1000)))
+    moving_in = int(round(draw["in_ms"] * fps / 1000))
+    filmed = moving_in + int(round(draw["out_ms"] * fps / 1000))
+    hold = wanted - filmed
+    chain = [f"fps={fps}"]
+    if hold > 0:
+        # Held on its last still frame, so any length needs the same short film.
+        chain.append(f"loop=loop={hold}:size=1:start={moving_in - 1}")
+    width = plan.canvas.width
+    height = max(2, int(round(width * draw["height"] / draw["width"] / 2)) * 2)
+    chain += [f"scale={width}:{height}:flags=lanczos", "format=yuva420p", f"setpts=(N+{first})/({fps}*TB)"]
+    y = int(round(item.y * plan.canvas.height - height / 2))
+    begin, end = (first - 0.5) / fps, (first + wanted - 0.5) / fps
+    return [
+        f"[{index}:v]{','.join(chain)}[mg{out}]",
+        f"[{last}][mg{out}]overlay=0:{y}:eof_action=pass:enable='between(t,{begin:.4f},{end:.4f})'[{out}]",
+    ]
+
+
 def to_ffmpeg(
     plan: RenderPlan,
     source_path: str | Path,
@@ -682,6 +721,7 @@ def to_ffmpeg(
     *,
     workdir: str | Path,
     seek_pad_ms: int = 2000,
+    films: Sequence[tuple[str | Path, dict]] = (),
 ) -> list[str]:
     """Translate a plan into a complete ffmpeg argv.
 
@@ -711,6 +751,7 @@ def to_ffmpeg(
 
     music_idx = None
     if plan.audio.music_path and Path(plan.audio.music_path).is_file():
+        probe.require_media(plan.audio.music_path)
         args += ["-stream_loop", "-1", "-i", plan.audio.music_path]
         music_idx = next_index
         next_index += 1
@@ -740,6 +781,12 @@ def to_ffmpeg(
             args += ["-i", spec.path]
             bumper_inputs[kind] = (next_index, spec)
             next_index += 1
+
+    film_inputs: list[tuple[int, MotionGraphic, dict]] = []
+    for item, (film, draw) in zip(plan.motion, films):
+        args += ["-i", str(film)]
+        film_inputs.append((next_index, item, draw))
+        next_index += 1
 
     parts: list[str] = []
 
@@ -833,6 +880,10 @@ def to_ffmpeg(
     if plan.captions and plan.captions.cues:
         parts.append(f"[{last}]ass=auto.ass[vout]")
         last = "vout"
+
+    for n, (idx, item, draw) in enumerate(film_inputs):
+        parts += _motion_filters(plan, idx, item, draw, last, f"vmotion{n}")
+        last = f"vmotion{n}"
 
     span_s = out_span_s
     fades: list[str] = []

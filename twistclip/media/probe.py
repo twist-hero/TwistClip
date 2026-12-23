@@ -48,12 +48,61 @@ def _rotation(stream: dict[str, Any]) -> int:
         return 0
 
 
+_HEAD_BYTES = 4096
+_TEXT_BYTES = frozenset(range(0x20, 0x7F)) | {0x09, 0x0A, 0x0D}
+
+
+def _media_head(path: Path) -> bytes:
+    """The first bytes ffmpeg judges a file by, which come after any ID3 tags."""
+    with open(path, "rb") as fh:
+        offset = 0
+        head = fh.read(_HEAD_BYTES)
+        for _ in range(16):
+            if len(head) < 10 or head[:3] != b"ID3":
+                break
+            size = 0
+            for byte in head[6:10]:
+                size = (size << 7) | (byte & 0x7F)
+            offset += 10 + size + (10 if head[5] & 0x10 else 0)
+            fh.seek(offset)
+            head = fh.read(_HEAD_BYTES)
+    return head
+
+
+def require_media(path: str | Path) -> None:
+    """Refuse a "video" that is really a text file pointing at other files.
+
+    Playlists (.m3u8), concat lists, DASH manifests, SDP files and AviSynth
+    scripts hold no picture or sound of their own. ffmpeg follows what they
+    point at, which could be any file on this computer or any device on the
+    network. All of them are plain text, and no real recording is.
+    """
+    try:
+        head = _media_head(Path(path))
+    except OSError as exc:
+        raise MediaError("That file could not be opened.", code="source_missing") from exc
+    head = head.removeprefix(b"\xef\xbb\xbf")
+    if not head:
+        return
+    if head.lstrip().startswith((b"#EXTM3U", b"ffconcat", b"<?xml", b"<MPD")):
+        text = True
+    else:
+        text = sum(byte in _TEXT_BYTES for byte in head) >= len(head) * 0.95
+    if text:
+        raise MediaError(
+            "That file is not a real video. It is a text file that points at other files. "
+            "Choose the video itself, such as an MP4.",
+            code="not_media",
+        )
+
+
 def probe(path: str | Path) -> dict[str, Any]:
     p = Path(path)
     if not p.is_file():
         raise MediaError(f"No file at {p}", code="source_missing")
     if p.stat().st_size == 0:
         raise MediaError(f"{p.name} is empty.", code="source_empty")
+    require_media(p)
 
     proc = ffmpeg.ffprobe(
         [

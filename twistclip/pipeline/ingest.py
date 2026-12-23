@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-from twistclip import settings
+from twistclip import net, settings
 from twistclip.domain.errors import MediaError, SourceUnavailable, ValidationError
 from twistclip.domain.models import Source
 from twistclip.media import ffmpeg, probe
@@ -307,6 +307,7 @@ def ingest_url(
     max_height: int = 1080,
     language_hint: str | None = None,
     timeout_s: int = 3600,
+    part_ms: tuple[int, int] | None = None,
     on_progress: Any = None,
 ) -> Source:
     """Download with yt-dlp, then treat the result as a normal local source."""
@@ -319,6 +320,7 @@ def ingest_url(
         )
 
     ffmpeg_bin = settings.get().ffmpeg
+    guard = net.DownloadGuard()
     env = child_env()
 
     work = settings.get().work_dir / f"dl-{os.urandom(6).hex()}"
@@ -344,12 +346,16 @@ def ingest_url(
         ]
         if ffmpeg_bin:
             args += ["--ffmpeg-location", ffmpeg_bin]
+        if part_ms:
+            args += ["--download-sections", f"*{part_ms[0] / 1000:.3f}-{part_ms[1] / 1000:.3f}"]
+        args += guard.args
         args.append(clean)
         return args
 
     def _run_once(prefix: list[str] | None = None) -> tuple[int, list[str]]:
-        return _run_download_stream(_argv(prefix or command), timeout_s, on_progress, env)
+        return _run_download_stream(_argv(prefix or command), timeout_s, on_progress, guard.env(env))
 
+    guard.start()
     try:
         code, tail = _run_once()
         stderr = "\n".join(tail)
@@ -381,6 +387,7 @@ def ingest_url(
                 code, tail = _run_once()
                 stderr = "\n".join(tail)
             if code != 0:
+                _raise_if_blocked(guard)
                 message = _failure_line(tail, code)
                 raise SourceUnavailable(
                     f"That link could not be fetched: {message}",
@@ -410,6 +417,7 @@ def ingest_url(
     except FileNotFoundError as exc:
         raise SourceUnavailable(f"yt-dlp could not be started: {exc}", code="ytdlp_missing") from exc
     finally:
+        guard.stop()
         shutil.rmtree(work, ignore_errors=True)
 
 
@@ -465,6 +473,13 @@ def _run_download_stream(
     return int(proc.returncode or 0), tail
 
 
+def _raise_if_blocked(guard: net.DownloadGuard) -> None:
+    if guard.blocked:
+        raise ValidationError(
+            "That link leads to a private network, so TwistClip stopped the download.", code="url_host"
+        )
+
+
 def _validate_url(url: str) -> str:
     parsed = urlparse(url.strip())
     if parsed.scheme not in {"http", "https"}:
@@ -492,12 +507,12 @@ def _validate_url(url: str) -> str:
             addr = ipaddress.ip_address(raw)
         except ValueError:
             continue
-        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast:
+        if not net.is_public_address(str(addr)):
             raise ValidationError("That link points at a private network.", code="url_host")
     return url.strip()
 
 
-def _live_stream_urls(url: str, max_height: int) -> tuple[list[str], str | None]:
+def _live_stream_urls(url: str, max_height: int, guard: net.DownloadGuard) -> tuple[list[str], str | None]:
     """Resolve a live page to stream URLs and its title."""
     command = ytdlp_command()
     if not command:
@@ -506,10 +521,11 @@ def _live_stream_urls(url: str, max_height: int) -> tuple[list[str], str | None]
         f"bv*[height<={max_height}][vcodec^=avc1]+ba/"
         f"b[height<={max_height}]/bv*[height<={max_height}]+ba/b"
     )
-    argv = [*command, "--ignore-config", "--no-playlist", "--no-warnings", "-g", "--print", "%(title)s", "-f", fmt, url]
+    argv = [*command, "--ignore-config", "--no-playlist", "--no-warnings", "-g", "--print", "%(title)s", "-f", fmt]
+    argv += [*guard.args, url]
     try:
         proc = subprocess.run(
-            argv, capture_output=True, text=True, timeout=120, check=False, env=child_env()
+            argv, capture_output=True, text=True, timeout=120, check=False, env=guard.env(child_env())
         )
     except (OSError, subprocess.TimeoutExpired):
         return [url], None
@@ -517,6 +533,9 @@ def _live_stream_urls(url: str, max_height: int) -> tuple[list[str], str | None]
     urls = [line for line in lines if line.startswith("http")]
     title = next((line for line in lines if not line.startswith("http")), None)
     return (urls[:2], title) if proc.returncode == 0 and urls else ([url], title)
+
+
+_LIVE_PROTOCOLS = "http,https,tls,tcp,crypto,httpproxy,data"
 
 
 def ingest_live(
@@ -531,18 +550,14 @@ def ingest_live(
     """Record the next part of a live stream, then store it like any other source."""
     clean = _validate_url(url)
     seconds = max(10, min(3600, int(seconds)))
-    stream_urls, stream_title = _live_stream_urls(clean, max_height)
     ffmpeg_bin = ffmpeg.MediaBinaries().require_ffmpeg()
+    guard = net.DownloadGuard()
     work = settings.get().work_dir / f"live-{os.urandom(6).hex()}"
     work.mkdir(parents=True, exist_ok=True)
     target = work / "live.mp4"
 
     input_args: list[str] = []
-    for stream in stream_urls:
-        input_args += ["-i", stream]
     maps: list[str] = []
-    if len(stream_urls) >= 2:
-        maps = ["-map", "0:v:0", "-map", "1:a:0"]
 
     def _run(transcode: bool) -> None:
         argv = [ffmpeg_bin, "-hide_banner", "-nostdin", "-y", *input_args]
@@ -560,12 +575,21 @@ def ingest_live(
             on_progress=on_progress,
             timeout=seconds + 180,
             cwd=work,
+            env=guard.env(dict(os.environ)),
         )
 
+    guard.start()
     try:
+        stream_urls, stream_title = _live_stream_urls(clean, max_height, guard)
+        for stream in stream_urls:
+            # A live playlist may only lead to more web addresses, never to files here.
+            input_args += ["-protocol_whitelist", _LIVE_PROTOCOLS, "-i", stream]
+        if len(stream_urls) >= 2:
+            maps += ["-map", "0:v:0", "-map", "1:a:0"]
         try:
             _run(transcode=False)
         except MediaError:
+            _raise_if_blocked(guard)
             _run(transcode=True)
         if not target.is_file() or target.stat().st_size < MIN_BYTES:
             raise SourceUnavailable("The live stream produced no usable video.", code="download_empty")
@@ -579,6 +603,7 @@ def ingest_live(
             move=True,
         )
     finally:
+        guard.stop()
         shutil.rmtree(work, ignore_errors=True)
 
 
@@ -589,6 +614,7 @@ def ingest_any(
     url: str | None = None,
     language_hint: str | None = None,
     live_seconds: int | None = None,
+    part_ms: tuple[int, int] | None = None,
     on_progress: Any = None,
 ) -> Source:
     if path:
@@ -602,5 +628,5 @@ def ingest_any(
                 language_hint=language_hint,
                 on_progress=on_progress,
             )
-        return ingest_url(workspace_id, url, language_hint=language_hint, on_progress=on_progress)
+        return ingest_url(workspace_id, url, language_hint=language_hint, part_ms=part_ms, on_progress=on_progress)
     raise ValidationError("Provide a file or a link.", code="source_required")

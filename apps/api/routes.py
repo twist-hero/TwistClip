@@ -29,9 +29,9 @@ from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, Captio
 from twistclip import logs, settings
 from twistclip.domain.entitlements import for_plan
 from twistclip.domain.errors import MediaError, NotFound, ValidationError
-from twistclip.domain.models import (SHORT_SIDES, BrandKit, CaptionCue, Clip, ClipPost, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, Source, Transcript, Word, new_id)
+from twistclip.domain.models import (SHORT_SIDES, BrandKit, CaptionCue, Clip, ClipPost, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, Source, Transcript, Word, canvas_for, new_id)
 from twistclip.media import captions as cap
-from twistclip.media import branding, plans, previews, probe
+from twistclip.media import branding, motion, motion_engine, plans, previews, probe
 from twistclip.pipeline import (ingest, render, runner, transcribe)
 from twistclip.store import db, repo
 router = APIRouter()
@@ -251,12 +251,22 @@ def reanalyse(request: Request, project_id: str, body: AnalyseRequest | None=Non
     repo.update_project(project.id, status=ProjectStatus.CREATED, clear_error=True)
     return _enqueue(request, project, 'analyze', payload)
 
+def _check_motion(project: Project, clip_ids: list[str] | None) -> None:
+    '''Say it now, not halfway through an export, when the graphics cannot be drawn.'''
+
+    if motion_engine.ready():
+        return
+    wanted = set(clip_ids or [])
+    if any(c.state.motion for c in repo.list_clips(project.id) if not wanted or c.id in wanted):
+        raise ValidationError(motion_engine.NOT_READY, code='motion_not_ready')
+
 @router.post('/projects/{project_id}/render')
 def render_project(request: Request, project_id: str, body: RenderRequest) -> dict[str, Any]:
     project = _require_project(request, project_id)
     clip_ids = body.clip_ids or [c.id for c in repo.list_clips(project.id)]
     if not clip_ids:
         raise ValidationError('This project has no clips to export.', code='no_clips')
+    _check_motion(project, clip_ids)
     return _enqueue(request, project, 'render', {'clip_ids': clip_ids, 'short_side': body.short_side, 'preview': body.preview})
 
 @router.post('/projects/{project_id}/package')
@@ -558,6 +568,9 @@ def _captions_payload(clip: Clip, project: Project, *, watermark: str | None=Non
     logo = _logo_view(plan)
     if logo:
         payload['logo'] = logo
+    if st.motion:
+        # The very drawings an export films, in the same order as the clip's own list.
+        payload['motion'] = [motion.drawing(item, *canvas_for(plan.ratio, 1080)) for item in st.motion]
     if caption_plan is None or not caption_plan.cues:
         return payload
     payload['cues'] = [{'start_ms': cue.start_ms, 'end_ms': cue.end_ms, 'text': cap.cue_line(cue), 'style': cue.style} for cue in caption_plan.cues]
@@ -647,6 +660,7 @@ def patch_clip(request: Request, clip_id: str, body: ClipPatch) -> dict[str, Any
 @router.post('/clips/{clip_id}/render')
 def render_one(request: Request, clip_id: str, body: RenderRequest) -> dict[str, Any]:
     clip, project = _require_clip(request, clip_id)
+    _check_motion(project, [clip.id])
     return _enqueue(request, project, 'render', {'clip_ids': [clip.id], 'short_side': body.short_side, 'preview': body.preview})
 
 @router.get('/clips/{clip_id}/renders')
@@ -1446,6 +1460,20 @@ def speech_install_start(request: Request) -> dict[str, Any]:
         return snap
     logs.get_logger().warning('speech: faster-whisper install %s', str(snap.get('state')))
     return snap
+
+@router.get('/motion/engine')
+def motion_engine_status() -> dict[str, Any]:
+    '''Whether moving graphics can be exported and how a running download is going.'''
+
+    return motion_engine.status()
+
+@router.post('/motion/engine')
+def motion_engine_start(request: Request) -> dict[str, Any]:
+    '''Download the program that films moving graphics. Its version is fixed in the app.'''
+
+    if not _is_local_client(request):
+        raise ValidationError('This download can only be started from the computer TwistClip runs on.', code='local_only')
+    return motion_engine.start()
 
 @router.post('/settings/keys')
 def save_keys(body: dict[str, Any]) -> dict[str, Any]:

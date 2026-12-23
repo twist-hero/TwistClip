@@ -5,7 +5,7 @@ const STEPS = [
   { at: "home", art: "logo", title: "Welcome to TwistClip", body: "It turns long videos into short clips with captions, on your own computer. This tour takes about a minute." },
   { at: "home", on: [".hm-box"], title: "Start with a video", body: "Paste a link, or upload a file. You can also drop a video anywhere on this page. Choose Clean up one video if you only want the pauses taken out." },
   { at: "home", art: "shapes", title: "See it before you make it", body: "Next you choose the shape, length, number of clips and captions. A preview shows how big the video will look on a phone, with your captions and logo on it." },
-  { at: "projects", on: [".hm-grid", ".pg-empty"], title: "Your clips are kept here", body: "Open a project to play each clip, see its score, and save it. Press Edit to cut words, move captions, add music and undo any change." },
+  { at: "projects", on: [".hm-grid", ".pg-empty"], title: "Your clips are kept here", body: "Open a project to play each clip, see its score, and save it. Press Edit to cut words, move captions, and add moving graphics or music." },
   { at: "brand", on: [".br-phone", "#b-prev"], title: "Make it yours", body: "Set your caption colours, watermark, logo, intro and outro once. The phone shows every change straight away, and all new exports use it." },
   { at: "faceless", on: [".fv-topic", ".fv-steps"], title: "Videos without a camera", body: "Give a topic, pick a voice, music and a look, and TwistClip writes and makes the video. This part needs a Pollinations key." },
   { at: "settings/ai", on: [".su-any", ".su-board"], title: "Add your free keys", body: "Paste any key here. TwistClip sees whose it is, checks it and saves it. The clip below shows what each helper makes, and you can open a helper to find out how to get its key." },
@@ -182,7 +182,7 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
       <ol class="gd-steps">
         ${step(false, "Add a video", "On Home, paste a link or upload a file, then press Make clips.")}
         ${step(false, "Choose how it should look", "Pick the shape, length and captions. The preview shows the size on a phone before anything is made.")}
-        ${step(false, "Edit, then export", "Open a clip and press Edit to cut words, move captions or add music. Press Export to save the video.")}
+        ${step(false, "Edit, then export", "Open a clip and press Edit to cut words, move captions, or add moving graphics and music. Press Export to save the video.")}
       </ol>
       <h3>If something is not right</h3>
       <div class="gd-ask">

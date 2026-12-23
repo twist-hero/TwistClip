@@ -22,10 +22,10 @@ python -m twistclip.cli serve
 | Page | What it does |
 |---|---|
 | Home | Paste a link or upload a file, then **Make clips**. Shows the last project and anything still running. |
-| Make clips | Shape, length, number of clips, genre and captions, with a phone preview drawn to scale. |
+| Make clips | Shape, length, number of clips, genre and captions, with a phone preview drawn to scale. For a link you can fetch only a part, and you can type names so the captions spell them right. |
 | My projects | Every clip with its score and the reason it was picked. |
-| Editor | Cut words, move captions, change layout, add music, undo. |
-| Faceless videos | Topic to finished video. Needs a Pollinations key. |
+| Editor | Cut words, move captions, add moving graphics, change layout, add music, undo. |
+| Faceless videos | Topic to finished video. In the comic look TwistClip draws and moves the stickman itself, so he is the same in every scene. Needs a Pollinations key. |
 | Brand style | Caption colours, watermark, logo, intro and outro, previewed on a phone. |
 | Settings | AI setup, exports, storage, this PC, projects and the live log. |
 | Health | What works, what does not, and what to do about it. |
@@ -103,6 +103,16 @@ Link import needs `yt-dlp` on PATH or pointed at directly:
 ```powershell
 $env:TWISTCLIP_YTDLP = "C:\path\to\yt-dlp.exe"
 ```
+
+---
+
+### Moving graphics
+
+The editor's **Motion** tab adds animated titles, name tags, rolling numbers, quotes, follow buttons and lists.
+[HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0) draws them for the export. It is not part of
+the first install: press **Get moving graphics** in that tab once (about 150 MB of disk space, kept in
+`<data dir>/motion`). It uses Node 22.19 or newer when the PC has it, and otherwise fetches its own copy. The first
+export with graphics takes longer; later exports reuse the finished drawings.
 
 ---
 

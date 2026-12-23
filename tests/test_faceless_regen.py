@@ -25,6 +25,13 @@ def client():
         yield c
 
 
+@pytest.fixture(autouse=True)
+def no_filming(monkeypatch):
+    """The default look is filmed by the comic engine. Here only the steps around it matter."""
+    monkeypatch.setattr(F.comic, "render_scene", lambda image, out, **kw: Path(out).write_bytes(b"x"))
+    monkeypatch.setattr(F.comic, "still", lambda video, out, at_s=0.9: Path(out).write_bytes(b"x"))
+
+
 def _poll_job(client, job_id, timeout=30):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -153,6 +160,12 @@ def test_regen_image_ok(client, monkeypatch, tmp_path):
     job_id = r.json()["job"]["id"]
     job = _poll_job(client, job_id)
     assert job["status"] == "done", job
+    # The cover and the scene list show the finished scene, not the empty place behind him.
+    result = client.get(f"/api/v1/faceless/videos/{video_id}").json()["result"]
+    assert result["scenes"][0]["act"] in F.comic.ACTS
+    assert "comic-still-" in result["scenes"][0]["image_url"] and result["poster_url"] == result["scenes"][0]["image_url"]
+    assert client.get(result["poster_url"]).status_code == 200
+    assert result["scenes"][0]["image_filename"] == "regen.png"
 
 
 def test_regen_voice_ok(client, monkeypatch, tmp_path):

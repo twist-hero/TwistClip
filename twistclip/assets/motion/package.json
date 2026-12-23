@@ -1,0 +1,8 @@
+{
+  "name": "twistclip-motion",
+  "private": true,
+  "description": "The motion graphics engine TwistClip downloads once. package-lock.json pins every file by its hash.",
+  "dependencies": {
+    "hyperframes": "0.10.63"
+  }
+}

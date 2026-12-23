@@ -58,8 +58,10 @@ from twistclip.domain.models import (
     Project,
     ProjectStatus,
     Source,
+    Transcript,
     Word,
     new_id,
+    short_hash,
 )
 from twistclip.llm.gateway import Gateway
 from twistclip.media import audio as audio_mod
@@ -151,6 +153,37 @@ def _candidates_to_clips(project: Project, candidates: list[score.Candidate], ex
 # --------------------------------------------------------------------------- #
 
 
+def _hear(
+    project: Project, source: Source, *, on_stage: Callable[[str, float, str], None], cache_only: bool = False
+) -> tuple[Transcript, bool]:
+    """The words of a video, and whether they were already stored.
+
+    A video that was heard before is heard again only when names were typed that
+    the stored words do not know yet.
+    """
+    names = " ".join(project.options.spell_words.split())
+    version = f"1+{short_hash(names)}" if names else "1"
+    stored = repo.get_transcript(source.id)
+    if stored is not None and stored.words:
+        by_machine = stored.provider in {"groq", "faster-whisper"}
+        if cache_only or not names or not by_machine or stored.version == version:
+            return stored, True
+    repo.update_project(project.id, status=ProjectStatus.TRANSCRIBING)
+    fresh = transcribe.transcribe(
+        source.storage_path,
+        language=project.options.language,
+        on_progress=lambda frac, msg: on_stage("transcribe", 0.10 + 0.20 * max(0.0, min(1.0, float(frac))), msg),
+        cache_only=cache_only,
+        spell_words=names,
+    )
+    if fresh.words:
+        if names:
+            fresh = fresh.model_copy(update={"version": version})
+        repo.upsert_transcript(source.id, fresh)
+        return fresh, False
+    return (stored, True) if stored is not None and stored.words else (fresh, False)
+
+
 def analyse(
     project: Project,
     payload: dict[str, Any],
@@ -179,22 +212,13 @@ def analyse(
         on_stage("import", 0.05, f"Source is {source.height}p; output is capped at {ents.max_output_height}p")
 
     on_stage("transcribe", 0.10, "Looking for a transcript")
-    transcript = repo.get_transcript(source.id)
-    if transcript is None or not transcript.words:
-        repo.update_project(project.id, status=ProjectStatus.TRANSCRIBING)
-        transcript = transcribe.transcribe(
-            source.storage_path,
-            language=project.options.language,
-            on_progress=lambda frac, msg: on_stage("transcribe", 0.10 + 0.20 * max(0.0, min(1.0, float(frac))), msg),
-            cache_only=scoring_only,
-        )
-        if transcript.words:
-            repo.upsert_transcript(source.id, transcript)
-            on_stage("transcribe", 0.30, f"Transcript ready ({transcript.provider}, {len(transcript.words)} words)")
-        else:
-            on_stage("transcribe", 0.30, "No transcript available — scoring on audio energy")
-    else:
+    transcript, stored = _hear(project, source, on_stage=on_stage, cache_only=scoring_only)
+    if stored:
         on_stage("transcribe", 0.30, f"Reusing stored transcript ({len(transcript.words)} words)")
+    elif transcript.words:
+        on_stage("transcribe", 0.30, f"Transcript ready ({transcript.provider}, {len(transcript.words)} words)")
+    else:
+        on_stage("transcribe", 0.30, "No transcript available — scoring on audio energy")
 
     on_stage("listen", 0.35, "Measuring loudness")
     env = None
@@ -353,6 +377,7 @@ def _resolve_source(project: Project, payload: dict[str, Any], on_stage: Any = N
         url=str(url) if url else None,
         language_hint=project.options.language,
         live_seconds=payload.get("live_seconds"),
+        part_ms=project.options.source_range,
         on_progress=_progress,
     )
     actual_title = str((source.probe or {}).get("title") or "").strip()
@@ -626,16 +651,7 @@ def auto_edit_job(
     caption_template = str(payload.get("caption_template") or "word-cut")
 
     on_stage("transcribe", 0.10, "Transcribing speech")
-    transcript = repo.get_transcript(source.id)
-    if transcript is None or not transcript.words:
-        repo.update_project(project.id, status=ProjectStatus.TRANSCRIBING)
-        transcript = transcribe.transcribe(
-            source.storage_path,
-            language=project.options.language,
-            on_progress=lambda frac, msg: on_stage("transcribe", 0.10 + 0.20 * max(0.0, min(1.0, float(frac))), msg),
-        )
-        if transcript.words:
-            repo.upsert_transcript(source.id, transcript)
+    transcript, _ = _hear(project, source, on_stage=on_stage)
     words_raw = [{"w": w.text, "s": w.start_ms / 1000.0, "e": w.end_ms / 1000.0} for w in (transcript.words if transcript else [])]
     if len(words_raw) < 3:
         raise MediaError("We could not find enough speech in this video to edit.", code="not_enough_speech")

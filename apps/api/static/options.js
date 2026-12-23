@@ -46,6 +46,13 @@ const span = (ms) => {
   return `${m < 10 && m % 1 ? m.toFixed(1).replace(".0", "") : Math.round(m)} minutes`;
 };
 
+/** "90", "1:30" or "1:02:30" as milliseconds, or null. */
+const clock = (text) => {
+  const bits = String(text).trim().split(":");
+  if (bits.length > 3 || !bits.every((b) => /^\d+$/.test(b)) || bits.slice(1).some((b) => Number(b) > 59)) return null;
+  return bits.reduce((n, b) => n * 60 + Number(b), 0) * 1000;
+};
+
 export function createOptions({ state, view, api, API, esc, mmss, mb, ic, pick, langs, create }) {
   let look = null; // captions and logo for the current choices
   let asked = 0;
@@ -53,6 +60,7 @@ export function createOptions({ state, view, api, API, esc, mmss, mb, ic, pick, 
   let still = 2;
   let screen = "phone";
   let watch = null;
+  let part = { on: false, from: "0:00", to: "10:00" }; // what is typed for a part of a link
 
   const draft = () => state.draft;
   const opts = () => state.draft.options;
@@ -108,6 +116,8 @@ export function createOptions({ state, view, api, API, esc, mmss, mb, ic, pick, 
     draft().mode = mode();
     still = 2;
     look = null;
+    const range = opts().source_range;
+    part = { on: Boolean(range), from: range ? mmss(range[0]) : "0:00", to: range ? mmss(range[1]) : "10:00" };
     const d = draft();
     const src = d.source;
     const line = src ? `${mmss(src.duration_ms)} long, ${src.width}×${src.height}, ${mb(src.size_bytes)}` : d.url || "No video yet";
@@ -254,6 +264,17 @@ export function createOptions({ state, view, api, API, esc, mmss, mb, ic, pick, 
         </div>
       </div>`;
 
+    const link = d.url && !src && !d.live_seconds;
+    const some = !link ? "" : `
+      <div class="mk-block"><h3>How much of the video</h3>
+        <div class="mk-two" role="group" aria-label="How much of the video">
+          <button type="button" data-mk="part" data-v="" ${on(!part.on)}><b>All of it</b><small>Downloads the whole video</small></button>
+          <button type="button" data-mk="part" data-v="1" ${on(part.on)}><b>Only a part</b><small>Much faster for long videos</small></button>
+        </div>
+        ${part.on ? `<div class="mk-part"><label>From<input data-mk="from" value="${esc(part.from)}" maxlength="8" autocomplete="off"></label><label>To<input data-mk="to" value="${esc(part.to)}" maxlength="8" autocomplete="off"></label></div>
+        <p class="mk-help">Minutes and seconds, like 12:30. For hours, 1:12:30.</p><p class="mk-warn mk-badpart" role="alert" hidden></p>` : ""}
+      </div>`;
+
     const genre = GENRES.find((g) => g.id === o.genre) || GENRES[0];
     const words = genre.id !== "auto" && genre.id !== "qa" && o.language !== "en" && !state.me?.features?.keys?.model ? " This works best with English speech." : "";
     const room = src ? Math.floor(src.duration_ms / o.min_duration_ms) : 0;
@@ -280,17 +301,30 @@ export function createOptions({ state, view, api, API, esc, mmss, mb, ic, pick, 
         ${m === "shorten" ? "" : switchRow("captions", "Captions", "The spoken words on the video", o.captions)}
         ${o.captions || m === "shorten" ? `<button type="button" class="mk-line" data-mk="template"><span>Caption style</span><span class="rt">${esc(TEMPLATE_NAMES[o.caption_template] || o.caption_template)}${ic("right", 14)}</span></button>` : ""}
         <button type="button" class="mk-line" data-mk="language"><span>Spoken language</span><span class="rt">${esc(lang)}${ic("right", 14)}</span></button>
+        <label class="mk-words">Names to spell right<input data-mk="words" value="${esc(o.spell_words || "")}" maxlength="300" placeholder="Ama Mensah, Kumasi, TwistClip" autocomplete="off" spellcheck="false"><small>People, places and brands said in the video. The captions will use your spelling.</small></label>
         ${m === "shorten" ? "" : switchRow("normalize_audio", "Even out the volume", "Good for TikTok, Reels and Shorts", o.normalize_audio)}
         ${m === "clips" ? switchRow("ai", "Let AI rank the clips", key ? "Uses your saved OpenRouter key" : "Add an OpenRouter key in Settings to use this", key && o.scorer !== "heuristic", !key) : ""}
       </div>`;
 
     const verb = m === "shorten" ? "Shorten video" : m === "split" ? `Split into ${o.clip_count} ${o.clip_count === 1 ? "part" : "parts"}` : `Make ${o.clip_count} ${o.clip_count === 1 ? "clip" : "clips"}`;
-    el(".mk-set").innerHTML = `${shape}${lengthAndGenre}${more}
+    el(".mk-set").innerHTML = `${some}${shape}${lengthAndGenre}${more}
       <div class="mk-go"><button type="button" class="btn-white" id="create" data-mk="create">${verb}</button><p>By continuing, you confirm you have the rights to use this video.</p></div>`;
     if (back) el(`.mk-set ${back}`)?.focus({ preventScroll: true });
   }
 
   // ---- actions ---------------------------------------------------------------
+
+  /** Puts the typed times into the project. False, with a message, when they do not work. */
+  function keepPart() {
+    const d = draft();
+    const link = d.url && !d.source && !d.live_seconds;
+    const [a, b] = [clock(part.from), clock(part.to)];
+    const wrong = !link || !part.on ? "" : a === null || b === null ? "Write the times like 12:30." : b - a < 5000 ? "The end must be at least 5 seconds after the start." : "";
+    opts().source_range = link && part.on && !wrong ? [a, b] : null;
+    const box = el(".mk-badpart");
+    if (box) { box.hidden = !wrong; box.textContent = wrong; }
+    return !wrong;
+  }
 
   function onClick(ev) {
     const b = ev.target.closest("[data-mk]");
@@ -320,13 +354,19 @@ export function createOptions({ state, view, api, API, esc, mmss, mb, ic, pick, 
         ev.stopPropagation();
         pick(b, langs.map(([id, name]) => ({ label: name, value: id, on: o.language === id })), (it) => { o.language = it.value; refresh(); });
         break;
-      case "create": create(); break;
+      case "part": part.on = Boolean(v); refresh(); keepPart(); if (part.on) el("[data-mk=from]").select(); break;
+      case "create": if (keepPart()) create(); else el("[data-mk=from]").focus(); break;
       default:
     }
   }
 
   function onChange(ev) {
-    if (ev.target.dataset.mk !== "count" || !draft()) return;
+    if (!draft()) return;
+    const kind = ev.target.dataset.mk;
+    // No redraw for typed words: it would swallow a click on the button below.
+    if (kind === "words") { opts().spell_words = ev.target.value.trim(); return; }
+    if (kind === "from" || kind === "to") { part[kind] = ev.target.value; keepPart(); return; }
+    if (kind !== "count") return;
     opts().clip_count = Math.max(1, Math.min(20, Math.round(Number(ev.target.value)) || 6));
     refresh();
   }

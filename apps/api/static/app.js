@@ -705,7 +705,7 @@ function defaultOptions() {
 
     captions: true, language: "en", translate_to: [], safe_areas: ["tiktok", "reels"],
 
-    normalize_audio: true, target_lufs: -14, source_range: null,
+    normalize_audio: true, target_lufs: -14, source_range: null, spell_words: "",
 
     scorer: "auto", genre: "auto",
 
@@ -809,7 +809,7 @@ async function uploadFile(file) {
 
     const res = await api("/uploads", { method: "POST", form: fd });
 
-    state.draft = { source: res.source, title: file.name.replace(/\.[^.]+$/, ""), options: state.draft?.options || defaultOptions(), preset: state.draft?.preset, mode: state.draft?.mode || "clips" };
+    state.draft = { source: res.source, title: file.name.replace(/\.[^.]+$/, ""), options: { ...(state.draft?.options || defaultOptions()), source_range: null }, preset: state.draft?.preset, mode: state.draft?.mode || "clips" };
 
     location.hash = "#/options";
 
@@ -1681,7 +1681,7 @@ function beginSourceImport({ url, title, live_seconds }) {
 
   }
 
-  state.draft = { url, title, options: state.draft?.options || defaultOptions(), preset: state.draft?.preset, live_seconds, mode: state.draft?.mode || "clips" };
+  state.draft = { url, title, options: { ...(state.draft?.options || defaultOptions()), source_range: null }, preset: state.draft?.preset, live_seconds, mode: state.draft?.mode || "clips" };
 
   location.hash = "#/options";
 

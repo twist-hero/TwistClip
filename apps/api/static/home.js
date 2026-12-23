@@ -295,7 +295,7 @@ export function createHome({ state, view, api, API, esc, mmss, ago, ic, presets,
       if (link.site === "Google Drive") { openDrive(link.url); return; }
       const title = link.url.slice(0, 80);
       if (state.autoEdit) { autoEdit({ title, url: link.url, analyse: false, options: defaultOptions() }); return; }
-      state.draft = { url: link.url, title, options: state.draft?.options || defaultOptions(), preset: state.draft?.preset, mode: state.draft?.mode || "clips" };
+      state.draft = { url: link.url, title, options: { ...(state.draft?.options || defaultOptions()), source_range: null }, preset: state.draft?.preset, mode: state.draft?.mode || "clips" };
       location.hash = "#/options";
     });
     root.querySelectorAll("[data-preset]").forEach((chip) => chip.addEventListener("click", () => {
