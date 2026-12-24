@@ -1152,7 +1152,26 @@ span.fv-play{background:none}
 .on-phone #toasts{bottom:calc(72px + env(safe-area-inset-bottom))}
 
 /* ---------- the free account ---------- */
-.ac section p{margin:14px 0 0}
-.ac section a{color:var(--fg);text-decoration:underline;text-underline-offset:3px}
-.ac-list{margin:12px 0 0;padding-left:20px;display:grid;gap:8px;max-width:66ch;color:var(--body)}
+.ac{padding-top:22px}
+.ac-top{display:flex;align-items:center;gap:26px}
+.ac-top>div{min-width:0}
+.ac-top .pg-lead{overflow-wrap:anywhere}
+.ac-face,.ac-twist{flex:none;width:104px;height:104px}
+.ac-face{display:grid;place-items:center;border-radius:50%;background:#fff;color:#0B0B0C;font-size:46px;font-weight:700;line-height:1}
+.ac-twist{overflow:hidden}
+.ac-twist .lg-play{transform-origin:32px 32px;animation:lg-turn-now 1.9s cubic-bezier(.45,0,.55,1) infinite}
+.ac-twist .lg-wave{animation:lg-over-now 1.9s cubic-bezier(.45,0,.55,1) infinite}
+.ac-in{min-height:52px;padding-inline:28px;font-size:16px}
+.ac-rows{margin:44px 0 0;border-top:1px solid var(--line);max-width:860px}
+.ac-rows div{display:grid;grid-template-columns:220px minmax(0,1fr);gap:6px 24px;padding:20px 0;border-bottom:1px solid var(--line)}
+.ac-rows dt{font-weight:600;color:var(--fg)}
+.ac-rows dd{margin:0;color:var(--body);max-width:60ch}
+.ac-rows a{color:var(--fg);text-decoration:underline;text-underline-offset:3px}
+@media (max-width:640px){
+  .ac-top{flex-direction:column;align-items:flex-start;gap:18px}
+  .ac-face,.ac-twist{width:80px;height:80px}.ac-face{font-size:36px}
+  .ac-rows div{grid-template-columns:minmax(0,1fr)}
+  .ac .fv-acts>*{width:100%}
+}
+@media (prefers-reduced-motion:reduce){.ac-twist *{animation:none!important}}
 .ac-who{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

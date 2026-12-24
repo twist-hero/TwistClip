@@ -1,6 +1,7 @@
 """The free TwistClip account. Nobody needs one: everything works without it.
 
-People sign in with Google on twistclip.site, where Firebase keeps the account.
+People sign in on twistclip.site, with Google or with an email and a password,
+and Firebase keeps the account.
 The website then sends the browser back to this computer with the name and the
 email behind the ``#`` of the address, so they are in no server's log. Only those
 two are kept here, encrypted with the other sign-ins. No password, no token.

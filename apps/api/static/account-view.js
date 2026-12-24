@@ -2,13 +2,14 @@
 // button. Nobody needs an account, so nothing else in the app asks for one.
 
 const SITE = "https://twistclip.site/account";
+const WAIT_MS = 30 * 60 * 1000; // as long as account.py takes the answer
+
+const first = (name) => ([...name][0] || "T").toUpperCase();
 
 export function createAccount({ state, api, esc, ic, toast }) {
-  let turn = 0;
-
   const letter = () => {
     const button = document.querySelector(".avatar-btn");
-    if (button) button.textContent = ([...(state.me?.account || "T")][0] || "T").toUpperCase();
+    if (button) button.textContent = first(state.me?.account || "T");
   };
 
   /** Keep the name for the round button and the menu. */
@@ -19,59 +20,78 @@ export function createAccount({ state, api, esc, ic, toast }) {
 
   const menu = () => `<a href="#/settings/account">${ic("user", 16)}<span class="ac-who">${state.me?.account ? esc(state.me.account) : "Account"}</span></a>`;
 
-  const saved = `<section><h2>What is saved</h2><ul class="ac-list">
-      <li>Your name, email address and Google picture, and the days you joined and signed in.</li>
-      <li>They are kept in Google Firebase, so the maker of TwistClip can see who uses the app.</li>
-      <li>Your videos, projects and keys stay on this computer. An account does not send them anywhere.</li></ul>
-      <p>You can delete the account at any time. The <a href="https://twistclip.site/privacy#account" target="_blank" rel="noopener">privacy policy</a> says more.</p></section>`;
+  /** The page on the website is open and nobody has signed in there yet: { url, until }. */
+  let open = null;
+
+  const rows = (list) => `<dl class="ac-rows">${list.map(([name, text]) => `<div><dt>${name}</dt><dd>${text}</dd></div>`).join("")}</dl>`;
+  const ONLINE = ["Saved online", `Your name and email address, your picture if you use Google, and the days you joined and signed in. They are kept in Google Firebase, so the maker of TwistClip can see who uses the app. The <a href="https://twistclip.site/privacy#account" target="_blank" rel="noopener">privacy policy</a> says more.`];
+  const HERE = ["Stays on this computer", "Your videos, projects and keys. An account does not send them anywhere."];
+  const CHOICE = ["Your choice", "Everything in TwistClip also works without an account."];
+
+  const LOGO = `<svg class="ac-twist" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" fill="#fff"/><path class="lg-play" d="M25 23L43 32L25 41Z" fill="#0A0A0A" stroke="#0A0A0A" stroke-width="3" stroke-linejoin="round"/><path class="lg-wave" d="M2 41C22 58 40 6 62 23" fill="none" stroke="#0A0A0A" stroke-width="4"/></svg>`;
+
+  const top = (picture, title, text) => `<header class="ac-top">${picture}<div><h1>${title}</h1><p class="pg-lead">${text}</p></div></header>`;
 
   function page({ account, ready }) {
-    if (account.email) return `<header class="pj-head"><div><h1>${account.name ? `Hello, ${esc(account.name)}` : "You are signed in"}</h1><p class="pg-lead">You are signed in to TwistClip as ${esc(account.email)}.</p></div></header>
-      <div class="fv-acts st-end"><button class="fv-btn" type="button" data-ac="out">Sign out</button><a class="fv-btn" href="${SITE}" target="_blank" rel="noopener">Delete the account</a></div>${saved}`;
-    if (!ready) return `<header class="pj-head"><div><h1>Sign-in is not available now</h1><p class="pg-lead">You do not need an account: everything in TwistClip works without one. To make one, check the internet and try again later.</p></div></header>
+    if (account.email) return `${top(`<span class="ac-face" aria-hidden="true">${esc(first(account.name || account.email))}</span>`, account.name ? esc(account.name) : "You are signed in", esc(account.email))}
+      <div class="fv-acts st-end"><a class="fv-btn" href="${SITE}" target="_blank" rel="noopener">Manage or delete the account</a><button class="fv-btn" type="button" data-ac="out">Sign out</button></div>
+      ${rows([ONLINE, HERE])}`;
+    if (open) return `<div role="status">${top(LOGO, "Finish signing in", "Sign in on the page that opened in your browser. This page changes by itself when you are done.")}</div>
+      <div class="fv-acts st-end"><a class="fv-btn" href="${esc(open.url)}" target="_blank" rel="noopener">Open the page again</a><button class="fv-btn" type="button" data-ac="stop">Cancel</button></div>`;
+    if (!ready) return `${top("", "Sign-in is not available now", "You do not need an account: everything in TwistClip works without one. To make one, check the internet and try again later.")}
       <div class="fv-acts st-end"><button class="fv-btn" type="button" data-ac="again">Try again</button></div>`;
-    return `<header class="pj-head"><div><h1>Your free account</h1><p class="pg-lead">You do not need one: everything in TwistClip works without it. Joining tells the maker of TwistClip that you use the app.</p></div></header>
-      <div class="fv-acts st-end"><button class="fv-make" type="button" data-ac="in">Sign in with Google</button></div>${saved}`;
+    return `${top("", "Sign in to TwistClip", "Use Google, or your email and a password. An account is free.")}
+      <div class="fv-acts st-end"><button class="fv-make ac-in" type="button" data-ac="in">Sign in or create an account</button></div>
+      ${rows([ONLINE, HERE, CHOICE])}`;
   }
 
   async function render(box) {
-    turn += 1;
     const found = await api("/account");
+    if (found.account.email) open = null;
     keep(found.account);
     box.innerHTML = `<div class="ac">${page(found)}</div>`;
     box.firstChild.addEventListener("click", (e) => {
       const b = e.target.closest("[data-ac]");
-      if (b) ({ in: signIn, out: signOut, again })[b.dataset.ac](b);
+      if (b) ({ in: signIn, out: signOut, stop, again: repaint })[b.dataset.ac](b);
     });
   }
 
-  const again = () => repaint();
   async function repaint() {
     const box = document.querySelector("#stab .ac")?.parentElement;
     if (box) await render(box).catch((err) => toast(err.message, true));
+  }
+
+  function stop() {
+    open = null;
+    return repaint();
   }
 
   async function signIn(button) {
     button.disabled = true;
     try {
       const { url } = await api("/account/start", { method: "POST" });
+      open = { url, until: Date.now() + WAIT_MS };
       window.open(url, "_blank", "noopener");
-      toast("Finish signing in on the page that opened.");
-      wait();
+      await repaint();
+      wait(open);
     } catch (err) {
       toast(err.message, true);
+      button.disabled = false;
     }
-    button.disabled = false;
   }
 
-  // Signing in happens in another tab, so ask until it is done or this page is left.
-  async function wait() {
-    const mine = (turn += 1);
-    for (let i = 0; i < 300 && mine === turn; i += 1) {
+  // Signing in happens in the browser, so ask until it is done, stopped or too old. It goes on while another page is open.
+  async function wait(mine) {
+    while (open === mine) {
       await new Promise((done) => setTimeout(done, 2000));
-      if (mine !== turn || !document.querySelector("#stab .ac")) return;
+      if (open !== mine) return;
+      if (Date.now() > mine.until) { stop(); return; }
       const now = await api("/account").catch(() => null);
-      if (now?.account.email && mine === turn) { await repaint(); toast("You are signed in."); return; }
+      if (open !== mine || !now?.account.email) continue;
+      open = null;
+      keep(now.account);
+      await repaint();
+      toast("You are signed in.");
     }
   }
 

@@ -122,6 +122,14 @@ def test_the_page_after_signing_in(client):
     page = client.get("/callback/account/")
     assert page.status_code == 200 and "/static/account-done.js" in page.text and "#/settings/account" in page.text
     assert client.get("/static/account-done.js").status_code == 200
+    assert client.get("/static/signed-in.css").status_code == 200
+    assert "data-state='work'" in page.text  # the logo twists until account-done.js has the answer
+
+
+def test_the_page_after_a_failed_sign_in_says_so(client):
+    page = client.get("/callback/youtube", params={"error": "<script>alert(1)</script>"})
+    assert page.status_code == 400 and "data-state='bad'" in page.text and "account-done.js" not in page.text
+    assert "<script>alert" not in page.text and "&lt;script&gt;" in page.text
 
 
 def test_the_website_is_asked_only_on_the_account_page_and_not_every_time(client, monkeypatch):

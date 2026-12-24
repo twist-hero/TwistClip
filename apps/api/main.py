@@ -637,35 +637,26 @@ if STATIC_DIR.is_dir():
 
         from fastapi.responses import HTMLResponse
 
-        LOGO = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'>"
-                "<circle cx='32' cy='32' r='28' fill='#FFFFFF'/>"
-                "<path d='M25 23L43 32L25 41Z' fill='#0A0A0A' stroke='#0A0A0A' stroke-width='3' "
-                "stroke-linejoin='round'/>"
-                "<path d='M2 41C22 58 40 6 62 23' fill='none' stroke='#0A0A0A' stroke-width='4'/>"
-                "</svg>")
-
         title = html.escape(str(title))
         message = html.escape(str(message))
-        # The script closes the tab. When the browser does not allow that, the link opens TWISTCLIP.
+        # "work" while a script is still finishing the sign-in, then "done" or "bad".
+        state = "bad" if status >= 400 else "work" if script else "done"
+        # The script closes the tab. When the browser does not allow that, the link opens TwistClip.
         # The desktop app has its own window, so there the button only closes.
         link = f" href='{html.escape(home)}'" if home else " role='button' tabindex='0'"
         return HTMLResponse(
             "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<title>" + title + " - TWISTCLIP</title>"
-            "<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
-            "font-family:-apple-system,'Segoe UI',Roboto,sans-serif;background:#000;color:#fff}"
-            ".card{width:min(400px,92vw);background:#0a0a0a;border:1px solid #2a2a2a;border-radius:16px;"
-            "padding:40px 28px;text-align:center}"
-            ".logo{margin:0 auto 20px;display:block}"
-            "h1{margin:0 0 8px;font-size:20px;font-weight:600}p{margin:0 0 24px;color:#9a9a9a;font-size:14px;line-height:1.5}"
-            "a{display:block;padding:13px 18px;border-radius:10px;background:#fff;color:#0a0a0a;font-size:14px;font-weight:600;"
-            "text-decoration:none;cursor:pointer}a:hover{background:#e4e4e4}a:focus-visible{outline:2px solid #fff;outline-offset:3px}"
-            "</style></head><body><div class='card'>"
-            + LOGO +
-            "<h1>" + title + "</h1><p id='says'>" + message + "</p>"
-            "<a id='back'" + link + ">Close and go back to TWISTCLIP</a>"
-            "</div><script src='/static/signed-in.js'></script>"
+            "<meta name='color-scheme' content='dark'><link rel='icon' href='/static/favicon.svg'>"
+            "<title>" + title + " - TwistClip</title>"
+            "<link rel='stylesheet' href='/static/signed-in.css'></head>"
+            f"<body data-state='{state}'><main>"
+            "<svg viewBox='0 0 64 64' aria-hidden='true'><circle cx='32' cy='32' r='28' fill='#fff'/>"
+            "<path class='play' d='M25 23L43 32L25 41Z' fill='#000' stroke='#000' stroke-width='3' stroke-linejoin='round'/>"
+            "<path class='wave' d='M2 41C22 58 40 6 62 23' fill='none' stroke='#000' stroke-width='4'/></svg>"
+            "<div role='status'><h1>" + title + "</h1><p id='says'>" + message + "</p></div>"
+            "<a id='back'" + link + ">Go back to TwistClip</a>"
+            "</main><script src='/static/signed-in.js'></script>"
             + (f"<script src='/static/{script}'></script>" if script else "") +
             "</body></html>",
             status_code=status,
@@ -697,7 +688,7 @@ if STATIC_DIR.is_dir():
         home = "" if desktop else f"http://localhost:{request.url.port or settings.get().port}/#/social"
         page = functools.partial(_sign_in_page, home=home)
         if platform not in direct.NAMES:
-            return page("Page not found", "Go back to TWISTCLIP and connect again.", status=404)
+            return page("Page not found", "Go back to TwistClip and connect again.", status=404)
         name = direct.NAMES[platform]
         asked = request.query_params
         if asked.get("error"):
