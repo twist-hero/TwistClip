@@ -414,8 +414,6 @@ function ic(name, size = 18) {
 
 async function boot() {
 
-  logo.open();
-
   logo.check();
 
   try {
@@ -450,6 +448,7 @@ async function boot() {
 
   route();
 
+  await window.twistclipOpening?.ready();
   // The tour and the key question are about the PC.
   if (phone.here()) return;
   const keysModalShown = guide.askForKeys();

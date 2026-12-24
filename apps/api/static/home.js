@@ -91,6 +91,10 @@ export function createHome({ state, view, api, API, esc, mmss, ago, ic, presets,
     return `polygon(${points.join(",")})`;
   }
 
+  // Sound between two trim brackets, which close in when the button is pointed at.
+  const TRIM = `<svg class="hm-trim" viewBox="0 0 28 18" width="28" height="18" aria-hidden="true">
+    <path class="in" d="M6 1.5H3.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2H6"/><path d="M9.5 7v4M14 4.5v9M18.5 6.5v5"/><path class="out" d="M22 1.5h2.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H22"/></svg>`;
+
   function stripHtml(p) {
     const total = p.source?.duration_ms || 1;
     const job = activeJob(p);
@@ -104,8 +108,10 @@ export function createHome({ state, view, api, API, esc, mmss, ago, ic, presets,
     return `
       <div class="hm-head">
         <h2>${job ? "Working on" : "Carry on with"} ${esc(p.title || "your video")}</h2>
-        <span>${clips.length ? `<button type="button" data-action="home-clip" data-project="${esc(p.id)}" data-clip="${esc(clips[0].id)}">Open editor</button>` : ""}
-        <a href="#/project/${esc(p.id)}">${job ? "See the progress" : "Open project"}</a></span>
+        <div class="hm-acts">
+          <a class="hm-open" href="#/project/${esc(p.id)}">${job ? "See the progress" : "Open project"}</a>
+          ${clips.length ? `<button type="button" class="hm-edit" data-action="home-clip" data-project="${esc(p.id)}" data-clip="${esc(clips[0].id)}">${TRIM}Open editor</button>` : ""}
+        </div>
       </div>
       <p class="hm-say" id="hm-jobsay">${say}</p>
       <div class="hm-strip">

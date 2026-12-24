@@ -7,7 +7,6 @@ const active = (job) => job && (job.status === "queued" || job.status === "runni
 
 export function createLogo({ api }) {
   const mark = () => document.querySelector(".rail-logo");
-  const still = matchMedia("(prefers-reduced-motion: reduce)");
   let timer = null;
 
   function show(working) {
@@ -36,33 +35,5 @@ export function createLogo({ api }) {
     timer = setTimeout(check, 400);
   }
 
-  // Once per visit: the mark draws itself, twists, and settles into its corner.
-  function open() {
-    const home = mark();
-    if (!home || still.matches || document.hidden) return;
-    try {
-      if (sessionStorage.getItem("twistclip.opened")) return;
-      sessionStorage.setItem("twistclip.opened", "1");
-    } catch { return; }
-    const box = home.getBoundingClientRect();
-    if (!box.width) return;
-    const cover = document.createElement("div");
-    cover.className = "opening";
-    cover.setAttribute("aria-hidden", "true");
-    const big = document.createElement("div");
-    big.className = "opening-mark";
-    big.append(home.querySelector("svg").cloneNode(true));
-    cover.append(big);
-    document.body.append(cover);
-    const size = 132;
-    big.style.setProperty("--x", `${box.left + box.width / 2 - innerWidth / 2}px`);
-    big.style.setProperty("--y", `${box.top + box.height / 2 - innerHeight / 2}px`);
-    big.style.setProperty("--s", String(box.width / size));
-    home.classList.add("arriving");
-    const done = () => { cover.remove(); home.classList.remove("arriving"); };
-    big.addEventListener("animationend", (e) => { if (e.animationName === "op-land") done(); });
-    setTimeout(done, 2200); // a page in the background may never finish the animation
-  }
-
-  return { check, started, open };
+  return { check, started };
 }
