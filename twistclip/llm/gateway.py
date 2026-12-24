@@ -7,8 +7,8 @@ Design constraints, deliberately different from the reference:
 * **Every response is cached by prompt hash** in SQLite, so a re-run of the same
   project costs nothing and produces the same clip list. Reproducibility is a
   product feature here, not a nice-to-have.
-* **One HTTP call, one shape.** Any OpenAI-compatible endpoint works; there is no
-  vendor-specific adapter layer to rot.
+* **One HTTP call, one shape.** Every service in ``twistclip.llm.services`` is
+  OpenAI-compatible, so there is no vendor-specific adapter layer to rot.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from typing import Any
 from twistclip import settings
 from twistclip.domain.errors import ProviderUnavailable
 from twistclip.domain.models import canonical_json, short_hash
+from twistclip.llm import services
 from twistclip.store import repo
 
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
@@ -144,6 +145,11 @@ def extract_json(text: str) -> Any:
 
 
 class Gateway:
+    """Asks the models on the person's list, from the top, until one answers.
+
+    With ``api_key`` or ``base_url`` given, it talks to that one endpoint instead.
+    """
+
     def __init__(
         self,
         *,
@@ -153,6 +159,7 @@ class Gateway:
         timeout_s: float | None = None,
     ) -> None:
         cfg = settings.get()
+        self.own = base_url is not None or api_key is not None
         try:
             self.base_url = settings.validate_endpoint(base_url or cfg.llm_base_url).rstrip("/")
         except settings.SettingsError as exc:
@@ -160,18 +167,33 @@ class Gateway:
                 f"The model endpoint is not valid: {exc}", code="llm_bad_endpoint"
             ) from exc
         self.api_key = api_key if api_key is not None else cfg.llm_api_key
-        self.model = model or cfg.llm_model
+        self.model = model or (cfg.llm_model if self.own else "")
         self.timeout_s = timeout_s if timeout_s is not None else cfg.llm_timeout_s
         self.last_model: str | None = None
 
     @property
     def available(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key) if self.own else bool(services.ready_entries())
 
-    @property
-    def models(self) -> list[str]:
-        """The one saved model, or the automatic free list."""
-        return [self.model] if self.model else list(AUTO_MODELS)
+    def _plan(self, model: str | None) -> list[str]:
+        """The entries to try, best first."""
+        model = model or self.model
+        if model:
+            return [model if model.split(":", 1)[0] in services.BY_ID else f"openrouter:{model}"]
+        if self.own:
+            return [*(f"openrouter:{m}" for m in AUTO_MODELS), services.AUTO]
+        return services.ready_entries()
+
+    def _spread(self, plan: list[str]) -> list[str]:
+        """Swap the automatic entry for the free models that are up now."""
+        out: list[str] = []
+        for entry in plan:
+            if entry == services.AUTO:
+                live = [f"openrouter:{m}" for m in free_models(self.base_url)]
+                out += [e for e in live if e not in out and e not in plan][:8]
+            elif entry not in out:
+                out.append(entry)
+        return out
 
     def complete(
         self,
@@ -183,123 +205,134 @@ class Gateway:
         max_tokens: int = 1600,
         cache: bool = True,
     ) -> str:
-        use_model = model or self.model
-        key = short_hash(
-            {"m": use_model or "auto", "t": temperature, "s": system, "u": user}, length=64
-        )
+        plan = self._plan(model)
+        key = short_hash({"m": plan, "t": temperature, "s": system, "u": user}, length=64)
         if cache:
             hit = repo.cache_get(key)
             if hit is not None:
                 return hit
 
-        if not self.api_key:
+        if not plan or not (self.available or model):
             raise ProviderUnavailable(
-                "This needs a free OpenRouter key. You can add it in AI setup.",
+                "This needs a key for an AI model. You can add a free one in AI setup.",
                 code="llm_not_configured",
             )
 
-        if use_model:
-            candidates = [use_model]
-        else:
-            live = [m for m in free_models(self.base_url) if m not in AUTO_MODELS]
-            candidates = list(AUTO_MODELS) + live
         failures: list[str] = []
-        busy = 0
-        empty = 0
-        for candidate in candidates[:12]:
+        kinds: list[str] = []
+        refused: set[str] = set()
+        for entry in self._spread(plan):
+            service, name = services.split(entry)
+            if service.id in refused:
+                continue
             text = ""
-            errored = False
             for attempt in (0, 1):
                 try:
                     text = self._complete_one(
-                        candidate,
-                        system=system,
-                        user=user,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
+                        service, name, system=system, user=user, temperature=temperature, max_tokens=max_tokens
                     )
-                    break
+                    problem = "" if text.strip() else "It answered with nothing."
+                    kind = "empty"
                 except ProviderUnavailable as exc:
-                    failures.append(f"{candidate}: {exc.message}")
-                    errored = True
-                    if "429" in exc.message and attempt == 0:
-                        busy += 1
-                        time.sleep(1.5)
-                        continue
-                    if "429" in exc.message or "rate" in exc.message.lower():
-                        busy += 1
-                    break
-            if not isinstance(text, str) or not text.strip():
-                if not errored:
-                    empty += 1
-                    failures.append(f"{candidate}: empty answer")
+                    problem, kind = exc.message, exc.code
+                if kind == "llm_busy" and problem and attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                break
+            if problem:
+                failures.append(f"{entry}: {problem}")
+                kinds.append(kind)
+                services.note(entry, False, problem)
+                # A refused key fails for every model of that service.
+                if kind == "llm_refused":
+                    refused.add(service.id)
                 continue
-            self.last_model = candidate
+            services.note(entry, True, "Works")
+            self.last_model = name
             if cache:
-                repo.cache_put(key, candidate, text)
+                repo.cache_put(key, name, text)
             return text
 
-        refused = sum(1 for line in failures if "401" in line or "403" in line)
-        if refused and refused >= len(failures) - 1:
-            message = "The model key was refused. Save a new OpenRouter key in Settings, AI setup."
-        elif busy and not empty:
-            message = "The free model pool is busy right now. Wait a minute, then test again."
-        elif empty and not busy:
-            message = "The free models answered with nothing. Test again, or save a model name in Settings."
+        if len(failures) == 1:
+            message = failures[0].split(": ", 1)[1]
+        elif kinds and all(k == "llm_refused" for k in kinds):
+            message = "Your key was refused. Save a new one in AI setup."
+        elif "llm_busy" in kinds:
+            message = "Your AI models are busy right now. Wait a minute, or add another model in AI setup."
         else:
-            message = "No AI model answered. Check the key in Settings, AI setup, then test again."
+            message = "No AI model answered. Test your models in AI setup."
         raise ProviderUnavailable(message, detail=" | ".join(failures)[:900], code="llm_all_failed")
 
     def _complete_one(
         self,
-        use_model: str,
+        service: services.Service,
+        model: str,
         *,
         system: str,
         user: str,
         temperature: float,
         max_tokens: int,
     ) -> str:
-        payload = {
-            "model": use_model,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
+        listed = not (self.own or service.id == "openrouter")
+        base = services.base_url(service) if listed else self.base_url
+        key = services.api_key(service) if listed else (self.api_key or "")
+        if not key:
+            raise ProviderUnavailable(f"Add a {service.name} key first.", code="llm_refused")
+        payload: dict[str, Any] = {
+            "model": model,
+            # Models that think first spend answer tokens on it.
+            "max_tokens": max_tokens + service.room,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
         }
+        if service.id == "claude" or "claude" in model:
+            # New Claude models refuse a temperature, and always think first.
+            payload["max_tokens"] = max_tokens + 8000
+        else:
+            payload["temperature"] = temperature
         request = urllib.request.Request(
-            f"{self.base_url}/chat/completions",
+            f"{base}/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
             headers={
                 "content-type": "application/json",
-                "authorization": f"Bearer {self.api_key}",
+                "authorization": f"Bearer {key}",
                 "user-agent": "twistclip/0.1",
             },
             method="POST",
         )
+        name = service.name
+        timeout = max(self.timeout_s, 150) if service.room or "claude" in model else self.timeout_s
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as resp:
+            with urllib.request.urlopen(request, timeout=timeout) as resp:
                 doc = json.loads(resp.read().decode("utf-8", "replace") or "{}")
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:400]
+            reason = services.why(exc)
+            low = reason.lower()
+            if exc.code == 429:
+                raise ProviderUnavailable("Busy, or its limit is reached.", detail=reason, code="llm_busy") from exc
+            if exc.code == 402 or "credit balance" in low or "insufficient" in low:
+                raise ProviderUnavailable(f"Your {name} account has no credit left.", detail=reason, code="llm_no_credit") from exc
+            if exc.code in (401, 403) or (exc.code == 400 and "api key" in low):
+                raise ProviderUnavailable(f"{name} refused the key.", detail=reason, code="llm_refused") from exc
+            if exc.code == 404:
+                raise ProviderUnavailable(f"{name} does not have this model.", detail=reason, code="llm_no_model") from exc
             raise ProviderUnavailable(
-                f"The model endpoint returned HTTP {exc.code}.",
-                detail=detail,
-                code="llm_http_error",
+                f"{name} answered with an error ({exc.code}). {reason}".strip(), code="llm_http_error"
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise ProviderUnavailable(
-                f"The model endpoint could not be reached: {exc}", code="llm_unreachable"
+                f"{name} did not answer. Check the internet connection.", detail=str(exc), code="llm_unreachable"
             ) from exc
         except json.JSONDecodeError as exc:
-            raise ProviderUnavailable("The model endpoint returned invalid JSON.", code="llm_bad_json") from exc
+            raise ProviderUnavailable(f"{name} sent an answer TwistClip could not read.", code="llm_bad_json") from exc
 
         try:
             message = doc["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ProviderUnavailable(
-                "The model endpoint returned an unexpected shape.", detail=canonical_json(doc)[:400]
+                f"{name} sent an answer TwistClip could not read.", detail=canonical_json(doc)[:400]
             ) from exc
         text = message.get("content")
         if not (isinstance(text, str) and text.strip()):
@@ -316,19 +349,18 @@ class Gateway:
         return extract_json(self.complete(system=system, user=user, **kwargs))
 
     def test(self, model: str | None = None) -> dict[str, Any]:
-        """One-token probe used by ``cli doctor`` and the admin panel."""
-        if not self.api_key:
-            return {"ok": False, "reason": "no OpenRouter key is saved"}
+        """One short question, for "Test" in AI setup and ``cli doctor``."""
+        if not (self.available or model):
+            return {"ok": False, "reason": "No key for an AI model is saved."}
         try:
             text = self.complete(
                 system="Reply with the single word: ok",
                 user="ping",
                 model=model,
-                max_tokens=32,
+                max_tokens=64,
                 temperature=0.0,
                 cache=False,
             )
         except ProviderUnavailable as exc:
             return {"ok": False, "reason": exc.message, "detail": exc.detail}
-        answered = model or self.last_model or self.model or "a free model"
-        return {"ok": True, "model": answered, "reply": text.strip()[:40]}
+        return {"ok": True, "model": self.last_model or "A model", "reply": text.strip()[:40]}

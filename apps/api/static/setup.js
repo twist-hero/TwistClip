@@ -3,12 +3,13 @@
 // Social profiles page instead. Any key goes in the box on top; opening a
 // helper shows how to get its key, change it or remove it.
 
+import { createModels } from "/static/models-view.js";
+
 // In the order their parts sit on the clip, from top to bottom.
 const JOBS = [
   { id: "or", key: "or_key", title: "Finds the best part and writes the title", part: "the title", who: "OpenRouter", home: "https://openrouter.ai/keys", starts: ["sk-or-"], sample: "sk-or-…",
     does: "Reads everything that was said, chooses the parts people will watch, and writes a title and headline for each clip.",
-    without: "Without this, built-in rules choose the clips. That works, but the AI understands the story better.",
-    more: [["or_model", "Model", "Chosen for you", "Leave this empty to use the free models in turn."]] },
+    without: "Without this, built-in rules choose the clips. That works, but the AI understands the story better." },
   { id: "pollinations", key: "pollinations_key", title: "Draws pictures for faceless videos", part: "faceless pictures", who: "Pollinations", home: "https://enter.pollinations.ai/keys", starts: ["sk_", "pk_"], sample: "sk_…",
     does: "Writes the story, draws the pictures and speaks the voice for videos without a camera.",
     without: "Without this, the Faceless page cannot make videos. Nothing else needs it.",
@@ -18,11 +19,22 @@ const JOBS = [
     without: "Without this, a video needs its own subtitle file (.srt or .vtt)." },
 ];
 
+// More services that can write. They live in the panel of the first helper.
+const WRITERS = [
+  { id: "claude", who: "Claude", starts: ["sk-ant-"] },
+  { id: "gemini", who: "Google Gemini", starts: ["AIza"] },
+  { id: "nvidia", who: "NVIDIA", starts: ["nvapi-"] },
+  { id: "mistral", who: "Mistral", starts: [] },
+  { id: "cohere", who: "Cohere", starts: [] },
+  { id: "kenari", who: "Kenari", starts: [] },
+];
+const writer = (id) => WRITERS.find((w) => w.id === id);
+
 /** Which service a pasted key belongs to, when its first letters give it away. */
 export function keyOwner(value) {
   const text = String(value || "").trim();
   let best = null;
-  JOBS.forEach((job) => job.starts.forEach((start) => {
+  [...JOBS, ...WRITERS].forEach((job) => job.starts.forEach((start) => {
     if (text.startsWith(start) && start.length > (best?.length || 0)) best = { id: job.id, length: start.length };
   }));
   return best ? best.id : null;
@@ -35,6 +47,8 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
   let links = {}; // the social accounts, by platform
   let lit = ""; // the part that lights up because its key was just added
   const job = (id) => JOBS.find((j) => j.id === id);
+  const who = (id) => (job(id) || writer(id)).who;
+  const models = createModels({ api, esc, ic, toast, changed: () => { load().then(repaintTop).catch(() => {}); } });
   const saved = (j) => data.keys?.[j.key] || { set: false };
   const local = () => Boolean(data.asr?.faster_whisper || install?.installed);
 
@@ -42,6 +56,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     if (checks[j.id]?.ok === false && saved(j).set) return ["bad", "The key does not work"];
     if (saved(j).set) return ["ok", `${j.who} ${checks[j.id]?.ok ? "works" : "is ready"}`];
     if (j.id === "groq" && local()) return ["ok", "Works on this computer"];
+    if (j.id === "or" && data.ready?.model) return ["ok", "Your AI models are ready"];
     if (j.id === "or") return ["soft", "Works, better with a key"];
     return ["", "Needs a key"];
   }
@@ -57,7 +72,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     if (!c) return id === "any" ? `<p class="su-hint">TwistClip sees whose key it is, checks it and saves it in the right place.</p>` : "";
     if (c.busy) return `<p class="su-said"><span class="spinner"></span>${esc(c.text || "Checking the key")}</p>`;
     const link = (act, to, label) => ` <button type="button" class="su-link" data-su="${act}" data-to="${to}">${label}</button>`;
-    return `<p class="su-said ${c.ask ? "" : c.ok ? "ok" : "bad"}">${c.ask ? "" : ic(c.ok ? "check" : "close", 17)}<span>${esc(c.text)}${c.move ? link("move", c.move, "Put it there for me") : ""}${c.force ? link("force", c.force, "Save it anyway") : ""}</span></p>${c.pick ? `<div class="fv-acts su-pick">${JOBS.map((j) => `<button type="button" class="fv-btn" data-su="for" data-to="${j.id}">${j.who}</button>`).join("")}</div>` : ""}`;
+    return `<p class="su-said ${c.ask ? "" : c.ok ? "ok" : "bad"}">${c.ask ? "" : ic(c.ok ? "check" : "close", 17)}<span>${esc(c.text)}${c.move ? link("move", c.move, "Put it there for me") : ""}${c.force ? link("force", c.force, "Save it anyway") : ""}</span></p>${c.pick ? `<div class="fv-acts su-pick">${[...JOBS, ...WRITERS].map((j) => `<button type="button" class="fv-btn" data-su="for" data-to="${j.id}">${j.who}</button>`).join("")}</div>` : ""}`;
   }
 
   function keyForm(j) {
@@ -120,7 +135,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
   function row(j) {
     const [tone, text] = status(j);
     return `<li><button type="button" class="su-row ${tone}" data-su="open" data-to="${j.id}"><b>${j.title}</b>
-      <span class="su-is">${tone === "ok" ? ic("check", 15) : tone === "bad" ? ic("close", 15) : ""}${text}</span>${tone === "" || tone === "soft" ? `<em>Get ${j.id === "or" ? "an" : "a"} ${j.who} key</em>` : ic("right", 18)}</button></li>`;
+      <span class="su-is">${tone === "ok" ? ic("check", 15) : tone === "bad" ? ic("close", 15) : ""}${text}</span>${tone === "" || tone === "soft" ? `<em>${j.id === "or" ? "Add an AI model" : `Get a ${j.who} key`}</em>` : ic("right", 18)}</button></li>`;
   }
 
   function postRow() {
@@ -131,10 +146,11 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
 
   function panel(j) {
     const [tone, text] = status(j);
+    const writes = j.id === "or";
     return `<section class="su-one" aria-labelledby="su-t"><button type="button" class="su-back" data-su="open" data-to="">${ic("back", 16)}All helpers</button>
-      <h1 id="su-t" tabindex="-1">${j.title}</h1><p class="su-is ${tone}">${tone === "ok" ? ic("check", 15) : tone === "bad" ? ic("close", 15) : ""}${text}</p>
-      <p class="su-does">${j.does}${saved(j).set || (j.id === "groq" && local()) ? "" : ` ${j.without}`}</p>
-      ${keyForm(j)}${here(j)}</section>`;
+      <h1 id="su-t" tabindex="-1">${j.title}</h1><p class="su-is ${tone}" data-su-is>${tone === "ok" ? ic("check", 15) : tone === "bad" ? ic("close", 15) : ""}${text}</p>
+      <p class="su-does">${j.does}${(writes && data.ready?.model) || saved(j).set || (j.id === "groq" && local()) ? "" : ` ${j.without}`}</p>
+      ${writes ? `<div class="mo" id="su-models"></div>` : `${keyForm(j)}${here(j)}`}</section>`;
   }
 
   const list = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0]);
@@ -161,6 +177,8 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
         <div class="fv-acts"><button type="button" class="fv-btn" data-action="check">Test everything</button><a class="fv-btn" href="#/agents">Connect AI agents</a></div></footer>
     </div>`;
     lit = "";
+    const list = box.querySelector("#su-models");
+    if (list) models.render(list);
     box.querySelectorAll(".su-form").forEach((f) => {
       f.addEventListener("submit", (e) => { e.preventDefault(); if (f.dataset.kind === "any") add(f); else connect(f.dataset.kind, f); });
       f.addEventListener("input", (e) => { if (e.target.matches("[data-main]")) recognise(f, e.target.value); });
@@ -177,6 +195,16 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     });
     paintSpeechInstall(install || {});
     if (install?.running) startSpeechPoll();
+  }
+
+  // The models list saves by itself. Only the words above it and the clip change then.
+  function repaintTop() {
+    const line = document.querySelector("#stab [data-su-is]");
+    if (!line || state.setupOpen !== "or") return;
+    const [tone, text] = status(job("or"));
+    line.className = `su-is ${tone}`;
+    line.innerHTML = `${tone === "ok" ? ic("check", 15) : ""}${text}`;
+    document.querySelector("#stab .su-clip").outerHTML = clip("or");
   }
 
   // Open one helper beside the clip, or go back to all of them.
@@ -213,14 +241,15 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     const kind = form.dataset.kind;
     if (checks[kind]?.busy) return;
     const owner = keyOwner(value);
-    if (kind === "any") tell(kind, owner ? { ask: true, text: `This is a key for ${job(owner).who}.${saved(job(owner)).set ? " It will take the place of the one you have." : ""}` } : null);
-    else if (owner && owner !== kind) tell(kind, { ok: false, text: `This is a key for ${job(owner).who}, not ${job(kind).who}.`, move: owner });
+    if (kind === "any") tell(kind, owner ? { ask: true, text: `This is a key for ${who(owner)}.${job(owner) && saved(job(owner)).set ? " It will take the place of the one you have." : ""}` } : null);
+    else if (owner && owner !== kind) tell(kind, { ok: false, text: `This is a key for ${who(owner)}, not ${job(kind).who}.`, move: owner });
     else tell(kind, null);
   }
 
   async function move(form, to) {
     const value = form.querySelector("[data-main]").value.trim();
     tell(form.dataset.kind, null);
+    if (to === "or" || writer(to)) { await give(to, value); return; }
     await visit(to);
     const input = document.querySelector(`.su-form[data-kind="${to}"] [data-main]`);
     if (!input) return;
@@ -228,6 +257,14 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     if (fold) fold.open = true;
     input.value = value;
     input.focus();
+  }
+
+  // A key for a service that writes goes to the models list, which checks and saves it.
+  async function give(id, key) {
+    state.setupOpen = "";
+    await visit("or");
+    for (let i = 0; i < 100 && !document.querySelector("#su-models > *"); i += 1) await new Promise((done) => setTimeout(done, 50));
+    await models.connect(id === "or" ? "openrouter" : id, key);
   }
 
   // The box on top: find out whose key it is, then save it there.
@@ -238,6 +275,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
     if (!key) { tell("any", { ok: false, text: "Paste a key first." }); input.focus(); return; }
     const kind = to || keyOwner(key);
     if (!kind) { tell("any", { ask: true, pick: true, text: "Which helper is this key for?" }); return; }
+    if (kind === "or" || writer(kind)) { await give(kind, key); return; }
     await store(kind, key, {}, force, "any");
   }
 
@@ -331,7 +369,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
   }
 
   // Coming to the page starts at the whole clip, not at the helper opened last.
-  const home = () => { state.setupOpen = ""; };
+  const home = () => { state.setupOpen = ""; models.close(); };
 
   return { render, home };
 }

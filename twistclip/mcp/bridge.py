@@ -26,7 +26,9 @@ INSTRUCTIONS = (
     "TWISTCLIP makes short vertical clips from long videos on this computer. "
     "Start with twistclip_status, then list_projects. To make a new clip set: "
     "create_project with a local path or a video URL, wait on the job with get_job, "
-    "then render_project. Tools return JSON."
+    "then render_project. To make a faceless video: read faceless_options, write the story "
+    "yourself following the rules of the chosen look, call create_faceless_video, then "
+    "get_faceless_video until its status is done. Tools return JSON."
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -183,6 +185,67 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "faceless_options",
+        "description": "Voices, languages, music, looks, caption styles and shapes for a faceless video, with the picture rules of every look. Read it before create_faceless_video.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "create_faceless_video",
+        "description": (
+            "Make a faceless video with a voice, pictures, captions and music. Write the story yourself in scenes, "
+            "with about 2.7 spoken words for every second. Without scenes, TWISTCLIP writes the story. "
+            "It is saved in TWISTCLIP and never posted anywhere. Follow it with get_faceless_video. "
+            "It uses the person's Pollinations credit, so make one at a time unless they ask for more."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "What the video is about."},
+                "title": {"type": "string"},
+                "scenes": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 6,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "narration": {"type": "string", "maxLength": 400, "description": "The words the voice says."},
+                            "image_prompt": {"type": "string", "maxLength": 400, "description": "The picture, following the rules of the look."},
+                            "action": {"type": "string", "description": "Comic stickman look only: what the hero does."},
+                        },
+                        "required": ["narration", "image_prompt"],
+                    },
+                },
+                "duration": {"type": "integer", "enum": [30, 60, 120], "description": "Seconds. Left out, it follows the length of the story."},
+                "look": {"type": "string", "default": "comic-stickman"},
+                "voice": {"type": "string", "default": "nova"},
+                "language": {"type": "string", "default": "en"},
+                "soundtrack": {"type": "string", "default": "oppenheimer"},
+                "caption_style": {"type": "string", "default": "lime-pop"},
+                "extras": {"type": "array", "items": {"type": "string"}},
+                "ratio": {"type": "string", "enum": ["9:16", "1:1", "16:9"], "default": "9:16"},
+            },
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "list_faceless_videos",
+        "description": "List the newest faceless videos and how far each one is.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": 20}},
+        },
+    },
+    {
+        "name": "get_faceless_video",
+        "description": "See how a faceless video is going, and where its file is when it is done.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"video_id": {"type": "string"}},
+            "required": ["video_id"],
+        },
+    },
+    {
         "name": "get_job",
         "description": "Get a job status and result.",
         "inputSchema": {
@@ -262,6 +325,40 @@ def api(method: str, path: str, body: Any = None) -> Any:
         ) from exc
 
 
+def _faceless(video: dict[str, Any]) -> dict[str, Any]:
+    """The parts of a faceless video an agent can use."""
+    job = video.get("job") or {}
+    result = video.get("result") or {}
+    return {
+        "video_id": video.get("id"),
+        "title": video.get("title"),
+        "status": video.get("status"),
+        "progress": job.get("progress"),
+        "doing": job.get("message") or job.get("stage"),
+        "error": result.get("error"),
+        "file": video.get("video_path") if video.get("present") else None,
+        "story": [s.get("narration") for s in result.get("scenes") or []],
+    }
+
+
+def _faceless_options() -> dict[str, Any]:
+    found = api("GET", "/faceless/catalog")
+
+    def short(key: str, *fields: str) -> list[dict[str, Any]]:
+        return [{f: item[f] for f in ("id", "label", *fields) if f in item} for item in found.get(key, [])]
+
+    return {
+        "looks": short("looks", "desc", "rules"),
+        "voices": short("voices", "desc"),
+        "languages": short("languages"),
+        "soundtracks": [s for s in short("soundtracks", "desc") if s["id"] != "custom"],
+        "caption_styles": short("caption_styles", "desc"),
+        "extras": short("extras", "desc"),
+        "ratios": short("ratios"),
+        "ready": found.get("ready", {}),
+    }
+
+
 def handle_tool(name: str, args: dict[str, Any] | None = None) -> Any:
     args = args or {}
     if name == "twistclip_status":
@@ -326,6 +423,28 @@ def handle_tool(name: str, args: dict[str, Any] | None = None) -> Any:
             "name": args.get("name"),
         }
         return api("POST", f"/projects/{args['project_id']}/package", body)
+    if name == "faceless_options":
+        return _faceless_options()
+    if name == "create_faceless_video":
+        # A field it does not know is refused: dropping it would spend credit on another video.
+        known = next(t for t in TOOLS if t["name"] == name)["inputSchema"]["properties"]
+        unknown = sorted(set(args) - set(known))
+        if unknown:
+            raise ValueError(f"create_faceless_video has no {', '.join(unknown)}. It takes: {', '.join(known)}.")
+        # Only these fields: a post or a schedule is never passed on from here.
+        spec = {key: args[key] for key in ("topic", "look", "voice", "language", "soundtrack", "caption_style", "extras", "ratio") if args.get(key)}
+        if args.get("title"):
+            spec["name"] = args["title"]
+        if args.get("duration"):
+            spec["target_duration"] = args["duration"]
+        if "scenes" in args:
+            spec["script"] = {"title": args.get("title"), "scenes": args["scenes"]}
+        return _faceless(api("POST", "/faceless/videos", {"spec": spec})["video"])
+    if name == "list_faceless_videos":
+        found = api("GET", f"/faceless/videos?limit={int(args.get('limit', 20))}")
+        return {"videos": [_faceless(v) for v in found.get("items", [])]}
+    if name == "get_faceless_video":
+        return _faceless(api("GET", f"/faceless/videos/{args['video_id']}"))
     if name == "get_job":
         return api("GET", f"/jobs/{args['job_id']}")
     if name == "cancel_job":

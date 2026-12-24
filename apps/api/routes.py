@@ -97,7 +97,7 @@ def me(request: Request) -> dict[str, Any]:
     ws = workspace_id(request)
     row = repo.get_workspace(ws) or {}
     ents = for_plan(str(row.get('plan') or settings.get().default_plan))
-    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': bool(settings.get().llm_api_key), 'keys': settings.keys_ready()}, 'phone': request.scope.get(phone.FLAG) is True}
+    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': settings.keys_ready()['model'], 'keys': settings.keys_ready()}, 'phone': request.scope.get(phone.FLAG) is True}
 
 @router.get('/capabilities')
 def capabilities() -> dict[str, Any]:
@@ -1624,8 +1624,20 @@ def save_keys(body: dict[str, Any]) -> dict[str, Any]:
     if errors:
         raise ValidationError(next(iter(errors.values())), code='bad_setting', detail={'fields': errors})
     settings.refresh()
+    _forget_results(set(changes))
     logs.get_logger().info('settings: saved %s', ', '.join(sorted(changes)))
     return {'ok': True, 'keys': settings.public_values(), 'ready': settings.keys_ready()}
+
+def _forget_results(fields: set[str]) -> None:
+    from twistclip.llm import services
+    for service in services.SERVICES:
+        if {service.key, service.base} & fields:
+            services.forget(service.id)
+
+def _writer(name: str) -> Any:
+    '''The writing service with this name, or None. OpenRouter keeps its old short name too.'''
+    from twistclip.llm import services
+    return services.BY_ID.get('openrouter' if name == 'or' else name)
 
 def _probe_pollinations(key: str, base: str, model: str) -> dict[str, Any]:
     '''Ask Pollinations about the key. Costs nothing and proves the key works.
@@ -1674,14 +1686,17 @@ def _probe_pollinations(key: str, base: str, model: str) -> dict[str, Any]:
 def clear_key(body: dict[str, Any]) -> dict[str, Any]:
     '''Remove one saved key. The field goes back to its environment value or default.'''
 
-    field = {'groq': 'groq_key', 'or': 'or_key', 'pollinations': 'pollinations_key'}.get(str((body or {}).get('name') or ''))
+    name = str((body or {}).get('name') or '')
+    writer = _writer(name)
+    field = 'pollinations_key' if name == 'pollinations' else writer.key if writer else ''
     if not field:
-        raise ValidationError('Choose groq, or, or pollinations.', code='bad_key_name')
+        raise ValidationError('That is not a service TwistClip knows.', code='bad_key_name')
     try:
         settings.clear_value(field)
     except settings.SettingsError as exc:
         raise ValidationError(str(exc), code='key_not_saved') from exc
     settings.refresh()
+    _forget_results({field})
     logs.get_logger().info('settings: removed %s', field)
     return {'ok': True, 'keys': settings.public_values(), 'ready': settings.keys_ready()}
 
@@ -1692,14 +1707,19 @@ def test_key(body: dict[str, Any]) -> dict[str, Any]:
     cfg = settings.get()
     name = str((body or {}).get('name') or '')
     given = str((body or {}).get('key') or '').strip()
-    if name not in {'or', 'groq', 'pollinations'}:
-        raise ValidationError('Choose groq, or, or pollinations.', code='bad_key_name')
+    writer = _writer(name)
+    if name != 'pollinations' and writer is None:
+        raise ValidationError('That is not a service TwistClip knows.', code='bad_key_name')
+    if writer is not None and writer.id not in {'openrouter', 'groq'}:
+        from twistclip.llm import services
+        key = given or services.api_key(writer)
+        return services.check_key(writer, key) if key else {'ok': False, 'detail': 'Type a key first.'}
     if name == 'groq':
         key = given or cfg.groq_api_key or ''
         if not key:
             return {'ok': False, 'detail': 'Type a key first.'}
         return _probe_groq(key, cfg.groq_base_url)
-    if name == 'or':
+    if name in {'or', 'openrouter'}:
         key = given or cfg.llm_api_key or ''
         if not key:
             return {'ok': False, 'detail': 'Type a key first.'}
@@ -1708,6 +1728,67 @@ def test_key(body: dict[str, Any]) -> dict[str, Any]:
     if not key:
         return {'ok': False, 'detail': 'Type a key first.'}
     return _probe_pollinations(key, cfg.pollinations_base_url, cfg.pollinations_model)
+
+def _models_view() -> dict[str, Any]:
+    from twistclip.llm import services
+    items = []
+    for entry in services.entries():
+        service, model = services.split(entry)
+        items.append({'id': entry, 'service': service.id, 'who': service.name, 'model': model, 'auto': entry == services.AUTO, 'paid': services.is_paid(service, model), 'ready': bool(services.api_key(service)), 'last': services.last(entry)})
+    kinds = []
+    for service in services.SERVICES:
+        key = services.api_key(service)
+        kinds.append({'id': service.id, 'name': service.name, 'key': service.key, 'home': service.home, 'note': service.note, 'cost': service.cost, 'set': bool(key), 'mask': settings.mask(key), 'from_env': bool(key) and not settings.is_saved(service.key)})
+    return {'items': items, 'own': bool(services.saved_entries()), 'services': kinds, 'max': services.MAX_MODELS}
+
+@router.get('/settings/models')
+def list_ai_models() -> dict[str, Any]:
+    '''The AI models that write, in the order they are tried, and the services they come from.'''
+
+    return _models_view()
+
+@router.put('/settings/models')
+def save_ai_models(body: dict[str, Any]) -> dict[str, Any]:
+    '''Save the order. An empty list goes back to the one TwistClip picks.'''
+    from twistclip.llm import services
+
+    items = (body or {}).get('items')
+    if not isinstance(items, list):
+        raise ValidationError('Send the list of models.', code='bad_models')
+    services.save_entries(items)
+    return _models_view()
+
+@router.post('/settings/models/test')
+def test_ai_model(body: dict[str, Any]) -> dict[str, Any]:
+    '''Ask one model a short question. With ``add`` it goes to the top of the list, but only if it answers.'''
+    from twistclip.llm import services
+    from twistclip.llm.gateway import Gateway
+
+    entry = str((body or {}).get('id') or '').strip()
+    service, model = services.split(entry)
+    result = Gateway().test(entry)
+    if result.get('ok'):
+        detail = f'{result.get('model')} answered.' if entry == services.AUTO else 'Works'
+    else:
+        detail = str(result.get('reason') or 'It did not answer.')
+    services.note(entry, bool(result.get('ok')), detail)
+    if result.get('ok') and (body or {}).get('add'):
+        services.save_entries([entry, *(e for e in services.entries() if e != entry)])
+    return {'ok': bool(result.get('ok')), 'detail': detail, **_models_view()}
+
+@router.get('/settings/models/names')
+def ai_model_names(service: str) -> dict[str, Any]:
+    '''Model names a saved key can use, the suggested one first.'''
+    from twistclip.llm import services
+
+    found = _writer(service)
+    if found is None:
+        raise ValidationError('That is not a service TwistClip knows.', code='bad_key_name')
+    key = services.api_key(found)
+    if not key:
+        return {'names': []}
+    result = services.check_key(found, key)
+    return {'names': [{'model': n, 'paid': services.is_paid(found, n)} for n in result.get('models') or []]}
 
 @router.post('/check')
 def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
@@ -1738,16 +1819,16 @@ def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
             return {'ok': True, 'detail': 'Speech is read on this computer. A free Groq key makes it faster.'}
         return {'ok': True, 'warn': True, 'detail': 'Not set up, so TwistClip cannot hear your videos. It still works with a subtitle file (.srt or .vtt) next to the video.', 'fix': 'Add a free Groq key in AI setup, or press Install it here.'}
     if step == 'model':
-        if not cfg.llm_api_key:
-            return {'ok': True, 'skipped': True, 'detail': 'No OpenRouter key yet, so simpler rules choose the clips. You can still make clips.'}
+        if not settings.keys_ready()['model']:
+            return {'ok': True, 'skipped': True, 'detail': 'No key for an AI model yet, so simpler rules choose the clips. You can still make clips.'}
         from twistclip.llm.gateway import Gateway
         try:
             result = Gateway().test()
         except Exception as exc:
             return {'ok': False, 'detail': f'The test failed: {exc}'}
         if result.get('ok'):
-            return {'ok': True, 'detail': f'{result.get('model')} answered, so the key works.'}
-        return {'ok': False, 'detail': str(result.get('reason') or 'OpenRouter did not answer.'), 'fix': 'Check your OpenRouter key in AI setup. If the key is fine, wait a minute and test again.'}
+            return {'ok': True, 'detail': f'{result.get('model')} answered, so your AI models work.'}
+        return {'ok': False, 'detail': str(result.get('reason') or 'No AI model answered.'), 'fix': 'Open AI setup and test your models. Two or three that work are enough.'}
     if step == 'disk':
         space = _disk()
         if space['free_gb'] < 2:

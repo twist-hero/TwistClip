@@ -2984,7 +2984,7 @@ const CHECK_STEPS = [
 
   { id: "speech", label: "Hearing what is said", hint: "Turns the speech in your video into words." },
 
-  { id: "model", label: "Choosing the best moments", hint: "Uses your OpenRouter key, if you have one." },
+  { id: "model", label: "Choosing the best moments", hint: "Uses your AI models, from the top of your list." },
 
   { id: "disk", label: "Space on this disk", hint: "Finished videos need room." },
 

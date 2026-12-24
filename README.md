@@ -105,7 +105,7 @@ which refuses to create a project until two provider keys are configured.
 
 The same two free keys the reference asks for also work here, and you can paste them in the app:
 **Settings → AI setup**. Paste any key in the box on top and press **Add key**: TwistClip sees whose key
-it is, tests it and stores it. The clip below shows what each helper makes: OpenRouter picks the moments
+it is, tests it and stores it. The clip below shows what each helper makes: an AI model picks the moments
 and writes the title, Pollinations draws faceless videos and Groq writes the captions.
 Posting to YouTube and TikTok needs no helper: connect them on the **Social profiles** page. Each can be
 connected with one press when twistclip.site offers it; the steps for the website's owner are in `docs/TIKTOK-SIGN-IN.md` and `docs/YOUTUBE-SIGN-IN.md`. Open a helper to get, change or remove its key.
@@ -113,6 +113,12 @@ They are saved in `<data dir>/settings.json`, which only your user account can r
 never gets the value back, only a mask. A saved key wins over `GROQ_API_KEY` /
 `OPENROUTER_API_KEY` in the environment. Remove a key in the same page and the app falls back to
 the local scorer and any sidecar transcript.
+
+The AI model can come from OpenRouter, Claude, Google Gemini, Groq, Mistral, Cohere, NVIDIA or Kenari.
+Open **Finds the best part and writes the title** to see the list. TwistClip tries it from the top, and
+when a model is busy or fails, the next one takes over by itself. You can add, test, move and remove
+models. Claude needs a paid API key from Anthropic: a Claude Pro or Max plan does not include one. To
+use such a plan, connect the Claude app to TwistClip on the **Connect AI agents** page instead.
 
 **Requirements:** Python 3.11+, an `ffmpeg`/`ffprobe` binary. On Windows without ffmpeg on PATH set:
 
@@ -205,7 +211,8 @@ and prints the output path. It needs nothing but ffmpeg.
 ## MCP bridge (AI agents)
 
 `tools/mcp_server.py` is an MCP server with two transports: stdio and HTTP. It exposes
-projects, clips, renders, auto-edit, packaging, jobs and a status check as 16 tools.
+projects, clips, renders, auto-edit, packaging, faceless videos, jobs and a status check as 20 tools.
+An agent can write the story of a faceless video itself. It can never post one.
 Start TWISTCLIP first. The **Connect AI agents** page in the app shows a ready-made config for every
 client below, with a Copy button.
 

@@ -151,7 +151,7 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
       <p class="sub">${keys.speech || local ? "TwistClip can already make clips. With these it chooses better moments." : "TwistClip needs the first one to hear what is said in your videos."} It takes about two minutes.</p>
       <ul class="gd-keys">
         <li class="${keys.speech ? "ok" : ""}"><i>${keys.speech ? ic("check", 14) : ""}</i><span><b>Groq</b> turns speech into words${local && !keys.speech ? ", faster than this computer can" : ""}.</span></li>
-        <li class="${keys.model ? "ok" : ""}"><i>${keys.model ? ic("check", 14) : ""}</i><span><b>OpenRouter</b> picks the best moments and writes your post texts.</span></li>
+        <li class="${keys.model ? "ok" : ""}"><i>${keys.model ? ic("check", 14) : ""}</i><span><b>AI models</b> pick the best moments and write your post texts.</span></li>
       </ul>
       <div class="foot"><button class="btn ghost" data-action="keys-not-now">Not now</button><button class="btn" data-action="keys-tour">Show me around first</button><button class="btn primary" data-action="keys-open-settings">Add the keys</button></div>
     </div></div>`;
@@ -175,7 +175,7 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
       <h3>Set it up once</h3>
       <ol class="gd-steps">
         ${step(keys.speech || local, "Let it hear your videos", keys.speech ? "Done. Your Groq key is saved." : local ? "Done. Speech is read on this computer. A free Groq key makes it faster." : "Get a free Groq key, or install speech on this computer.", "#/settings/ai", "Open AI setup")}
-        ${step(keys.model, "Let it choose the best moments", keys.model ? "Done. Your OpenRouter key is saved." : "Get a free OpenRouter key. Without it TwistClip still finds clips, with simpler rules.", "#/settings/ai", "Open AI setup")}
+        ${step(keys.model, "Let it choose the best moments", keys.model ? "Done. Your AI models are ready." : "Add a free AI model. Without it TwistClip still finds clips, with simpler rules.", "#/settings/ai", "Open AI setup")}
         ${step(false, "Choose your look", "Set your caption colours, watermark, logo, intro and outro. The phone beside them shows the result.", "#/brand", "Open Brand style")}
       </ol>
       <h3>Make your first clips</h3>

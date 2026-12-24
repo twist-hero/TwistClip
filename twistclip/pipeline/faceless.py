@@ -226,7 +226,7 @@ def catalog() -> dict[str, Any]:
         "voices": [dict(v) for v in VOICES],
         "languages": [dict(v) for v in LANGUAGES],
         "soundtracks": [dict(v) for v in SOUNDTRACKS],
-        "looks": [dict(v, preview=f"/static/faceless-looks/{v['id']}.jpg") for v in VISUAL_LOOKS],
+        "looks": [dict(v, preview=f"/static/faceless-looks/{v['id']}.jpg", rules=_picture_rules(v).strip()) for v in VISUAL_LOOKS],
         "caption_styles": [dict(v) for v in CAPTION_STYLES],
         "extras": [dict(v) for v in EXTRAS],
         "topic_ideas": list(TOPIC_IDEAS),
@@ -282,7 +282,38 @@ def spec_signature(spec: dict[str, Any]) -> str:
         if isinstance(value, (list, tuple)):
             value = ",".join(str(x) for x in value)
         parts.append(f"{key}={value}")
+    if spec.get("script"):  # left out when empty, so older videos keep their key
+        parts.append("script=" + json.dumps(spec["script"], sort_keys=True))
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def _own_script(value: Any) -> dict[str, Any] | None:
+    """A story someone already wrote, for example an AI agent. Refused, never silently cut."""
+    if not value:
+        return None
+    raw = value.get("scenes") if isinstance(value, dict) else None
+    if not isinstance(raw, list) or not 3 <= len(raw) <= 6:
+        raise ValidationError("A story needs between 3 and 6 scenes.", code="bad_script")
+    scenes: list[dict[str, str]] = []
+    for number, item in enumerate(raw, start=1):
+        item = item if isinstance(item, dict) else {}
+        scene = {}
+        for field, label in (("narration", "spoken words"), ("image_prompt", "a picture description")):
+            text = _clean(item.get(field), 10_000)
+            if not text:
+                raise ValidationError(f"Scene {number} needs {label}.", code="bad_script")
+            if len(text) > 400:
+                raise ValidationError(f"Scene {number}: {label} can be 400 characters at most.", code="bad_script")
+            scene[field] = text
+        scene["action"] = _clean(item.get("action"), 20)
+        scenes.append(scene)
+    return {"title": _clean(value.get("title"), 70), "scenes": scenes}
+
+
+def _script_seconds(script: dict[str, Any]) -> int:
+    """The length to aim for, from the number of words to speak."""
+    seconds = sum(len(s["narration"].split()) for s in script["scenes"]) / 2.7
+    return 30 if seconds <= 45 else 60 if seconds <= 90 else 120
 
 
 def normalize_spec(body: dict[str, Any] | None, *, strict_schedule: bool = True) -> dict[str, Any]:
@@ -292,15 +323,16 @@ def normalize_spec(body: dict[str, Any] | None, *, strict_schedule: bool = True)
     if not topic:
         raise ValidationError("Pick a topic first.", code="topic_required")
 
+    script = _own_script(body.get("script"))
     try:
-        scenes = int(body.get("scenes", 4))
+        scenes = len(script["scenes"]) if script else int(body.get("scenes", 4))
     except (TypeError, ValueError) as exc:
         raise ValidationError("Scene count must be a number.", code="bad_scenes") from exc
     if scenes < 3 or scenes > 6:
         raise ValidationError("Choose between 3 and 6 scenes.", code="bad_scenes")
 
     try:
-        target_duration = int(body.get("target_duration") or body.get("duration") or 30)
+        target_duration = int(body.get("target_duration") or body.get("duration") or (_script_seconds(script) if script else 30))
     except (TypeError, ValueError) as exc:
         raise ValidationError("Duration must be a number.", code="bad_duration") from exc
     if target_duration not in (30, 60, 120):
@@ -380,7 +412,7 @@ def normalize_spec(body: dict[str, Any] | None, *, strict_schedule: bool = True)
         if value and value not in integration_ids:
             integration_ids.append(value)
 
-    return {
+    spec = {
         "topic": topic,
         "scenes": scenes,
         "voice": voice,
@@ -399,6 +431,9 @@ def normalize_spec(body: dict[str, Any] | None, *, strict_schedule: bool = True)
         "schedule_at": schedule_at,
         "integration_ids": integration_ids,
     }
+    if script:
+        spec["script"] = script
+    return spec
 
 
 def _min_scene_ms(spec: dict[str, Any]) -> int:
@@ -779,6 +814,10 @@ def _picture_rules(look: dict[str, Any]) -> str:
 
 def generate_script(spec: dict[str, Any], cfg: Any) -> dict[str, Any]:
     """Ask the text model for a scene-by-scene script; fall back deterministically."""
+    own = spec.get("script")
+    if own:
+        scenes = [{"narration": s["narration"], "image_prompt": s["image_prompt"], "act": s.get("action", "")} for s in own["scenes"]]
+        return {"title": own.get("title") or spec["name"], "scenes": scenes, "source": "own"}
     language = _entry(LANGUAGES, spec["language"]).get("label", "English")
     look = _entry(VISUAL_LOOKS, spec["look"])
     _scene_count = max(3, int(spec.get("scenes", 4)))
@@ -809,6 +848,31 @@ def generate_script(spec: dict[str, Any], cfg: Any) -> dict[str, Any]:
     )
     target_total = max(8, int(_target_duration * 2.7))
     required_total = max(8, int(target_total * 0.9))
+
+    def from_list() -> dict[str, Any] | None:
+        """The story from the person's own AI models, or nothing."""
+        from twistclip.llm.gateway import Gateway
+
+        try:
+            gateway = Gateway()
+            if not gateway.available:
+                return None
+            for prompt_text in (system, stronger):
+                parsed = _script_from_text(gateway.complete(system=prompt_text, user=user, max_tokens=2000), spec)
+                if parsed and sum(len(str(s.get("narration", "")).split()) for s in parsed["scenes"]) >= required_total:
+                    return parsed
+        except Exception as exc:  # noqa: BLE001 - there is always another writer
+            log.info("faceless: the AI models list did not write the story (%s)", exc)
+        return None
+
+    # Someone who made their own list wants those models to write. Otherwise
+    # Pollinations writes, and the list is the spare.
+    from twistclip.llm import services
+
+    own_list = bool(services.saved_entries())
+    story = from_list() if own_list else None
+    if story is not None:
+        return story
     try:
         base, key = _base_and_key(cfg)
         model = (os.environ.get("TWISTCLIP_FACELESS_TEXT_MODEL") or DEFAULT_TEXT_MODEL).strip()
@@ -847,6 +911,9 @@ def generate_script(spec: dict[str, Any], cfg: Any) -> dict[str, Any]:
         log.info("faceless: retry still under-delivered, using long fallback")
     except Exception as exc:  # noqa: BLE001 - fallback script is always available
         log.info("faceless: text model unavailable (%s), using fallback", exc)
+    story = None if own_list else from_list()
+    if story is not None:
+        return story
     return _long_fallback_script(spec)
 
 

@@ -30,7 +30,10 @@ remove a phone at any time.
 Something is sent only when you use the feature that needs it:
 
 - **Groq**: the sound of a video, to write captions, when you add a Groq key.
-- **OpenRouter**: text from a video, to choose moments and write titles, when you add an OpenRouter key.
+- **Your AI models** (OpenRouter, Claude, Google Gemini, Groq, Mistral, Cohere, NVIDIA or Kenari): text
+  from a video, to choose moments and write titles, and the topic of a faceless video, to write its
+  story. It goes only to services you added a key for and that are on your list. When one fails, the
+  same text goes to the next one on the list.
 - **Pollinations**: your topic and text, to make pictures and voices, when you add a Pollinations key.
 - **TikTok or YouTube**: the video you choose to send, and the text you wrote where the service
   accepts it.

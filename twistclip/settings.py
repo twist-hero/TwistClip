@@ -111,6 +111,7 @@ def _data_dir() -> Path:
 #   secret  an API key, never sent back to the browser
 #   url     an API endpoint, https only
 #   model   a model name; blank means "choose automatically"
+#   list    names the app itself puts in order, as JSON
 #   token   a sign-in the app itself keeps, encrypted like a secret, never typed in or shown
 SAVED_SCHEMA: dict[str, tuple[str, str, str | None]] = {
     "groq_key": ("secret", "", "GROQ_API_KEY"),
@@ -119,6 +120,14 @@ SAVED_SCHEMA: dict[str, tuple[str, str, str | None]] = {
     "or_key": ("secret", "", "OPENROUTER_API_KEY"),
     "or_base": ("url", "https://openrouter.ai/api/v1", "OPENROUTER_BASE_URL"),
     "or_model": ("model", "", "OPENROUTER_MODEL"),
+    # The other services that can write (see twistclip.llm.services), and the order to try them in.
+    "claude_key": ("secret", "", None),
+    "gemini_key": ("secret", "", None),
+    "mistral_key": ("secret", "", None),
+    "cohere_key": ("secret", "", None),
+    "nvidia_key": ("secret", "", None),
+    "kenari_key": ("secret", "", None),
+    "models": ("list", "", None),
     "youtube_client_id": ("secret", "", None),
     "youtube_client_secret": ("secret", "", None),
     "youtube_account": ("token", "", None),
@@ -372,6 +381,10 @@ def validate_saved(key: str, value: str) -> str:
         if not _TOKEN.match(clean):
             raise SettingsError("The sign-in could not be saved. Connect again.")
         return clean
+    if kind == "list":
+        if len(clean) > 4000:
+            raise SettingsError("That list is too long.")
+        return clean
     if len(clean) > 400:
         raise SettingsError("That value is too long.")
     if kind == "secret" and not _SECRET.match(clean):
@@ -454,7 +467,9 @@ def public_values() -> dict[str, dict[str, object]]:
 
 
 def keys_ready() -> dict[str, bool]:
-    return {"speech": bool(configured("groq_key")), "model": bool(configured("or_key"))}
+    from twistclip.llm import services
+
+    return {"speech": bool(configured("groq_key")), "model": bool(services.ready_entries())}
 
 
 @dataclass(slots=True)

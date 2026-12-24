@@ -9,7 +9,9 @@ const DOES = {
   twistclip_status: "See if TwistClip is ready", list_projects: "List your projects", get_project: "Read one project", create_project: "Start a new video",
   delete_project: "Delete a project", patch_project: "Rename a project or change its settings", reanalyse: "Look for clips again", list_clips: "List the clips in a project",
   get_clip: "Read one clip", update_clip: "Edit a clip", render_project: "Export every clip", render_clip: "Export one clip",
-  auto_edit: "Clean up a full video", package_project: "Pack the exports in a zip", get_job: "See how a job is going", cancel_job: "Stop a job",
+  auto_edit: "Clean up a full video", package_project: "Pack the exports in a zip", faceless_options: "See the voices and looks for faceless videos",
+  create_faceless_video: "Write and make a faceless video", list_faceless_videos: "List your faceless videos", get_faceless_video: "See how a faceless video is going",
+  get_job: "See how a job is going", cancel_job: "Stop a job",
 };
 
 export function createAgents({ state, view, api, API, esc, ic }) {

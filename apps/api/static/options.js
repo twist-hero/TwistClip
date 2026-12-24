@@ -303,7 +303,7 @@ export function createOptions({ state, view, api, API, esc, mmss, mb, ic, pick, 
         <button type="button" class="mk-line" data-mk="language"><span>Spoken language</span><span class="rt">${esc(lang)}${ic("right", 14)}</span></button>
         <label class="mk-words">Names to spell right<input data-mk="words" value="${esc(o.spell_words || "")}" maxlength="300" placeholder="Ama Mensah, Kumasi, TwistClip" autocomplete="off" spellcheck="false"><small>People, places and brands said in the video. The captions will use your spelling.</small></label>
         ${m === "shorten" ? "" : switchRow("normalize_audio", "Even out the volume", "Good for TikTok, Reels and Shorts", o.normalize_audio)}
-        ${m === "clips" ? switchRow("ai", "Let AI rank the clips", key ? "Uses your saved OpenRouter key" : "Add an OpenRouter key in Settings to use this", key && o.scorer !== "heuristic", !key) : ""}
+        ${m === "clips" ? switchRow("ai", "Let AI rank the clips", key ? "Uses your AI models" : "Add an AI model in Settings to use this", key && o.scorer !== "heuristic", !key) : ""}
       </div>`;
 
     const verb = m === "shorten" ? "Shorten video" : m === "split" ? `Split into ${o.clip_count} ${o.clip_count === 1 ? "part" : "parts"}` : `Make ${o.clip_count} ${o.clip_count === 1 ? "clip" : "clips"}`;
