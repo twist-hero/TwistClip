@@ -486,6 +486,15 @@ span.fv-play{background:none}
 .su footer h2{font-size:18px;font-weight:700;letter-spacing:-.02em}
 .su footer p{margin:6px 0 8px}
 .su footer code{color:var(--muted);font-size:13px;overflow-wrap:anywhere;background:none;padding:0}
+/* the logos of the AI services, each on the ground it reads best on */
+.ai-logo{flex:none;width:40px;height:40px;padding:8px;border-radius:11px;background:#fff}
+.ai-openrouter{background:#1B1D20;box-shadow:inset 0 0 0 1px var(--line2)}
+.ai-groq{background:#F55036}
+.ai-kenari{padding:4px}
+.su-logos{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}
+.su-logos button{border-radius:11px;transition:transform .15s}
+.su-logos button:hover{transform:translateY(-3px)}
+.su-logos .ai-logo{display:block}
 /* the AI models list inside AI setup */
 .mo{position:relative}
 .mo h2,.mo h3{font-size:18px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px}
@@ -493,17 +502,18 @@ span.fv-play{background:none}
 .mo-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .mo-list ol,.mo-svs{margin:0;padding:0;list-style:none}
 .mo-list ol{margin-bottom:12px}
-.mo-list li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:2px 12px;padding:13px 0;border-top:1px solid var(--line)}
+.mo-list li{display:grid;grid-template-columns:22px 40px minmax(0,1fr) auto;align-items:center;gap:4px 14px;padding:13px 0;border-top:1px solid var(--line)}
 .mo-n{color:var(--muted);font-weight:600;font-variant-numeric:tabular-nums}
 .mo-t b{display:block;color:var(--fg);font-weight:600;overflow-wrap:anywhere}
 .mo-t span{color:var(--muted);font-size:14px}
 .mo-t em{font-style:normal;color:#FFC94D;margin-left:10px}
-.mo-is{display:flex;align-items:center;gap:7px;grid-column:2/4;grid-row:2;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.mo-is{display:flex;align-items:center;gap:7px;grid-column:3/5;grid-row:2;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
 .mo-is svg{flex:none}
 .mo-is.ok,.mo-sv .ok{color:var(--teal)}
 .mo-is.bad{color:#FF9A8B}
 .mo-list li.off .mo-t b{color:var(--muted)}
-.mo-do{display:flex;align-items:center;gap:2px;grid-column:3;grid-row:1}
+.mo-list li.off .ai-logo{opacity:.45}
+.mo-do{display:flex;align-items:center;gap:2px;grid-column:4;grid-row:1}
 .mo-test{height:40px;padding:0 14px;border-radius:10px;font-weight:600;color:var(--fg);background:rgba(255,255,255,.08)}
 .mo-ic{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;color:var(--body)}
 .mo-up svg{transform:rotate(-90deg)}
@@ -514,31 +524,41 @@ span.fv-play{background:none}
 .mo-add select,.mo-add input{width:100%;height:50px;border:0;border-radius:12px;background:#141517;color:#fff;padding:0 14px;box-shadow:inset 0 0 0 1px var(--line2);outline:none;font-size:16px}
 .mo-add select:focus-visible,.mo-add input:focus{box-shadow:inset 0 0 0 2px #fff}
 .mo-add input::placeholder{color:#77787C}
+.mo-from{position:relative}
+.mo-from .ai-logo{position:absolute;left:8px;top:8px;width:34px;height:34px;padding:6px;border-radius:9px;pointer-events:none}
+.mo-from .ai-kenari{padding:1px}
+.mo-add .mo-from select{padding-left:52px}
 .mo-name{flex:1 1 220px}
 .mo-kind{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:12px;color:var(--muted);font-size:14px}
 .mo-kind button{height:38px;padding:0 14px;border-radius:10px;font-weight:600;color:var(--body)}
 .mo-kind button[aria-pressed=true]{background:#1B1D20;color:#fff;box-shadow:inset 0 0 0 2px #fff}
 .mo-svs li{border-top:1px solid var(--line)}
 .mo-svs li:last-child{border-bottom:1px solid var(--line)}
-.mo-sv{display:flex;align-items:center;gap:12px;width:100%;min-height:54px;padding:0 6px;text-align:left}
+.mo-sv{display:flex;align-items:center;gap:14px;width:100%;min-height:64px;padding:0 8px;text-align:left}
 .mo-sv:hover{background:#121315}
-.mo-sv b{flex:1;color:var(--fg);font-weight:600}
+.mo-sv b{flex:1;color:var(--fg);font-weight:600;font-size:16px}
 .mo-sv span{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:14px}
 .mo-sv>svg{color:var(--muted);transition:transform .15s}
 .mo-sv[aria-expanded=true]>svg{transform:rotate(90deg)}
-.mo-key{padding:4px 6px 22px}
+.mo-key{padding:4px 8px 24px 62px}
 .mo-key p{margin:0 0 6px}
 .mo-key p b{color:var(--fg)}
 .mo-key .fv-acts{margin-top:12px}
 @media (max-width:560px){
-  .mo-list li{grid-template-columns:22px minmax(0,1fr)}
-  .mo-is{grid-column:2}
-  .mo-do{grid-column:2;grid-row:3;margin-top:8px}
+  .mo-list li{grid-template-columns:22px 40px minmax(0,1fr)}
+  .mo-is{grid-column:3}
+  .mo-key{padding-left:8px}
+  .su-logos{display:grid;grid-template-columns:repeat(4,40px)}
+  .mo-sv{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:1px 14px;padding:12px 8px}
+  .mo-sv .ai-logo,.mo-sv>svg{grid-row:1/3}
+  .mo-sv span{grid-column:2;grid-row:2}
+  .mo-sv>svg{grid-column:3}
+  .mo-do{grid-column:3;grid-row:3;margin-top:8px}
 }
 @media (max-width:760px){
   .su-paste{flex-direction:column}
   .su-board{grid-template-columns:minmax(0,1fr);gap:22px}
-  .su-clip{height:330px;transform:translateX(9%)}
+  .su-clip{height:330px;box-sizing:border-box;padding-left:18%}
   .su-clip .ln,.su-board.one .su-clip{display:none}
   .su-one{padding-left:0}
   .su-row{height:auto;padding:18px 0;border-radius:0;border-top:1px solid var(--line)}

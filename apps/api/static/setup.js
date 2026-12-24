@@ -3,7 +3,7 @@
 // Social profiles page instead. Any key goes in the box on top; opening a
 // helper shows how to get its key, change it or remove it.
 
-import { createModels } from "/static/models-view.js";
+import { createModels, serviceLogo } from "/static/models-view.js";
 
 // In the order their parts sit on the clip, from top to bottom.
 const JOBS = [
@@ -153,6 +153,10 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
       ${writes ? `<div class="mo" id="su-models"></div>` : `${keyForm(j)}${here(j)}`}</section>`;
   }
 
+  /** Every AI that can write, as a short way to its key form. */
+  const logos = () => `<div class="su-logos" role="group" aria-label="AI services you can use">${[{ id: "openrouter", who: "OpenRouter" }, ...WRITERS.slice(0, 2), { id: "groq", who: "Groq" }, ...WRITERS.slice(2)]
+    .map((w) => `<button type="button" data-su="service" data-to="${w.id}" aria-label="${w.who}" title="${w.who}">${serviceLogo(w.id)}</button>`).join("")}</div>`;
+
   const list = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0]);
 
   function headline() {
@@ -171,7 +175,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
       ${open ? "" : `<header><h1>${title}</h1><p>${lead}</p></header>
       <form class="su-form su-any" data-kind="any" autocomplete="off">
         <div class="su-paste"><label class="su-key"><span class="sr">Any key</span><input type="password" data-main spellcheck="false" autocomplete="off" placeholder="Paste any key here"><button type="button" data-su="show" aria-pressed="false">Show</button></label><button class="fv-make" type="submit">Add key</button></div>
-        <div role="status" data-su-said="any">${said("any")}</div></form>`}
+        <div role="status" data-su-said="any">${said("any")}</div>${logos()}</form>`}
       <div class="su-board ${open ? "one" : ""}">${clip(open?.id)}${open ? panel(open) : `<ul class="su-jobs">${JOBS.map(row).join("")}${postRow()}</ul>`}</div>
       <footer><div><h2>Your keys stay here</h2><p>They are saved in a file on this computer that only your Windows account can read, and are sent only to the service they belong to.</p><code>${esc(data.data_dir)}\\settings.json</code></div>
         <div class="fv-acts"><button type="button" class="fv-btn" data-action="check">Test everything</button><a class="fv-btn" href="#/agents">Connect AI agents</a></div></footer>
@@ -189,7 +193,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
       if (!b) return;
       const form = b.closest(".su-form");
       const own = form?.dataset.kind;
-      const act = { show, open: () => (b.dataset.to === "post" ? location.assign("#/social") : visit(b.dataset.to)), check: () => check(own), clear: () => clear(own, b), move: () => move(form, b.dataset.to), for: () => add(form, b.dataset.to),
+      const act = { show, service: () => { models.show(b.dataset.to); visit("or"); }, open: () => (b.dataset.to === "post" ? location.assign("#/social") : visit(b.dataset.to)), check: () => check(own), clear: () => clear(own, b), move: () => move(form, b.dataset.to), for: () => add(form, b.dataset.to),
         force: () => (own === "any" ? add(form, b.dataset.to, true) : connect(own, form, true)) }[b.dataset.su];
       act(b);
     });

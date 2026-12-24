@@ -1,6 +1,9 @@
 // The AI models that write: a list tried from the top, and the services they
 // come from. When one model is busy or fails, the next one takes the work.
 
+/** The service's own logo on a small tile. Its name always stands next to it or in the button. */
+export const serviceLogo = (id) => `<img class="ai-logo ai-${id}" src="/static/ai-logos/${id}.svg" alt="" width="40" height="40">`;
+
 export function createModels({ api, esc, ic, toast, changed }) {
   let view = null; // what the server says: the list and the services
   let busy = new Set(); // models being tested now
@@ -9,6 +12,7 @@ export function createModels({ api, esc, ic, toast, changed }) {
   let kind = "free";
   let said = {}; // the last word under a form, by "add" or service id
   let open = ""; // the service whose key form is open
+  let jump = false; // go to that form as soon as the list is there
   let root = null;
 
   const service = (id) => view.services.find((s) => s.id === id);
@@ -31,7 +35,7 @@ export function createModels({ api, esc, ic, toast, changed }) {
   function row(m, i, all) {
     const name = m.auto ? "Any other free model" : m.model;
     const act = (what, label, icon, off) => `<button type="button" class="mo-ic mo-${what}" data-mo="${what}" data-id="${esc(m.id)}" aria-label="${label} ${esc(name)}" title="${label}" ${off ? "disabled" : ""}>${icon}</button>`;
-    return `<li class="${m.ready ? "" : "off"}"><span class="mo-n">${i + 1}</span>
+    return `<li class="${m.ready ? "" : "off"}"><span class="mo-n">${i + 1}</span>${serviceLogo(m.service)}
       <div class="mo-t"><b>${esc(name)}</b><span>${esc(m.who)}${m.auto ? ", picked by TwistClip" : ""}${m.paid ? `<em>Paid</em>` : ""}</span></div>
       ${state(m)}
       <div class="mo-do"><button type="button" class="mo-test" data-mo="test" data-id="${esc(m.id)}" aria-label="Test ${esc(name)}" ${m.ready && !busy.has(m.id) ? "" : "disabled"}>Test</button>
@@ -47,7 +51,7 @@ export function createModels({ api, esc, ic, toast, changed }) {
     const shown = both ? list.filter((n) => n.paid === (kind === "paid")) : list;
     return `<section class="su-side"><h3>Add a model</h3><p>TwistClip tests it first. If it answers, it goes to the top of the list.</p>
       <form class="mo-add" autocomplete="off">
-        <label><span class="sr">Service</span><select data-mo-from>${mine.map((s) => `<option value="${s.id}" ${s.id === from ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+        <label class="mo-from"><span class="sr">Service</span>${serviceLogo(from)}<select data-mo-from>${mine.map((s) => `<option value="${s.id}" ${s.id === from ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
         <label class="mo-name"><span class="sr">Model name</span><input type="text" list="mo-names" spellcheck="false" placeholder="${esc(shown[0]?.model || "Model name")}"></label>
         <datalist id="mo-names">${shown.map((n) => `<option value="${esc(n.model)}">`).join("")}</datalist>
         <button class="fv-make" type="submit" ${said.add?.busy ? "disabled" : ""}>Add and test</button>
@@ -58,7 +62,7 @@ export function createModels({ api, esc, ic, toast, changed }) {
 
   function serviceRow(s) {
     const on = open === s.id;
-    return `<li><button type="button" class="mo-sv" data-mo="open" data-id="${s.id}" aria-expanded="${on}"><b>${esc(s.name)}</b><span class="${s.set ? "ok" : ""}">${s.set ? `${ic("check", 15)}Key saved` : s.cost === "paid" ? "Paid" : "Free to start"}</span>${ic("right", 16)}</button>
+    return `<li><button type="button" class="mo-sv" data-mo="open" data-id="${s.id}" aria-expanded="${on}">${serviceLogo(s.id)}<b>${esc(s.name)}</b><span class="${s.set ? "ok" : ""}">${s.set ? `${ic("check", 15)}Key saved` : s.cost === "paid" ? "Paid" : "Free to start"}</span>${ic("right", 16)}</button>
       ${on ? `<div class="mo-key"><p>${esc(s.note)}</p>${s.from_env ? `<p>The key comes from a setting in Windows.</p>` : ""}
         ${s.set && !s.from_env ? `<p>Your key ends in <b>${esc(s.mask.replace(/^[^A-Za-z0-9]+/, ""))}</b>.</p>` : ""}
         <form data-service="${s.id}" autocomplete="off"><label class="su-key"><span class="sr">${esc(s.name)} key</span><input type="password" spellcheck="false" autocomplete="off" placeholder="${s.set ? "Paste a different key" : "Paste your key"}"><button type="button" data-mo="show" aria-pressed="false">Show</button></label>
@@ -252,9 +256,10 @@ export function createModels({ api, esc, ic, toast, changed }) {
       root.innerHTML = `<p class="su-said bad">${ic("close", 17)}<span>${esc(err.message)}</span></p>`;
       return;
     }
-    paint();
+    paint(jump ? `form[data-service="${open}"] input` : "");
+    jump = false;
     load(from);
   }
 
-  return { render, connect, close: () => { open = ""; } };
+  return { render, connect, show: (id) => { open = id; jump = true; }, close: () => { open = ""; } };
 }
