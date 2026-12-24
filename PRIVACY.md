@@ -1,14 +1,33 @@
 # TwistClip privacy policy
 
-Last updated: 23 December 2026
+Last updated: 24 December 2026
 
-TwistClip runs on your own computer. The people who make TwistClip do not collect your data and cannot
-see your videos or keys.
+TwistClip runs on your own computer. The people who make TwistClip cannot see your videos,
+projects or keys. They see your name and email address only if you choose to make a TwistClip account.
 
 ## What is stored, and where
 
 Your projects, videos, captions, settings and sign-ins are stored in the TwistClip data folder on your
 computer. On Windows, keys and sign-ins are encrypted for your Windows account.
+
+## Your TwistClip account
+
+An account is optional, and everything in TwistClip works without one. When you sign in with Google on
+twistclip.site, these are saved: your name, your email address, the address of your Google profile
+picture, an account number, and the days you joined and last signed in.
+
+They are used to run your account and to let the maker of TwistClip see who uses the app and how many
+people do. They are not sold, and not used for advertising. An account does not send your videos,
+projects or keys anywhere.
+
+The accounts are kept in Firebase Authentication, a Google service that runs in the United States. To
+stop abuse, it also keeps your internet address for a few weeks and which browser you used. The
+[Firebase privacy page](https://firebase.google.com/support/privacy) says more. Your sign-in is also
+kept in your browser until you sign out. The app keeps your name and email address on your computer,
+until you press **Sign out** on its Account page.
+
+You can delete your account at <https://twistclip.site/account>. It leaves the list of users at once, and
+Google removes it from its systems and backups within 180 days.
 
 ## Your phone
 
@@ -47,7 +66,8 @@ Something is sent only when you use the feature that needs it:
   accepts it.
 - **GitHub and software download sites**: a request to look for updates or to get parts TwistClip needs.
 - **twistclip.site**: a request to see whether TikTok and YouTube sign-in are available, when you open
-  the Social profiles page, and the sign-in itself, as described below.
+  the Social profiles page, or whether accounts are, when you open the Account page, and the sign-in
+  itself, as described on this page.
 
 Each service handles what it receives under its own privacy policy.
 
@@ -90,6 +110,8 @@ TwistClip does not sell or share data from TikTok or YouTube, and does not use i
 - Press **Disconnect** on the Social profiles page to end a sign-in and remove it from your computer.
 - You can also remove access in TikTok's app settings, or at
   [Google account connections](https://myaccount.google.com/connections).
+- Delete your TwistClip account at <https://twistclip.site/account>, and press **Sign out** on the Account
+  page in the app.
 - Delete projects in the app, or delete the TwistClip data folder to remove everything.
 
 ## Questions

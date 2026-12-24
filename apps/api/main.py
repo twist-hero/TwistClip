@@ -45,7 +45,7 @@ from fastapi.staticfiles import StaticFiles
 
 from apps.api import away, phone
 from apps.api.routes import router
-from twistclip import logs, settings
+from twistclip import account, logs, settings
 from twistclip.domain.entitlements import for_plan
 from twistclip.domain.errors import TwistclipError
 from twistclip.domain.models import BrandKit, ENGINE_VERSION
@@ -632,7 +632,7 @@ if STATIC_DIR.is_dir():
         return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
 
 
-    def _sign_in_page(title, message, status=200, home=""):
+    def _sign_in_page(title, message, status=200, home="", script=""):
         import html
 
         from fastapi.responses import HTMLResponse
@@ -665,9 +665,26 @@ if STATIC_DIR.is_dir():
             + LOGO +
             "<h1>" + title + "</h1><p id='says'>" + message + "</p>"
             "<a id='back'" + link + ">Close and go back to TWISTCLIP</a>"
-            "</div><script src='/static/signed-in.js'></script></body></html>",
+            "</div><script src='/static/signed-in.js'></script>"
+            + (f"<script src='/static/{script}'></script>" if script else "") +
+            "</body></html>",
             status_code=status,
         )
+
+    @app.get("/callback/account/", include_in_schema=False)
+    @app.get("/callback/account", include_in_schema=False)
+    def account_callback(request: Request):
+        """twistclip.site sends the person back here. The page itself passes on who signed in."""
+        desktop = getattr(request.app.state, "desktop_token", "") or _desktop_token()
+        home = "" if desktop else f"http://localhost:{request.url.port or settings.get().port}/#/settings/account"
+        return _sign_in_page("One moment", "TwistClip is finishing your sign-in.", home=home, script="account-done.js")
+
+    @app.post("/callback/account/", include_in_schema=False)
+    def account_finish(body: dict):
+        try:
+            return account.finish(body.get("state"), body.get("name"), body.get("email"))
+        except (account.AccountError, settings.SettingsError) as exc:
+            return JSONResponse(status_code=400, content={"code": "sign_in_failed", "message": str(exc)})
 
     @app.get("/callback/{platform}/", include_in_schema=False)
     @app.get("/callback/{platform}", include_in_schema=False)

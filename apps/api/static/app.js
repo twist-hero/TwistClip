@@ -20,6 +20,7 @@ import { createLogo } from "/static/logo.js";
 
 import { createSettings } from "/static/settings-view.js";
 
+import { createAccount } from "/static/account-view.js";
 import { createAgents } from "/static/agents-view.js";
 import { createPhone } from "/static/phone-view.js";
 import { sendVideo } from "/static/send-video.js";
@@ -359,6 +360,7 @@ const PATHS = {
 
   gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/>',
 
+  user: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20a7 7 0 0 1 14 0"/>',
   phone: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>',
 
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -422,6 +424,7 @@ async function boot() {
 
     state.me = me;
     phone.settle();
+    account.letter();
 
     const e = me.entitlements;
 
@@ -631,7 +634,7 @@ function openTools(anchor) {
 
   const width = 236;
 
-  const height = 280;
+  const height = 320;
 
   const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.right + 10));
 
@@ -648,6 +651,8 @@ function openTools(anchor) {
   node.style.left = `${left}px`;
 
   node.innerHTML = `
+
+    ${account.menu()}
 
     <a href="#/settings">${ic("gear", 16)}Settings</a>
 
@@ -2547,7 +2552,8 @@ const setup = createSetup({
 
 
 
-const settings = createSettings({ view, api, API, esc, ic, mb, ago, toast, copyText, confirmAction, setup, quietImages: home.quietImages, loader: settingsLoader, nav: navTo });
+const account = createAccount({ state, api, esc, ic, toast });
+const settings = createSettings({ view, api, API, esc, ic, mb, ago, toast, copyText, confirmAction, setup, account, quietImages: home.quietImages, loader: settingsLoader, nav: navTo });
 
 const agents = createAgents({ state, view, api, API, esc, ic });
 const phone = createPhone({ state, view, api, esc, ic, ago, toast });

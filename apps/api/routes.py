@@ -30,7 +30,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse)
 from apps.api import away, phone, pieces
 from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, CaptionDraft, ClipPatch, ClipPostPut, ClipPostWrite, LookRequest, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
-from twistclip import logs, settings
+from twistclip import account, logs, settings
 from twistclip.domain.entitlements import for_plan
 from twistclip.domain.errors import MediaError, NotFound, ValidationError
 from twistclip.domain.models import (SHORT_SIDES, BrandKit, CaptionCue, Clip, ClipPost, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, Source, Transcript, Word, canvas_for, new_id)
@@ -93,12 +93,17 @@ def _enqueue(request: Request, project: Project, kind: str, payload: dict[str, A
     job = runner.get_runner().submit(workspace_id=workspace_id(request), project_id=project.id, kind=kind, payload=payload)
     return job.model_dump(mode='json')
 
+def _account_name(request: Request) -> str:
+    '''Who signed in to the free account, for the round button. A phone does not get it.'''
+    who = account.saved() if _is_local_client(request) else {}
+    return who.get('name') or who.get('email') or ''
+
 @router.get('/me')
 def me(request: Request) -> dict[str, Any]:
     ws = workspace_id(request)
     row = repo.get_workspace(ws) or {}
     ents = for_plan(str(row.get('plan') or settings.get().default_plan))
-    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': settings.keys_ready()['model'], 'keys': settings.keys_ready()}, 'phone': request.scope.get(phone.FLAG) is True}
+    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': settings.keys_ready()['model'], 'keys': settings.keys_ready()}, 'phone': request.scope.get(phone.FLAG) is True, 'account': _account_name(request)}
 
 @router.get('/capabilities')
 def capabilities() -> dict[str, Any]:
@@ -1920,6 +1925,25 @@ def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
             return {'ok': False, 'detail': f'Only {space['free_gb']} GB is free on this disk.', 'fix': 'Delete projects you no longer need, or move other files off this disk.'}
         return {'ok': True, 'detail': f'{space['free_gb']} GB free of {space['total_gb']} GB.'}
     raise ValidationError(f'Unknown check step {step!r}.', code='unknown_check')
+
+@router.get('/account')
+def account_view(request: Request) -> dict[str, Any]:
+    '''Who is signed in to the free TwistClip account, and whether the website offers it.'''
+    _require_this_pc(request)
+    who = account.saved()
+    return {'account': who, 'ready': bool(who) or account.open_for_sign_in()}
+
+@router.post('/account/start')
+def account_start(request: Request) -> dict[str, Any]:
+    '''The website page to sign in on. It sends the person back to this computer.'''
+    _require_this_pc(request)
+    return {'url': account.start(request.url.port or settings.get().port)}
+
+@router.post('/account/sign-out')
+def account_sign_out(request: Request) -> dict[str, Any]:
+    _require_this_pc(request)
+    account.sign_out()
+    return {'ok': True}
 
 @router.get('/social/accounts')
 def social_accounts() -> dict[str, Any]:

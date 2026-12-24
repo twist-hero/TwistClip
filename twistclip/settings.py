@@ -143,6 +143,7 @@ SAVED_SCHEMA: dict[str, tuple[str, str, str | None]] = {
     "tiktok_client_key": ("secret", "", None),
     "tiktok_client_secret": ("secret", "", None),
     "tiktok_account": ("token", "", None),
+    "account": ("token", "", None),  # who signed in to the free TwistClip account, see twistclip.account
     "pollinations_key": ("secret", "", "POLLINATIONS_API_KEY"),
     "pollinations_base": ("url", "https://gen.pollinations.ai", "POLLINATIONS_BASE_URL"),
     "pollinations_model": ("model", "flux", "POLLINATIONS_MODEL"),

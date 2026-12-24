@@ -1150,3 +1150,9 @@ span.fv-play{background:none}
 /* Safari zooms into a box with smaller letters than this. */
 .on-phone input:not([type=range],[type=checkbox],[type=radio],[type=color]),.on-phone select,.on-phone textarea{font-size:16px}
 .on-phone #toasts{bottom:calc(72px + env(safe-area-inset-bottom))}
+
+/* ---------- the free account ---------- */
+.ac section p{margin:14px 0 0}
+.ac section a{color:var(--fg);text-decoration:underline;text-underline-offset:3px}
+.ac-list{margin:12px 0 0;padding-left:20px;display:grid;gap:8px;max-width:66ch;color:var(--body)}
+.ac-who{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
