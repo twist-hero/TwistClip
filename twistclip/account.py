@@ -3,12 +3,15 @@
 People sign in on twistclip.site, with Google or with an email and a password,
 and Firebase keeps the account.
 The website then sends the browser back to this computer with the name and the
-email behind the ``#`` of the address, so they are in no server's log. Only those
-two are kept here, encrypted with the other sign-ins. No password, no token.
+email behind the ``#`` of the address, so they are in no server's log. Those two
+are kept here, encrypted with the other sign-ins. No password, no token.
+Somebody who used Google also has a picture. It is fetched from Google once,
+while signing in, and kept in a file, so showing it later asks nobody.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import secrets
@@ -17,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from twistclip import settings
@@ -27,6 +31,9 @@ KEY = "account"
 STATE_LIFE_S = 1800
 READY_S = 600  # how long the website's answer counts
 
+PICTURE_FILE = "account-picture"
+PICTURE_MAX = 1_000_000
+_PICTURE = re.compile(r"^https://lh3\.googleusercontent\.com/[A-Za-z0-9/_=.-]{1,1000}\Z")
 _EMAIL = re.compile(r"^[^\s@<>\"]{1,64}@[^\s@<>\"]{1,190}$")
 _LOCK = threading.Lock()
 _started: dict[str, float] = {}
@@ -46,6 +53,61 @@ def saved() -> dict[str, str]:
     if not isinstance(doc, dict) or not doc.get("email"):
         return {}
     return {"name": str(doc.get("name") or ""), "email": str(doc["email"])}
+
+
+def _picture_path() -> Path:
+    return settings.saved_path().with_name(PICTURE_FILE)
+
+
+def _picture_type(data: bytes) -> str:
+    """Told by the file itself, not by what the server calls it. '' for anything else."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def picture() -> str:
+    """The picture of the person who signed in, as a data: address for the page, or ''."""
+    if not saved():
+        return ""
+    try:
+        data = _picture_path().read_bytes()
+    except OSError:
+        return ""
+    kind = _picture_type(data)
+    return f"data:{kind};base64,{base64.b64encode(data).decode()}" if kind else ""
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _fetch_picture(url: Any) -> bytes:
+    """The picture at Google's address, or b''. No other address is asked, and a missing picture stops nobody."""
+    if not isinstance(url, str) or not _PICTURE.match(url):
+        return b""
+    try:
+        request = urllib.request.Request(url, headers={"user-agent": "TwistClip"})
+        with urllib.request.build_opener(_NoRedirects()).open(request, timeout=6) as reply:
+            data = reply.read(PICTURE_MAX + 1)
+    except (OSError, ValueError):
+        return b""
+    return data if len(data) <= PICTURE_MAX and _picture_type(data) else b""
+
+
+def _keep_picture(data: bytes) -> None:
+    try:
+        if data:
+            _picture_path().write_bytes(data)
+        else:
+            _picture_path().unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def open_for_sign_in() -> bool:
@@ -78,7 +140,7 @@ def start(port: int | str) -> str:
     return f"{SITE}?{urllib.parse.urlencode({'app': int(port), 'state': state})}"
 
 
-def finish(state: Any, name: Any, email: Any) -> dict[str, str]:
+def finish(state: Any, name: Any, email: Any, picture_url: Any = "") -> dict[str, str]:
     """Keep who signed in. A ``state`` works once, so no other website can change the account."""
     with _LOCK:
         at = _started.pop(state, 0.0) if isinstance(state, str) else 0.0
@@ -88,6 +150,7 @@ def finish(state: Any, name: Any, email: Any) -> dict[str, str]:
     if not _EMAIL.match(email):
         raise AccountError("The website did not send an email address. Go back to TwistClip and sign in again.")
     name = " ".join("".join(c if c.isprintable() else " " for c in name).split())[:80] if isinstance(name, str) else ""
+    _keep_picture(_fetch_picture(picture_url))  # first, so that it is there as soon as the app sees the name
     errors = settings.save_values({KEY: json.dumps({"name": name, "email": email}, separators=(",", ":"))})
     if errors:
         raise AccountError(next(iter(errors.values())))
@@ -97,3 +160,4 @@ def finish(state: Any, name: Any, email: Any) -> dict[str, str]:
 def sign_out() -> None:
     """Forget the account on this computer. The account itself stays until it is deleted on the website."""
     settings.clear_value(KEY)
+    _keep_picture(b"")

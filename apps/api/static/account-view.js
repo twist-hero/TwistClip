@@ -1,5 +1,5 @@
-// The free TwistClip account: one tab in Settings, and the letter on the round
-// button. Nobody needs an account, so nothing else in the app asks for one.
+// The free TwistClip account: one tab in Settings, and the picture or letter on
+// the round button. Nobody needs an account, so nothing else in the app asks for one.
 
 const SITE = "https://twistclip.site/account";
 const WAIT_MS = 30 * 60 * 1000; // as long as account.py takes the answer
@@ -7,14 +7,17 @@ const WAIT_MS = 30 * 60 * 1000; // as long as account.py takes the answer
 const first = (name) => ([...name][0] || "T").toUpperCase();
 
 export function createAccount({ state, api, esc, ic, toast }) {
+  /** The person's picture. Somebody who joined with an email has none, so they get their letter. */
+  const face = (name, picture) => picture ? `<img src="${esc(picture)}" alt="">` : esc(first(name));
+
   const letter = () => {
     const button = document.querySelector(".avatar-btn");
-    if (button) button.textContent = first(state.me?.account || "T");
+    if (button) button.innerHTML = face(state.me?.account || "T", state.me?.account_picture);
   };
 
-  /** Keep the name for the round button and the menu. */
-  function keep(account) {
-    if (state.me) state.me.account = account.name || account.email || "";
+  /** Keep the name and picture for the round button and the menu. */
+  function keep({ account, picture }) {
+    if (state.me) Object.assign(state.me, { account: account.name || account.email || "", account_picture: picture });
     letter();
   }
 
@@ -32,8 +35,8 @@ export function createAccount({ state, api, esc, ic, toast }) {
 
   const top = (picture, title, text) => `<header class="ac-top">${picture}<div><h1>${title}</h1><p class="pg-lead">${text}</p></div></header>`;
 
-  function page({ account, ready }) {
-    if (account.email) return `${top(`<span class="ac-face" aria-hidden="true">${esc(first(account.name || account.email))}</span>`, account.name ? esc(account.name) : "You are signed in", esc(account.email))}
+  function page({ account, picture, ready }) {
+    if (account.email) return `${top(`<span class="ac-face" aria-hidden="true">${face(account.name || account.email, picture)}</span>`, account.name ? esc(account.name) : "You are signed in", esc(account.email))}
       <div class="fv-acts st-end"><a class="fv-btn" href="${SITE}" target="_blank" rel="noopener">Manage or delete the account</a><button class="fv-btn" type="button" data-ac="out">Sign out</button></div>
       ${rows([ONLINE, HERE])}`;
     if (open) return `<div role="status">${top(LOGO, "Finish signing in", "Sign in on the page that opened in your browser. This page changes by itself when you are done.")}</div>
@@ -48,7 +51,7 @@ export function createAccount({ state, api, esc, ic, toast }) {
   async function render(box) {
     const found = await api("/account");
     if (found.account.email) open = null;
-    keep(found.account);
+    keep(found);
     box.innerHTML = `<div class="ac">${page(found)}</div>`;
     box.firstChild.addEventListener("click", (e) => {
       const b = e.target.closest("[data-ac]");
@@ -89,7 +92,7 @@ export function createAccount({ state, api, esc, ic, toast }) {
       const now = await api("/account").catch(() => null);
       if (open !== mine || !now?.account.email) continue;
       open = null;
-      keep(now.account);
+      keep(now);
       await repaint();
       toast("You are signed in.");
     }

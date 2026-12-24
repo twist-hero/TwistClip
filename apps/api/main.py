@@ -673,7 +673,7 @@ if STATIC_DIR.is_dir():
     @app.post("/callback/account/", include_in_schema=False)
     def account_finish(body: dict):
         try:
-            return account.finish(body.get("state"), body.get("name"), body.get("email"))
+            return account.finish(body.get("state"), body.get("name"), body.get("email"), body.get("picture"))
         except (account.AccountError, settings.SettingsError) as exc:
             return JSONResponse(status_code=400, content={"code": "sign_in_failed", "message": str(exc)})
 

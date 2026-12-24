@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 from urllib.parse import parse_qs, urlparse
@@ -16,13 +17,16 @@ API = "/api/v1"
 CSRF = {"x-twistclip": "1", "origin": "http://127.0.0.1:8080"}
 AMA = {"name": "Ama Example", "email": "ama@example.com"}
 
+JPEG = b"\xff\xd8\xff" + b"face" * 20
+AT_GOOGLE = "https://lh3.googleusercontent.com/a/ACg8oc_x-y=s288-c"
+
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
     def wipe():
         account._started.clear()
         account._ready = (0.0, False)
-        settings.clear_value(account.KEY)
+        account.sign_out()
     monkeypatch.setattr(account.urllib.request, "urlopen", lambda *a, **k: pytest.fail("the website was asked"))
     wipe()
     yield
@@ -61,10 +65,62 @@ def test_signing_in_and_out(client):
     assert url.startswith("https://twistclip.site/account?app=8080&state=")
     reply = _finish(client, state=state, **AMA)
     assert reply.status_code == 200 and reply.json() == AMA
-    assert client.get(f"{API}/account").json() == {"account": AMA, "ready": True}
+    assert client.get(f"{API}/account").json() == {"account": AMA, "picture": "", "ready": True}
     assert client.get(f"{API}/me").json()["account"] == "Ama Example"
     assert client.post(f"{API}/account/sign-out", headers=CSRF).json() == {"ok": True}
     assert account.saved() == {} and client.get(f"{API}/me").json()["account"] == ""
+
+
+def _google(monkeypatch, answer):
+    asked = []
+
+    class Opener:
+        def open(self, request, timeout=0):
+            asked.append(request.full_url)
+            if isinstance(answer, Exception):
+                raise answer
+            return io.BytesIO(answer)
+    monkeypatch.setattr(account.urllib.request, "build_opener", lambda *a: Opener())
+    return asked
+
+
+def test_the_google_picture_is_fetched_once_and_leaves_with_the_account(client, monkeypatch):
+    asked = _google(monkeypatch, JPEG)
+    _, state = _start(client)
+    assert _finish(client, state=state, picture=AT_GOOGLE, **AMA).json() == AMA
+    shown = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+    for _ in range(2):
+        assert client.get(f"{API}/account").json()["picture"] == shown
+        assert client.get(f"{API}/me").json()["account_picture"] == shown
+    assert asked == [AT_GOOGLE]
+    client.post(f"{API}/account/sign-out", headers=CSRF)
+    assert not account._picture_path().exists() and client.get(f"{API}/me").json()["account_picture"] == ""
+
+
+def test_the_next_person_does_not_get_the_old_picture(client, monkeypatch):
+    _google(monkeypatch, JPEG)
+    for given, there in ((AT_GOOGLE, True), ("", False)):
+        _, state = _start(client)
+        _finish(client, state=state, picture=given, **AMA)
+        assert bool(account.picture()) is there
+
+
+@pytest.mark.parametrize("url", [
+    "http://lh3.googleusercontent.com/a/x", "https://lh3.googleusercontent.com.evil.example/x", "https://evil.example/x",
+    "https://lh3.googleusercontent.com@127.0.0.1/x", "http://127.0.0.1:8080/api/v1/settings", "file:///C:/x", AT_GOOGLE + "\n", None, 5])
+def test_a_picture_from_anywhere_else_is_not_fetched(client, monkeypatch, url):
+    asked = _google(monkeypatch, JPEG)
+    _, state = _start(client)
+    assert _finish(client, state=state, picture=url, **AMA).status_code == 200
+    assert asked == [] and account.picture() == ""
+
+
+@pytest.mark.parametrize("answer", [OSError("offline"), b"", b"<svg onload=alert(1)>", JPEG + b"x" * account.PICTURE_MAX])
+def test_signing_in_works_when_the_picture_does_not(client, monkeypatch, answer):
+    _google(monkeypatch, answer)
+    _, state = _start(client)
+    assert _finish(client, state=state, picture=AT_GOOGLE, **AMA).status_code == 200
+    assert account.saved() == AMA and account.picture() == ""
 
 
 def test_the_account_is_kept_encrypted_and_not_in_the_settings_answer(client):
@@ -136,20 +192,22 @@ def test_the_website_is_asked_only_on_the_account_page_and_not_every_time(client
     client.get(f"{API}/me")  # would fail the test if it asked
     asked = _site(monkeypatch, json.dumps({"ready": True}).encode())
     for _ in range(3):
-        assert client.get(f"{API}/account").json() == {"account": {}, "ready": True}
+        assert client.get(f"{API}/account").json() == {"account": {}, "picture": "", "ready": True}
     assert asked == ["https://twistclip.site/api/account"]
 
 
 @pytest.mark.parametrize("answer", [OSError("offline"), b"<html>", b'{"ready": "yes"}', b"[]", b""])
 def test_no_sign_in_when_the_website_cannot_offer_it(client, monkeypatch, answer):
     _site(monkeypatch, answer)
-    assert client.get(f"{API}/account").json() == {"account": {}, "ready": False}
+    assert client.get(f"{API}/account").json() == {"account": {}, "picture": "", "ready": False}
 
 
 def test_a_phone_does_not_get_the_account(monkeypatch):
     settings.save_values({account.KEY: json.dumps(AMA)})
+    account._keep_picture(JPEG)
     with TestClient(app, base_url="http://127.0.0.1:8080", client=("192.168.1.77", 5000)) as phone:
         assert phone.get(f"{API}/me").json()["account"] == ""
+        assert phone.get(f"{API}/me").json()["account_picture"] == ""
         assert phone.get(f"{API}/account").status_code == 400
         assert phone.post(f"{API}/account/start", headers=CSRF).status_code == 400
 

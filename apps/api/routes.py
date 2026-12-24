@@ -98,12 +98,15 @@ def _account_name(request: Request) -> str:
     who = account.saved() if _is_local_client(request) else {}
     return who.get('name') or who.get('email') or ''
 
+def _account_picture(request: Request) -> str:
+    return account.picture() if _is_local_client(request) else ''
+
 @router.get('/me')
 def me(request: Request) -> dict[str, Any]:
     ws = workspace_id(request)
     row = repo.get_workspace(ws) or {}
     ents = for_plan(str(row.get('plan') or settings.get().default_plan))
-    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': settings.keys_ready()['model'], 'keys': settings.keys_ready()}, 'phone': request.scope.get(phone.FLAG) is True, 'account': _account_name(request)}
+    return {'workspace': {'id': ws, 'name': row.get('name', 'Local')}, 'entitlements': ents.as_dict(), 'features': {'url_import': ingest.ytdlp_available(), 'asr': transcribe.backends(), 'model_scoring': settings.keys_ready()['model'], 'keys': settings.keys_ready()}, 'phone': request.scope.get(phone.FLAG) is True, 'account': _account_name(request), 'account_picture': _account_picture(request)}
 
 @router.get('/capabilities')
 def capabilities() -> dict[str, Any]:
@@ -1931,7 +1934,7 @@ def account_view(request: Request) -> dict[str, Any]:
     '''Who is signed in to the free TwistClip account, and whether the website offers it.'''
     _require_this_pc(request)
     who = account.saved()
-    return {'account': who, 'ready': bool(who) or account.open_for_sign_in()}
+    return {'account': who, 'picture': account.picture(), 'ready': bool(who) or account.open_for_sign_in()}
 
 @router.post('/account/start')
 def account_start(request: Request) -> dict[str, Any]:
