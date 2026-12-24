@@ -7,7 +7,7 @@ const STEPS = [
   { at: "home", art: "shapes", title: "See it before you make it", body: "Next you choose the shape, length, number of clips and captions. A preview shows how big the video will look on a phone, with your captions and logo on it." },
   { at: "projects", on: [".hm-grid", ".pg-empty"], title: "Your clips are kept here", body: "Open a project to play each clip, see its score, and save it. Press Edit to cut words, move captions, and add moving graphics or music." },
   { at: "brand", on: [".br-phone", "#b-prev"], title: "Make it yours", body: "Set your caption colours, watermark, logo, intro and outro once. The phone shows every change straight away, and all new exports use it." },
-  { at: "faceless", on: [".fv-topic", ".fv-steps"], title: "Videos without a camera", body: "Give a topic, pick a voice, music and a look, and TwistClip writes and makes the video. This part needs a Pollinations key." },
+  { at: "faceless", on: [".fv-topic", ".fv-steps"], title: "Videos without a camera", body: "Give a topic, pick a voice, music and a look, and TwistClip writes and makes the video. This part needs an AI that draws. Start with Pollinations." },
   { at: "settings/ai", on: [".su-any", ".su-board"], title: "Add your free keys", body: "Paste any key here. TwistClip sees whose it is, checks it and saves it. The clip below shows what each helper makes, and you can open a helper to find out how to get its key." },
   { at: "home", on: [".rail-help"], title: "That is all you need", body: "This button opens the setup guide whenever you get stuck, and you can take the tour again from there. Now add your first video." },
 ];
@@ -150,7 +150,7 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
       <h2 id="km-t">Two free keys make better clips</h2>
       <p class="sub">${keys.speech || local ? "TwistClip can already make clips. With these it chooses better moments." : "TwistClip needs the first one to hear what is said in your videos."} It takes about two minutes.</p>
       <ul class="gd-keys">
-        <li class="${keys.speech ? "ok" : ""}"><i>${keys.speech ? ic("check", 14) : ""}</i><span><b>Groq</b> turns speech into words${local && !keys.speech ? ", faster than this computer can" : ""}.</span></li>
+        <li class="${keys.speech ? "ok" : ""}"><i>${keys.speech ? ic("check", 14) : ""}</i><span><b>An AI that listens</b> turns speech into words${local && !keys.speech ? ", faster than this computer can" : ""}. Groq is free.</span></li>
         <li class="${keys.model ? "ok" : ""}"><i>${keys.model ? ic("check", 14) : ""}</i><span><b>AI models</b> pick the best moments and write your post texts.</span></li>
       </ul>
       <div class="foot"><button class="btn ghost" data-action="keys-not-now">Not now</button><button class="btn" data-action="keys-tour">Show me around first</button><button class="btn primary" data-action="keys-open-settings">Add the keys</button></div>
@@ -174,7 +174,7 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
       <button class="fv-make" type="button" data-action="tour-open">${ic("play", 16)}Take the quick tour</button>
       <h3>Set it up once</h3>
       <ol class="gd-steps">
-        ${step(keys.speech || local, "Let it hear your videos", keys.speech ? "Done. Your Groq key is saved." : local ? "Done. Speech is read on this computer. A free Groq key makes it faster." : "Get a free Groq key, or install speech on this computer.", "#/settings/ai", "Open AI setup")}
+        ${step(keys.speech || local, "Let it hear your videos", keys.speech ? "Done. An AI writes down the words." : local ? "Done. Speech is read on this computer. An online AI is faster." : "Add an AI that listens, or install speech on this computer.", "#/settings/ai/captions", "Open AI setup")}
         ${step(keys.model, "Let it choose the best moments", keys.model ? "Done. Your AI models are ready." : "Add a free AI model. Without it TwistClip still finds clips, with simpler rules.", "#/settings/ai", "Open AI setup")}
         ${step(false, "Choose your look", "Set your caption colours, watermark, logo, intro and outro. The phone beside them shows the result.", "#/brand", "Open Brand style")}
       </ol>
@@ -189,7 +189,7 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
         ${ask("It cannot hear my video", "Open AI setup and choose Listens and writes the captions. Add a Groq key, or press Install it here to use this computer.")}
         ${ask("A key is refused", "Copy the whole key again and paste it in the box at the top of AI setup. TwistClip finds out which helper it belongs to.")}
         ${ask("A video stopped halfway", "Open the project and press Try again. The Health page says what went wrong.")}
-        ${ask("How do I make a faceless video?", "Add a Pollinations key in AI setup. Then open Faceless videos in the left bar and answer the questions.")}
+        ${ask("How do I make a faceless video?", "Open AI setup and add an AI that draws pictures, such as Pollinations. Then open Faceless videos in the left bar and answer the questions.")}
         ${ask("How do I post to TikTok or YouTube?", "Open Social profiles from the Asset library and connect YouTube or TikTok. The page shows each step. Every finished video then has a Post button.")}
         ${ask("How do I get updates?", "Close the TwistClip window and open Start-TwistClip.bat again. It looks for a new version. Your projects and keys are kept.")}
         ${ask("Where are my videos?", "In the Asset library. Open Settings, then Your PC, to see the folder on this computer.")}

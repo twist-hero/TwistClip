@@ -2,6 +2,7 @@ The logos in this folder show which AI service a key or a model belongs to.
 They are trademarks of their owners. TwistClip is not made or endorsed by them.
 
 kenari.svg is the icon of https://kenari.id
+deepgram.svg is the icon of https://deepgram.com
 The other files come from Lobe Icons, https://github.com/lobehub/lobe-icons :
 
 MIT License

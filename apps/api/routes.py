@@ -10,6 +10,7 @@ Conventions enforced here, not in the client:
 
 from __future__ import annotations
 import asyncio
+import base64
 import contextlib
 import json
 import os
@@ -1415,7 +1416,7 @@ def read_settings(request: Request) -> dict[str, Any]:
     '''
 
     cfg = settings.get()
-    return {'workspace': workspace_id(request), 'plan': _plan(request), 'concurrency': cfg.concurrency, 'data_dir': str(cfg.data_dir), 'work_dir': str(cfg.work_dir), 'renders_dir': str(cfg.renders_dir), 'ffmpeg': cfg.ffmpeg, 'ffprobe': cfg.ffprobe, 'ytdlp': ingest.ytdlp_location(), 'llm': {'base_url': cfg.llm_base_url, 'model': cfg.llm_model or 'automatic (free models in turn)', 'key_set': bool(cfg.llm_api_key), 'env': 'OPENROUTER_API_KEY'}, 'asr': {'configured': cfg.asr_backend, 'model': cfg.stt_model, 'device': os.environ.get('TWISTCLIP_ASR_DEVICE', 'auto'), 'faster_whisper': transcribe.faster_whisper_available(), 'groq': bool(cfg.groq_api_key)}, 'keys': settings.public_values(), 'ready': settings.keys_ready(), 'caps': {'ratios': ['9:16', '16:9', '1:1', '4:5'], 'short_sides': list(SHORT_SIDES), 'caption_templates': list(cap.TEMPLATES), 'crop_modes': ['fill', 'fit', 'subject']}}
+    return {'workspace': workspace_id(request), 'plan': _plan(request), 'concurrency': cfg.concurrency, 'data_dir': str(cfg.data_dir), 'work_dir': str(cfg.work_dir), 'renders_dir': str(cfg.renders_dir), 'ffmpeg': cfg.ffmpeg, 'ffprobe': cfg.ffprobe, 'ytdlp': ingest.ytdlp_location(), 'llm': {'base_url': cfg.llm_base_url, 'model': cfg.llm_model or 'automatic (free models in turn)', 'key_set': bool(cfg.llm_api_key), 'env': 'OPENROUTER_API_KEY'}, 'asr': {'configured': cfg.asr_backend, 'model': cfg.stt_model, 'device': os.environ.get('TWISTCLIP_ASR_DEVICE', 'auto'), 'faster_whisper': transcribe.faster_whisper_available(), 'listeners': transcribe.backends()['listeners']}, 'keys': settings.public_values(), 'ready': settings.keys_ready(), 'caps': {'ratios': ['9:16', '16:9', '1:1', '4:5'], 'short_sides': list(SHORT_SIDES), 'caption_templates': list(cap.TEMPLATES), 'crop_modes': ['fill', 'fit', 'subject']}}
 
 def _probe_groq(key: str, base: str) -> dict[str, Any]:
     '''Ask Groq for the model list. Costs nothing and proves the key works.'''
@@ -1629,7 +1630,11 @@ def save_keys(body: dict[str, Any]) -> dict[str, Any]:
     return {'ok': True, 'keys': settings.public_values(), 'ready': settings.keys_ready()}
 
 def _forget_results(fields: set[str]) -> None:
-    from twistclip.llm import services
+    from twistclip.llm import listeners, pictures, services
+    for helpers in (pictures, listeners):
+        for who in helpers.BY_ID.values():
+            if {who.key, f'{who.id}_account', f'{who.id}_base'} & fields:
+                helpers.forget(who.id)
     for service in services.SERVICES:
         if {service.key, service.base} & fields:
             services.forget(service.id)
@@ -1687,12 +1692,15 @@ def clear_key(body: dict[str, Any]) -> dict[str, Any]:
     '''Remove one saved key. The field goes back to its environment value or default.'''
 
     name = str((body or {}).get('name') or '')
-    writer = _writer(name)
-    field = 'pollinations_key' if name == 'pollinations' else writer.key if writer else ''
-    if not field:
+    from twistclip.llm import listeners, pictures
+    service = _writer(name) or pictures.BY_ID.get(name) or listeners.BY_ID.get(name)
+    if service is None:
         raise ValidationError('That is not a service TwistClip knows.', code='bad_key_name')
+    field = service.key
     try:
         settings.clear_value(field)
+        if name == 'cloudflare':
+            settings.clear_value('cloudflare_account')
     except settings.SettingsError as exc:
         raise ValidationError(str(exc), code='key_not_saved') from exc
     settings.refresh()
@@ -1704,30 +1712,35 @@ def clear_key(body: dict[str, Any]) -> dict[str, Any]:
 def test_key(body: dict[str, Any]) -> dict[str, Any]:
     '''Check a key before saving it. A key typed in the form is used when present.'''
 
-    cfg = settings.get()
     name = str((body or {}).get('name') or '')
-    given = str((body or {}).get('key') or '').strip()
+    return _check_any_key(name, str((body or {}).get('key') or '').strip(), str((body or {}).get('account') or '').strip())
+
+def _check_any_key(name: str, given: str = '', account: str = '') -> dict[str, Any]:
+    '''Ask a service about its key: the one typed, or else the saved one.'''
+    from twistclip.llm import listeners, pictures, services
+
+    cfg = settings.get()
     writer = _writer(name)
-    if name != 'pollinations' and writer is None:
+    helper = writer or pictures.BY_ID.get(name) or listeners.BY_ID.get(name)
+    if helper is None:
         raise ValidationError('That is not a service TwistClip knows.', code='bad_key_name')
-    if writer is not None and writer.id not in {'openrouter', 'groq'}:
-        from twistclip.llm import services
-        key = given or services.api_key(writer)
-        return services.check_key(writer, key) if key else {'ok': False, 'detail': 'Type a key first.'}
-    if name == 'groq':
-        key = given or cfg.groq_api_key or ''
-        if not key:
-            return {'ok': False, 'detail': 'Type a key first.'}
-        return _probe_groq(key, cfg.groq_base_url)
-    if name in {'or', 'openrouter'}:
-        key = given or cfg.llm_api_key or ''
-        if not key:
-            return {'ok': False, 'detail': 'Type a key first.'}
-        return _probe_openrouter(key, cfg.llm_base_url)
-    key = given or cfg.pollinations_api_key or ''
+    key = given or (services.api_key(writer) if writer else pictures.api_key(helper))
     if not key:
         return {'ok': False, 'detail': 'Type a key first.'}
-    return _probe_pollinations(key, cfg.pollinations_base_url, cfg.pollinations_model)
+    if helper.id == 'groq':
+        return _probe_groq(key, cfg.groq_base_url)
+    if helper.id == 'openrouter':
+        return _probe_openrouter(key, cfg.llm_base_url)
+    if helper.id == 'pollinations':
+        return _probe_pollinations(key, cfg.pollinations_base_url, cfg.pollinations_model)
+    if helper.id == 'deepgram':
+        return listeners.check_key(key)
+    if writer is not None:
+        return services.check_key(writer, key)
+    return pictures.check_key(helper, key, account or settings.configured('cloudflare_account'))
+
+def _and_list(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f'{', '.join(names[:-1])} and {names[-1]}'
 
 def _models_view() -> dict[str, Any]:
     from twistclip.llm import services
@@ -1790,6 +1803,72 @@ def ai_model_names(service: str) -> dict[str, Any]:
     result = services.check_key(found, key)
     return {'names': [{'model': n, 'paid': services.is_paid(found, n)} for n in result.get('models') or []]}
 
+@router.get('/settings/pictures')
+def list_picture_ais() -> dict[str, Any]:
+    '''The AIs that draw pictures: which ones may draw, in which order, and which ones can be added.'''
+    from twistclip.llm import pictures
+
+    return pictures.view()
+
+@router.put('/settings/pictures')
+def save_picture_ais(body: dict[str, Any]) -> dict[str, Any]:
+    '''Let exactly these draw, in this order.'''
+    from twistclip.llm import pictures
+
+    items = (body or {}).get('items')
+    if not isinstance(items, list):
+        raise ValidationError('Send the list of picture AIs.', code='bad_pictures')
+    pictures.save_order(items)
+    return pictures.view()
+
+@router.post('/settings/pictures/test')
+def test_picture_ai(body: dict[str, Any]) -> dict[str, Any]:
+    '''Let one AI draw one real picture, and send that picture back.'''
+    from twistclip.llm import pictures
+    from twistclip.pipeline import faceless as faceless_mod
+
+    who = pictures.painter((body or {}).get('id'))
+    if not pictures.has_key(who):
+        raise ValidationError('Add its key first.', code='no_picture_key')
+    try:
+        # The seed is new each time. Pollinations hands out pictures it drew before, even with a wrong key.
+        data, mime = faceless_mod.draw_with(who, 'A small sailboat on a calm sea at sunrise, soft warm light', width=1024, height=1024, cfg=settings.get(), seed=uuid.uuid4().int % 2_000_000_000)
+    except ValidationError as exc:
+        return {'ok': False, 'detail': exc.message, **pictures.view()}
+    return {'ok': True, 'detail': 'Works', 'picture': f'data:{mime};base64,{base64.b64encode(data).decode()}', **pictures.view()}
+
+@router.get('/settings/listeners')
+def list_listening_ais() -> dict[str, Any]:
+    '''The AIs that listen and write the captions: which ones may, in which order, and which ones can be added.'''
+    from twistclip.llm import listeners
+
+    return listeners.view()
+
+@router.put('/settings/listeners')
+def save_listening_ais(body: dict[str, Any]) -> dict[str, Any]:
+    '''Let exactly these listen, in this order.'''
+    from twistclip.llm import listeners
+
+    items = (body or {}).get('items')
+    if not isinstance(items, list):
+        raise ValidationError('Send the list of listening AIs.', code='bad_listeners')
+    listeners.save_order(items)
+    return listeners.view()
+
+@router.post('/settings/listeners/test')
+def test_listening_ai(body: dict[str, Any]) -> dict[str, Any]:
+    '''Say one sentence to one AI, and send back the words it heard.'''
+    from twistclip.llm import listeners
+
+    who = listeners.listener((body or {}).get('id'))
+    if not listeners.has_key(who):
+        raise ValidationError('Add its key first.', code='no_listener_key')
+    try:
+        heard = transcribe.try_listener(who)
+    except ValidationError as exc:
+        return {'ok': False, 'detail': exc.message, **listeners.view()}
+    return {'ok': True, 'detail': 'Works', 'heard': heard, **listeners.view()}
+
 @router.post('/check')
 def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
     '''One step of "Test my AI setup". Real probes, never a mock.'''
@@ -1806,18 +1885,24 @@ def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
             return {'ok': True, 'warn': True, 'detail': detail + ' The link downloader (yt-dlp) is missing, so you can only upload files.', 'fix': 'Close TwistClip and open Start-TwistClip.bat again.'}
         return {'ok': True, 'detail': detail + ' Links work too.'}
     if step == 'speech':
+        from twistclip.llm import listeners
         local = transcribe.faster_whisper_available()
-        if cfg.groq_api_key:
-            result = _probe_groq(cfg.groq_api_key, cfg.groq_base_url)
-            if not result.get('ok'):
-                if local:
-                    result = {**result, 'detail': str(result.get('detail') or '') + ' Speech can still be read on this computer.'}
-                    return result
-                result = {**result, 'fix': 'Press Install it here to read speech on this computer instead.'}
-            return result
+        ready = listeners.ready()
+        if ready:
+            good, bad = [], []
+            for who in ready:
+                result = _check_any_key(who.id)
+                (good if result.get('ok') else bad).append((who.name, str(result.get('detail') or '')))
+            if good:
+                detail = f'{_and_list([name for name, _ in good])} can listen.'
+                return {'ok': True, 'warn': bool(bad), 'detail': ' '.join([detail, *(text for _, text in bad)])}
+            detail = ' '.join(text for _, text in bad)
+            if local:
+                return {'ok': False, 'detail': f'{detail} Speech can still be read on this computer.'}
+            return {'ok': False, 'detail': detail, 'fix': 'Press Install it here to read speech on this computer instead.'}
         if local:
-            return {'ok': True, 'detail': 'Speech is read on this computer. A free Groq key makes it faster.'}
-        return {'ok': True, 'warn': True, 'detail': 'Not set up, so TwistClip cannot hear your videos. It still works with a subtitle file (.srt or .vtt) next to the video.', 'fix': 'Add a free Groq key in AI setup, or press Install it here.'}
+            return {'ok': True, 'detail': 'Speech is read on this computer. An online AI, such as Groq (free), is faster.'}
+        return {'ok': True, 'warn': True, 'detail': 'Not set up, so TwistClip cannot hear your videos. It still works with a subtitle file (.srt or .vtt) next to the video.', 'fix': 'Add an AI that listens in AI setup, or press Install it here.'}
     if step == 'model':
         if not settings.keys_ready()['model']:
             return {'ok': True, 'skipped': True, 'detail': 'No key for an AI model yet, so simpler rules choose the clips. You can still make clips.'}
@@ -1903,15 +1988,13 @@ def social_publish(request: Request, body: dict[str, Any]) -> dict[str, Any]:
 
 @router.post('/faceless/image')
 def generate_faceless_image(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    from twistclip.pipeline import faceless as faceless_mod
     cfg = settings.get()
-    key = cfg.pollinations_api_key
-    if not key:
-        raise ValidationError('Add a Pollinations key in Settings, AI setup.', code='no_pollinations_key')
     body = body or {}
     prompt = str(body.get('prompt') or '').strip()
     if not prompt:
         prompt = 'faceless person silhouette, no face, cinematic lighting, high quality'
-    model = str(body.get('model') or cfg.pollinations_model or 'flux').strip()
+    model = str(body.get('model') or '').strip()
     try:
         width = int(body.get('width') or 1024)
         height = int(body.get('height') or 1024)
@@ -1920,40 +2003,10 @@ def generate_faceless_image(body: dict[str, Any] | None = None) -> dict[str, Any
     width = max(64, min(width, 2048))
     height = max(64, min(height, 2048))
 
-    try:
-        base = settings.validate_endpoint(cfg.pollinations_base_url)
-    except settings.SettingsError as exc:
-        raise ValidationError(str(exc), code='bad_endpoint')
-
-    encoded_prompt = urllib.parse.quote(prompt, safe='')
-    qs = urllib.parse.urlencode({'model': model, 'width': width, 'height': height})
-    url = f'{base}/image/{encoded_prompt}?{qs}'
-    request = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}'})
-    try:
-        with urllib.request.urlopen(request, timeout=180) as resp:
-            data = resp.read()
-            mime = (resp.headers.get('Content-Type') or 'image/jpeg').split(';')[0].strip()
-    except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            raise ValidationError('Pollinations rejected this key. Copy it again from enter.pollinations.ai/keys.', code='bad_key')
-        raise ValidationError(f'Pollinations answered with an error ({exc.code}).', code='pollinations_error')
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ValidationError(f'Could not reach Pollinations: {exc}', code='network_error')
-
-    if not data:
-        raise ValidationError('Pollinations returned an empty image.', code='empty_image')
-
-    ext = '.jpg'
-    if 'png' in mime:
-        ext = '.png'
-    elif 'webp' in mime:
-        ext = '.webp'
-    elif 'gif' in mime:
-        ext = '.gif'
-
+    data, mime, by = faceless_mod.draw_picture(prompt, width=width, height=height, cfg=cfg, model=model, patient=False)
     out_dir = cfg.data_dir / 'images'
     out_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"faceless-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}{ext}"
+    filename = f"faceless-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}{faceless_mod._image_ext(mime)}"
     (out_dir / filename).write_bytes(data)
     return {
         'ok': True,
@@ -1962,7 +2015,7 @@ def generate_faceless_image(body: dict[str, Any] | None = None) -> dict[str, Any
         'url': f'/api/v1/faceless/image/{filename}',
         'bytes': len(data),
         'prompt': prompt,
-        'model': model,
+        'by': by,
         'width': width,
         'height': height,
     }
@@ -2114,10 +2167,12 @@ def _require_faceless_video(request: Request, video_id: str) -> FacelessVideo:
 def faceless_catalog() -> dict[str, Any]:
     from twistclip.pipeline import faceless as faceless_mod
     from twistclip.publish import accounts
+    from twistclip.llm import pictures
     cfg = settings.get()
     data = faceless_mod.catalog()
     data['ready'] = {
-        'pollinations_key': bool((cfg.pollinations_api_key or '').strip()),
+        'pictures': [p.name for p in pictures.ready()],
+        'voice': 'pollinations' if (cfg.pollinations_api_key or '').strip() else 'windows' if os.name == 'nt' else '',
         'ffmpeg': bool(cfg.ffmpeg and cfg.ffprobe),
     }
     data['social'] = {'available': accounts.available()}
@@ -2132,8 +2187,12 @@ def create_faceless_video(request: Request, body: dict[str, Any] | None = None) 
     spec = faceless_mod.normalize_spec(raw_spec)
     force = bool((body or {}).get('force') or (body or {}).get('rerun'))
     cfg = settings.get()
-    if not (cfg.pollinations_api_key or '').strip():
-        raise ValidationError('Add a Pollinations key in Settings, AI setup.', code='no_pollinations_key')
+    from twistclip.llm import pictures
+    if not pictures.ready():
+        raise ValidationError('Add an AI that draws pictures in Settings, AI setup.', code='no_picture_key')
+    # Without this the pictures would be drawn, and maybe paid for, before the voice fails.
+    if os.name != 'nt' and not (cfg.pollinations_api_key or '').strip():
+        raise ValidationError('This computer cannot speak the voice by itself. Add a Pollinations key in Settings, AI setup.', code='no_pollinations_key')
     ws = workspace_id(request)
     # Structural duplicate prevention: reuse an existing video with the same spec
     # unless the caller explicitly requests a rerun.

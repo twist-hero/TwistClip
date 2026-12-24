@@ -128,6 +128,15 @@ SAVED_SCHEMA: dict[str, tuple[str, str, str | None]] = {
     "nvidia_key": ("secret", "", None),
     "kenari_key": ("secret", "", None),
     "models": ("list", "", None),
+    # The services that only draw (see twistclip.llm.pictures), and which ones may draw, in order.
+    "cloudflare_key": ("secret", "", None),
+    "cloudflare_account": ("secret", "", None),
+    "openai_key": ("secret", "", None),
+    "hf_key": ("secret", "", None),
+    "pictures": ("list", "", None),
+    # The one that only listens (see twistclip.llm.listeners), and which ones may listen, in order.
+    "deepgram_key": ("secret", "", None),
+    "listeners": ("list", "", None),
     "youtube_client_id": ("secret", "", None),
     "youtube_client_secret": ("secret", "", None),
     "youtube_account": ("token", "", None),
@@ -467,9 +476,9 @@ def public_values() -> dict[str, dict[str, object]]:
 
 
 def keys_ready() -> dict[str, bool]:
-    from twistclip.llm import services
+    from twistclip.llm import listeners, pictures, services
 
-    return {"speech": bool(configured("groq_key")), "model": bool(services.ready_entries())}
+    return {"speech": bool(listeners.ready()), "model": bool(services.ready_entries()), "pictures": bool(pictures.ready())}
 
 
 @dataclass(slots=True)

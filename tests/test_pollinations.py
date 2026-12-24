@@ -61,7 +61,7 @@ def test_missing_key_returns_error(client):
         json={"prompt": "faceless person"},
     )
     assert r.status_code == 400
-    assert r.json()["code"] == "no_pollinations_key"
+    assert r.json()["code"] == "no_picture_key"
 
 
 def test_bad_key_returns_error(client, monkeypatch):

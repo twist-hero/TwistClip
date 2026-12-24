@@ -80,8 +80,6 @@ const state = {
 
 
 
-  keyChecks: {},
-
   faceless: null,
 
 };
@@ -2146,7 +2144,7 @@ async function copyText(text) {
 
 
 // --------------------------------------------------------------------------
-// faceless studio: guided video wizard + quick Pollinations image studio
+// faceless studio: guided video wizard + quick image studio
 // --------------------------------------------------------------------------
 
 const FACELESS_DEFAULT_PROMPT = "faceless person silhouette, no face, cinematic lighting, high quality";
@@ -2199,7 +2197,7 @@ function facelessState() {
   if (!state.faceless) {
     state.faceless = {
       catalog: null,
-      ready: { pollinations_key: false, ffmpeg: true },
+      ready: { pictures: [], voice: "", ffmpeg: true },
       social: { available: false },
       tab: "wizard",
       step: 0,
@@ -2507,13 +2505,13 @@ async function renderFaceless() {
   }
   if (location.hash.replace(/^#\/?/, "").split("/")[0] !== "faceless") return;
   st.catalog = cat;
-  st.ready = cat.ready || { pollinations_key: false, ffmpeg: true };
+  st.ready = cat.ready || { pictures: [], voice: "", ffmpeg: true };
   st.social = cat.social || { available: false };
   st.videos = vids.items || [];
   st.error = "";
   const modelDefault = s.keys?.pollinations_model?.value || "flux";
   if (!st.image.model) st.image.model = modelDefault;
-  if (st.ready.pollinations_key) {
+  if (st.ready.pictures?.length) {
     try {
       const data = await api("/faceless/images");
       st.image.images = data.items || [];
@@ -2913,8 +2911,6 @@ function startSpeechPoll() {
 
       toast("Speech on this computer is ready.");
 
-
-      delete state.keyChecks.groq;
 
       settings.paint();
 
@@ -3592,7 +3588,7 @@ document.addEventListener("click", async (event) => {
           toast("Pick a topic first.", true);
           return;
         }
-        if (!st.ready?.pollinations_key) { toast("Add a Pollinations key in AI setup first.", true); return; }
+        if (!st.ready?.pictures?.length) { toast("Add an AI that draws pictures in AI setup first.", true); return; }
         if (st.ready?.ffmpeg === false) { toast("ffmpeg is not configured on this computer.", true); return; }
         const mode = st.spec.schedule_mode || "draft";
         let scheduleMs = null;
@@ -3756,7 +3752,7 @@ document.addEventListener("click", async (event) => {
         btn.disabled = true;
         const oldLabel = btn.innerHTML;
         btn.innerHTML = `<span class="spinner"></span> Generating…`;
-        if (msg) msg.textContent = "Creating image with Pollinations… this can take up to a minute.";
+        if (msg) msg.textContent = `${st.ready.pictures[0]} is drawing. This can take up to a minute.`;
         if (previewBox) previewBox.innerHTML = `<div class="faceless-loading"><span class="spinner"></span><span>Generating image…</span></div>`;
         try {
           const res = await api("/faceless/image", { method: "POST", body: { prompt, model: img.model || undefined, width: ratio.w, height: ratio.h } });
@@ -3767,7 +3763,7 @@ document.addEventListener("click", async (event) => {
           if (gallery) gallery.innerHTML = facelessGalleryHtml(img.images, img.current);
           const count = document.getElementById("faceless-studio-count");
           if (count) count.textContent = `${img.images.length} generated`;
-          if (msg) msg.textContent = "Your picture is ready and saved on this computer.";
+          if (msg) msg.textContent = `${res.by} drew it. The picture is saved on this computer.`;
           toast("Image generated.");
         } catch (err) {
           img.error = err.message;

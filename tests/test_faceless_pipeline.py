@@ -265,7 +265,7 @@ def test_scene_image_falls_back_when_balance_empty(monkeypatch, tmp_path):
 
     monkeypatch.setattr(F, "_http_get_bytes", paid)
     monkeypatch.setattr(F, "_http_get_bytes_free", free)
-    monkeypatch.setattr(F, "_base_and_key", lambda c: ("https://gen.pollinations.ai", "key"))
+    monkeypatch.setattr(cfg, "pollinations_api_key", "sk_test_key")
 
     out = F.generate_scene_image("a scene", width=1080, height=1920, cfg=cfg)
     assert out["bytes"] == 4
@@ -286,7 +286,7 @@ def test_scene_image_falls_back_on_quota_errors(monkeypatch, tmp_path):
 
     monkeypatch.setattr(F, "_http_get_bytes", paid)
     monkeypatch.setattr(F, "_http_get_bytes_free", free)
-    monkeypatch.setattr(F, "_base_and_key", lambda c: ("https://gen.pollinations.ai", "key"))
+    monkeypatch.setattr(cfg, "pollinations_api_key", "sk_test_key")
 
     out = F.generate_scene_image("a scene", width=1080, height=1920, cfg=cfg)
     assert out["bytes"] == 4
@@ -314,7 +314,7 @@ def test_scene_image_free_rate_limit_message(monkeypatch, tmp_path):
 
     monkeypatch.setattr(F, "_http_get_bytes", paid)
     monkeypatch.setattr(F, "_http_get_bytes_free", free)
-    monkeypatch.setattr(F, "_base_and_key", lambda c: ("https://gen.pollinations.ai", "key"))
+    monkeypatch.setattr(cfg, "pollinations_api_key", "sk_test_key")
     monkeypatch.setattr(F.time, "sleep", lambda s: None)
 
     with pytest.raises(ValidationError) as excinfo:
@@ -348,7 +348,7 @@ def test_scene_image_free_retries_after_rate_limit(monkeypatch, tmp_path):
 
     monkeypatch.setattr(F, "_http_get_bytes", paid)
     monkeypatch.setattr(F, "_http_get_bytes_free", free)
-    monkeypatch.setattr(F, "_base_and_key", lambda c: ("https://gen.pollinations.ai", "key"))
+    monkeypatch.setattr(cfg, "pollinations_api_key", "sk_test_key")
     monkeypatch.setattr(F.time, "sleep", lambda s: None)
 
     out = F.generate_scene_image("a scene", width=1080, height=1920, cfg=cfg)

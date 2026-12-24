@@ -210,7 +210,8 @@ def why(exc: urllib.error.HTTPError) -> str:
         doc = doc[0]
     if not isinstance(doc, dict):
         return ""
-    inner = doc.get("error")
+    several = doc.get("errors")  # Cloudflare sends a list
+    inner = doc.get("error") or (several[0] if isinstance(several, list) and several else None)
     text = (inner.get("message") if isinstance(inner, dict) else inner) or doc.get("message") or doc.get("detail") or ""
     return " ".join(str(text).split())[:180] if isinstance(text, str) else ""
 

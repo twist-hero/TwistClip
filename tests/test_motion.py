@@ -28,6 +28,7 @@ from twistclip.domain.models import (
     Word,
     canvas_for,
 )
+from twistclip.llm import listeners
 from twistclip.media import ffmpeg, motion, motion_engine
 from twistclip.media.plans import to_ffmpeg
 from twistclip.pipeline import ingest, render, runner, transcribe
@@ -366,10 +367,11 @@ def test_names_reach_groq_and_the_local_model(monkeypatch, tmp_path):
         sent["body"] = request.data
         return Answer(b'{"words": []}')
 
-    monkeypatch.setattr(transcribe.urllib.request, "urlopen", fake_open)
-    transcribe._groq_request(b"x", "en", "Ama Mensah")
+    monkeypatch.setattr("urllib.request.urlopen", fake_open)
+    groq = listeners.BY_ID["groq"]
+    listeners.ask(groq, b"x", "en", "Ama Mensah")
     assert b'name="prompt"' in sent["body"] and b"Ama Mensah" in sent["body"]
-    transcribe._groq_request(b"x", "en")
+    listeners.ask(groq, b"x", "en")
     assert b'name="prompt"' not in sent["body"]
 
 

@@ -92,7 +92,7 @@ export function createModels({ api, esc, ic, toast, changed }) {
     const box = root.querySelector(".mo-key input");
     if (box && keyFor === open && !said[open]?.ok) box.value = key;
     if (!focus && spot) root.querySelector(spot)?.focus();
-    if (focus) (root.querySelector(focus) || root.querySelector("[data-mo]"))?.focus();
+    if (focus) [focus, "[data-mo]"].flat().map((s) => root.querySelector(s)).find(Boolean)?.focus();
   }
 
   const at = (what, id) => `[data-mo="${what}"][data-id="${CSS.escape(id)}"]:not(:disabled)`;
@@ -134,7 +134,7 @@ export function createModels({ api, esc, ic, toast, changed }) {
     const ids = view.items.map((m) => m.id);
     const i = ids.indexOf(id);
     [ids[i], ids[i + by]] = [ids[i + by], ids[i]];
-    return save(ids, `${at(by < 0 ? "up" : "down", id)},${at(by < 0 ? "down" : "up", id)}`);
+    return save(ids, [at(by < 0 ? "up" : "down", id), at(by < 0 ? "down" : "up", id)]);
   }
 
   async function load(id) {

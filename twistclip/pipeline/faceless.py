@@ -1013,35 +1013,103 @@ def _fetch_free_image(free_url: str) -> tuple[bytes, str]:
     )
 
 
-def _fetch_scene_image_bytes(prompt: str, *, width: int, height: int, cfg: Any) -> tuple[bytes, str]:
-    """Fetch one scene image, with one shared retry path on the free endpoint."""
+def _pollinations_image(prompt: str, *, width: int, height: int, cfg: Any, model: str = "", seed: int | None = None) -> tuple[bytes, str]:
+    """One picture with the person's Pollinations key."""
     base, key = _base_and_key(cfg)
-    model = (cfg.pollinations_model or "flux").strip()
-    encoded = urllib.parse.quote(prompt, safe="")
-    qs = urllib.parse.urlencode({"model": model, "width": width, "height": height})
-    url = f"{base}/image/{encoded}?{qs}"
+    query: dict[str, Any] = {"model": model or (cfg.pollinations_model or "flux").strip(), "width": width, "height": height}
+    if seed is not None:
+        query["seed"] = seed
+    url = f"{base}/image/{urllib.parse.quote(prompt, safe='')}?{urllib.parse.urlencode(query)}"
     try:
-        return _http_get_bytes(url, key, timeout=180)
+        data, mime = _http_get_bytes(url, key, timeout=180)
     except urllib.error.HTTPError as exc:
-        body = _http_error_body(exc)
-        if not _is_payment_or_quota_error(exc, body):
-            if exc.code in (401, 403):
-                raise ValidationError(
-                    "Pollinations rejected this key. Copy it again from enter.pollinations.ai/keys.",
-                    code="bad_key",
-                ) from exc
+        if _is_payment_or_quota_error(exc, _http_error_body(exc)):
+            raise ValidationError("Pollinations has no credit left for pictures.", code="picture_credit") from exc
+        if exc.code in (401, 403):
             raise ValidationError(
-                f"Pollinations answered with an error ({exc.code}).", code="pollinations_error"
+                "Pollinations rejected this key. Copy it again from enter.pollinations.ai/keys.",
+                code="bad_key",
             ) from exc
+        raise ValidationError(
+            f"Pollinations answered with an error ({exc.code}).", code="pollinations_error"
+        ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ValidationError(f"Could not reach Pollinations: {exc}", code="network_error") from exc
+    if not data:
+        raise ValidationError("Pollinations returned an empty image.", code="empty_image")
+    return data, mime
 
-    # Shared retry path: any payment or quota error falls back to the free endpoint.
-    free_qs = urllib.parse.urlencode(
-        {"model": "flux", "width": width, "height": height, "nologo": "true"}
+
+def _spare_image(prompt: str, *, width: int, height: int) -> tuple[bytes, str]:
+    """The slow Pollinations address that needs no credit."""
+    query = urllib.parse.urlencode({"model": "flux", "width": width, "height": height, "nologo": "true"})
+    data, mime = _fetch_free_image(f"{FREE_IMAGE_BASE}/prompt/{urllib.parse.quote(prompt, safe='')}?{query}")
+    if not data:
+        raise ValidationError("Pollinations returned an empty image.", code="empty_image")
+    return data, mime
+
+
+def draw_with(who: Any, prompt: str, *, width: int, height: int, cfg: Any, model: str = "", seed: int | None = None) -> tuple[bytes, str]:
+    """One picture from this service only, and a note of how it went."""
+    from twistclip.llm import pictures
+
+    try:
+        if who.id == "pollinations":
+            found = _pollinations_image(prompt, width=width, height=height, cfg=cfg, model=model, seed=seed)
+        else:
+            found = pictures.draw(who, prompt, width, height)
+    except ValidationError as exc:
+        pictures.note(who.id, False, exc.message)
+        raise
+    pictures.note(who.id, True, "Works")
+    return found
+
+
+# How long a service that failed is asked last. A key or credit does not heal by itself.
+_REST_S = {"picture_busy": 20.0, "picture_refused": 0.0, "picture_key": 600.0, "bad_key": 600.0, "picture_credit": 600.0}
+_BUSY_WAITS_S = (20.0, 40.0)
+
+
+def draw_picture(prompt: str, *, width: int, height: int, cfg: Any, model: str = "", patient: bool = True) -> tuple[bytes, str, str]:
+    """A picture from the first service that can draw it: its bytes, its type and who drew it.
+
+    ``patient`` waits for a busy service and for the slow free address. A video
+    can wait for that. A person looking at a button cannot.
+    """
+    from twistclip.llm import pictures
+
+    ready = pictures.ready()
+    if not ready:
+        raise ValidationError("Add an AI that draws pictures in Settings, AI setup.", code="no_picture_key")
+    failed: dict[str, ValidationError] = {}
+    turn = pictures.awake_first(ready)
+    for wait in (*(_BUSY_WAITS_S if patient else ()), None):
+        for who in turn:
+            try:
+                data, mime = draw_with(who, prompt, width=width, height=height, cfg=cfg, model=model)
+                return data, mime, who.name
+            except ValidationError as exc:
+                failed[who.id] = exc
+                pictures.rest(who.id, _REST_S.get(exc.code, 60.0))
+                log.info("faceless: %s did not draw the picture (%s)", who.name, exc.code)
+        turn = [who for who in ready if failed[who.id].code == "picture_busy"]
+        if wait is None or not turn:
+            break
+        time.sleep(wait)
+
+    spent = failed.get("pollinations")
+    if patient and spent is not None and spent.code == "picture_credit":
+        try:
+            return (*_spare_image(prompt, width=width, height=height), "Pollinations")
+        except ValidationError as exc:
+            failed["pollinations"] = exc
+    if len(failed) == 1:
+        raise next(iter(failed.values()))
+    raise ValidationError(
+        "No picture AI could draw this. " + " ".join(failed[who.id].message for who in ready),
+        code="picture_failed",
+        retryable=any(exc.retryable for exc in failed.values()),
     )
-    free_url = f"{FREE_IMAGE_BASE}/prompt/{encoded}?{free_qs}"
-    return _fetch_free_image(free_url)
 
 
 def generate_scene_image(
@@ -1051,9 +1119,7 @@ def generate_scene_image(
     height: int,
     cfg: Any,
 ) -> dict[str, Any]:
-    data, mime = _fetch_scene_image_bytes(prompt, width=width, height=height, cfg=cfg)
-    if not data:
-        raise ValidationError("Pollinations returned an empty image.", code="empty_image")
+    data, mime, by = draw_picture(prompt, width=width, height=height, cfg=cfg)
     out_dir = cfg.data_dir / "images"
     out_dir.mkdir(parents=True, exist_ok=True)
     filename = f"faceless-scene-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}{_image_ext(mime)}"
@@ -1065,6 +1131,7 @@ def generate_scene_image(
         "url": f"/api/v1/faceless/image/{filename}",
         "bytes": len(data),
         "mime": mime,
+        "by": by,
     }
 
 
@@ -1171,6 +1238,8 @@ def generate_voiceover(
     if _sapi_speech(clean, wav, voice, workdir):
         return wav, "windows"
 
+    if not (cfg.pollinations_api_key or "").strip():
+        raise ValidationError("This computer cannot speak the voice by itself. Add a Pollinations key in Settings, AI setup.", code="tts_failed")
     raise ValidationError(
         "Could not make the voiceover. Pollinations speech failed"
         + (f" ({pollinations_error})" if pollinations_error else "")

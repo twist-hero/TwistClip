@@ -140,7 +140,7 @@ export function createHome({ state, view, api, API, esc, mmss, ago, ic, presets,
       <div class="hm-head"><h2>What happens to your video</h2></div>
       <svg class="hm-wave" viewBox="0 0 960 120" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>
       <ol class="hm-how">
-        <li><b>It listens</b><span>Every word is written down, on your computer or with Groq.</span></li>
+        <li><b>It listens</b><span>Every word is written down, on your computer or by an AI you choose.</span></li>
         <li><b>It picks the best parts</b><span>The bright parts above: strong openings, clear ideas, good pace.</span></li>
         <li><b>You get short clips</b><span>Cut to size with captions on, ready to change or post.</span></li>
       </ol>`;
@@ -148,13 +148,13 @@ export function createHome({ state, view, api, API, esc, mmss, ago, ic, presets,
 
   function ready() {
     const f = state.me?.features || {};
-    const speech = f.keys?.speech ? "Groq writes down the words" : f.asr?.faster_whisper ? "This computer writes down the words" : "";
+    const speech = f.keys?.speech ? `${f.asr?.listeners?.[0] || "An AI"} writes down the words` : f.asr?.faster_whisper ? "This computer writes down the words" : "";
     const row = (ok, text) => `<li class="${ok ? "ok" : ""}">${ic(ok ? "check" : "bolt", 15)}<span>${text}</span></li>`;
     return `<section class="hm-ready" aria-label="What is set up">
       <ul>
         ${row(speech, speech || "Speech to words is not set up yet")}
         ${row(f.keys?.model, f.keys?.model ? "AI picks the best moments" : "Built-in rules pick the moments")}
-        ${row(state.homeFaceless, state.homeFaceless ? "Faceless videos are ready" : "Faceless videos need a Pollinations key")}
+        ${row(state.homeFaceless, state.homeFaceless ? "Faceless videos are ready" : "Faceless videos need an AI that draws")}
       </ul>
       <a href="#/settings/ai">Open AI setup</a>
     </section>`;
@@ -225,7 +225,7 @@ export function createHome({ state, view, api, API, esc, mmss, ago, ic, presets,
   async function askFaceless() {
     try {
       const cat = await api("/faceless/catalog");
-      state.homeFaceless = Boolean(cat.ready?.pollinations_key);
+      state.homeFaceless = Boolean(cat.ready?.pictures?.length);
     } catch { return; }
     const old = document.querySelector(".hm-ready");
     if (old && state.homeFaceless) old.outerHTML = ready();

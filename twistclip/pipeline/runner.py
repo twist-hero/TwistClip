@@ -64,6 +64,7 @@ from twistclip.domain.models import (
     new_id,
     short_hash,
 )
+from twistclip.llm import listeners
 from twistclip.llm.gateway import Gateway
 from twistclip.media import audio as audio_mod
 from twistclip.media import branding
@@ -166,7 +167,7 @@ def _hear(
     version = f"1+{short_hash(names)}" if names else "1"
     stored = repo.get_transcript(source.id)
     if stored is not None and stored.words:
-        by_machine = stored.provider in {"groq", "faster-whisper"}
+        by_machine = stored.provider in {"faster-whisper", *listeners.BY_ID}
         if cache_only or not names or not by_machine or stored.version == version:
             return stored, True
     repo.update_project(project.id, status=ProjectStatus.TRANSCRIBING)

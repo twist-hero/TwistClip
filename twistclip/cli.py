@@ -212,6 +212,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     asr = transcribe.backends()
     line("ASR backend", asr["configured"], None)
+    line("listening AIs", ", ".join(asr["listeners"]) or "none (add one in AI setup)", None)
     line("faster-whisper", "installed" if asr["faster_whisper"] else "not installed (sidecar SRT still works)", None)
 
     from twistclip.llm.gateway import Gateway

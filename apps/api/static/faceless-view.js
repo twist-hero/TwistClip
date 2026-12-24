@@ -39,7 +39,13 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
   let ticker = null;
 
   const stageLabel = (stage, status) => ENDS[status === "running" ? "" : status] || (STAGES.find(([id]) => id === stage) || [])[1] || ENDS[stage] || "Working";
-  const canCreate = (st) => Boolean((st.spec?.topic || "").trim()) && Boolean(st.ready?.pollinations_key) && st.ready?.ffmpeg !== false && !st.busy && !jobActive(st.activeJob);
+  const canDraw = (st) => Boolean(st.ready?.pictures?.length);
+  /** Who draws and speaks, so nobody is surprised by whose account is used. */
+  function helpers(st) {
+    const [first, second] = st.ready.pictures;
+    return `${first} draws the pictures${second ? `, and ${second} takes over if it cannot` : ""}. ${st.ready.voice === "windows" ? "Windows" : "Pollinations"} speaks the voice.`;
+  }
+  const canCreate = (st) => Boolean((st.spec?.topic || "").trim()) && canDraw(st) && st.ready?.ffmpeg !== false && !st.busy && !jobActive(st.activeJob);
   const soundKey = (spec) => (spec?.soundtrack === "custom" ? `custom:${spec.soundtrack_file || ""}` : spec?.soundtrack || "");
   const lookImage = (st) => find(st.catalog?.looks, st.spec.look).preview || `/static/faceless-looks/${st.spec.look}.jpg`;
   const musicName = (st) => (st.spec.soundtrack === "custom" ? st.spec.soundtrack_name || "My music" : find(st.catalog?.soundtracks, st.spec.soundtrack).label || "No music");
@@ -195,13 +201,13 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
   }
 
   function makeButton(st) {
-    if (!st.ready?.pollinations_key) {
-      return `<a class="fv-make" href="#/settings/ai">Add a key to make it</a><p>You can choose everything now. TwistClip uses Pollinations to write, draw and speak, and that needs your own key.</p>`;
+    if (!canDraw(st)) {
+      return `<a class="fv-make" href="#/settings/ai/pictures">Add an AI that draws</a><p>You can choose everything now. The pictures need an AI with your own key. Start with Pollinations.</p>`;
     }
     const busy = st.busy || jobActive(st.activeJob);
     const topic = (st.spec.topic || "").trim();
     return `<button type="button" class="fv-make" data-action="faceless-create" ${canCreate(st) ? "" : "disabled"}>${busy ? "Making your video" : "Make the video"}</button>
-      <p>${st.ready.ffmpeg === false ? "ffmpeg is missing on this computer, so videos cannot be made yet." : busy ? "" : topic ? "This uses your Pollinations account." : "Write a topic to start."}</p>`;
+      <p>${st.ready.ffmpeg === false ? "ffmpeg is missing on this computer, so videos cannot be made yet." : busy ? "" : topic ? esc(helpers(st)) : "Write a topic to start."}</p>`;
   }
 
   function previewHtml(st) {
@@ -345,7 +351,7 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
 
   function imageTab(st) {
     const img = st.image;
-    const key = Boolean(st.ready?.pollinations_key);
+    const key = canDraw(st);
     return `<div class="fv-image">
       <div>
         <h2>Describe the picture</h2>
@@ -355,10 +361,10 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
         <div class="fv-ideas">${IMAGE_IDEAS.map((idea, i) => `<button type="button" data-action="faceless-idea" data-idea="${i}">${esc(idea.label)}</button>`).join("")}</div>
         <h3>Shape</h3>
         <div class="fv-row">${IMAGE_RATIOS.map((r) => `<button type="button" class="fv-pick" data-action="faceless-ratio" data-ratio="${r.id}" aria-pressed="${img.ratio === r.id}">${r.label}</button>`).join("")}</div>
-        <details class="fv-more"><summary>Picture model</summary><label class="sr" for="faceless-studio-model">Picture model</label>
-          <input id="faceless-studio-model" value="${esc(img.model)}" placeholder="flux" spellcheck="false"></details>
-        ${key ? `<button class="fv-make" type="button" data-action="faceless-studio-generate" ${img.busy ? "disabled" : ""}>Make the picture</button>` : `<a class="fv-make" href="#/settings/ai">Add a key to make it</a>`}
-        <p id="faceless-studio-msg" class="fv-note ${img.error ? "bad" : ""}" role="status">${img.error ? esc(img.error) : key ? `Pictures are saved on ${pc()}.` : "Pictures are drawn by Pollinations, and that needs your own key."}</p>
+        ${st.ready?.pictures?.includes("Pollinations") ? `<details class="fv-more"><summary>Pollinations model</summary><label class="sr" for="faceless-studio-model">Picture model</label>
+          <input id="faceless-studio-model" value="${esc(img.model)}" placeholder="flux" spellcheck="false"></details>` : ""}
+        ${key ? `<button class="fv-make" type="button" data-action="faceless-studio-generate" ${img.busy ? "disabled" : ""}>Make the picture</button>` : `<a class="fv-make" href="#/settings/ai/pictures">Add an AI that draws</a>`}
+        <p id="faceless-studio-msg" class="fv-note ${img.error ? "bad" : ""}" role="status">${img.error ? esc(img.error) : key ? `Pictures are saved on ${pc()}.` : "This needs an AI with your own key. Start with Pollinations."}</p>
       </div>
       <div>
         <div class="fv-shot" id="faceless-studio-preview">${imagePreviewHtml(img.current)}</div>
@@ -391,7 +397,7 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
         <div class="fv-nav">
           <button type="button" class="fv-btn" data-action="faceless-prev" ${at === 0 ? "disabled" : ""}>Back</button>
           ${at < 6 ? `<button type="button" class="fv-make" data-action="faceless-next">Next: ${STEPS[at + 1].toLowerCase()}</button>`
-            : st.ready?.pollinations_key ? `<button type="button" class="fv-make" data-action="faceless-create" ${busy ? "disabled" : ""}>${busy ? "Making your video" : "Make the video"}</button>` : ""}
+            : canDraw(st) ? `<button type="button" class="fv-make" data-action="faceless-create" ${busy ? "disabled" : ""}>${busy ? "Making your video" : "Make the video"}</button>` : ""}
         </div>
       </div>
       <section id="faceless-result" class="fv-result" ${result ? "" : "hidden"}>${result}</section>

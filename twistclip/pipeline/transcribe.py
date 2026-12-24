@@ -1,11 +1,15 @@
 """Transcript acquisition.
 
-Three backends, tried in the order the operator asked for:
+The backends, tried in this order unless the operator asks for one:
 
 ``sidecar``
     A ``.srt`` / ``.vtt`` / ``.json`` next to the media file. This is the path
     that makes the product usable with zero downloads and zero keys, and it is
     how a studio that already has transcripts avoids paying for ASR twice.
+
+listening AIs
+    Online services that send back words with their times. The person chooses
+    which ones and in what order (see ``twistclip.llm.listeners``).
 
 ``faster-whisper``
     A local CTranslate2 engine. Imported lazily; if the wheel is not installed
@@ -31,22 +35,20 @@ import threading
 import time
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import urllib.error
-import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
 from twistclip import settings
-from twistclip.domain.errors import MediaError
+from twistclip.domain.errors import MediaError, ValidationError
 from twistclip.domain.models import Segment, Transcript, Word
+from twistclip.llm import listeners
 from twistclip.media import ffmpeg as ffmpeg_bin
 
 log = logging.getLogger("twistclip")
 
-GROQ_CHUNK_S = 600
-GROQ_TIMEOUT_S = 300
+PART_S = 600
 
 # Local speech defaults tuned for first-run friends: the base model is ~3x
 # smaller/faster than small, no audio filter chain is applied before decoding,
@@ -618,9 +620,9 @@ def _transcribe_local(
     return words, segments, getattr(info, "language", language or "en")
 
 
-def groq_available() -> bool:
-    """True when a Groq key is saved, so speech can become timed words."""
-    return bool(settings.get().groq_api_key)
+def listening_available() -> bool:
+    """True when an online AI may listen, so speech can become timed words."""
+    return bool(listeners.ready())
 
 
 def _duration_ms(media_path: Path) -> int:
@@ -641,26 +643,8 @@ def _duration_ms(media_path: Path) -> int:
         return 0
 
 
-def _multipart(fields: Sequence[tuple[str, str]], filename: str, data: bytes, mime: str) -> tuple[bytes, str]:
-    boundary = f"----twistclip{uuid.uuid4().hex}"
-    body = bytearray()
-    for name, value in fields:
-        clean_name = str(name).replace('"', "").replace("\r", "").replace("\n", "")
-        clean_value = str(value).replace("\r", "").replace("\n", "")
-        body += (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{clean_name}"\r\n\r\n{clean_value}\r\n'
-        ).encode("utf-8")
-    body += (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
-        f"Content-Type: {mime}\r\n\r\n"
-    ).encode("utf-8")
-    body += data
-    body += f"\r\n--{boundary}--\r\n".encode("utf-8")
-    return bytes(body), f"multipart/form-data; boundary={boundary}"
-
-
-def _groq_words(doc: dict) -> list[Word]:
-    """Read the word timestamps Groq returns in verbose_json.
+def _timed_words(doc: dict) -> list[Word]:
+    """Read the word times of an answer in the verbose_json shape.
 
     Fall back to the segment list when a service omits words, because captions
     need word times. ``cue_to_words`` spreads a segment across its words.
@@ -703,165 +687,140 @@ def _groq_words(doc: dict) -> list[Word]:
     return words
 
 
-def _groq_request(data: bytes, language: str | None, spell_words: str = "") -> list[Word]:
-    """One audio chunk to Groq Whisper. Raises RuntimeError with a short reason."""
-    cfg = settings.get()
-    fields = [
-        ("model", cfg.stt_model),
-        ("response_format", "verbose_json"),
-        ("timestamp_granularities[]", "word"),
-        ("timestamp_granularities[]", "segment"),
-    ]
-    if language and language not in {"auto", ""}:
-        fields.append(("language", language))
-    if spell_words:
-        fields.append(("prompt", spell_words))
-    body, content_type = _multipart(fields, "audio.m4a", data, "audio/mp4")
-    try:
-        base_url = settings.validate_endpoint(cfg.groq_base_url)
-    except settings.SettingsError as exc:
-        raise RuntimeError(f"The speech endpoint is not valid: {exc}") from exc
-    request = urllib.request.Request(
-        f"{base_url}/audio/transcriptions",
-        data=body,
-        headers={
-            "authorization": f"Bearer {cfg.groq_api_key}",
-            "content-type": content_type,
-            "user-agent": "twistclip/0.1",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=GROQ_TIMEOUT_S) as resp:
-            doc = json.loads(resp.read().decode("utf-8", "replace") or "{}")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:200].replace("\n", " ")
-        if exc.code == 401:
-            raise RuntimeError("Groq rejected the key. Check it in Settings, AI setup.") from exc
-        if exc.code == 429:
-            raise RuntimeError("Groq is at its free limit for now. Try again later.") from exc
-        raise RuntimeError(f"Groq answered HTTP {exc.code}: {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise RuntimeError(f"Groq could not be reached: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("Groq returned an answer that is not JSON.") from exc
-    return _groq_words(doc if isinstance(doc, dict) else {})
-
-
-def _groq_one_chunk(
-    media_path: Path,
-    folder: Path,
-    idx: int,
-    start_s: int,
-    length_s: float,
-    total_parts: int,
-    language: str | None,
-    spell_words: str = "",
+def _hear_piece(
+    who: listeners.Helper, media_path: Path, folder: Path, start_s: float, length_s: float, language: str | None, spell_words: str
 ) -> list[Word]:
-    """Cut one audio slice and transcribe it. Raises on any failure so the caller can abort."""
-    chunk = folder / f"audio{idx}.m4a"
+    """Cut one piece of sound and let one service write its words. Raises ValidationError when it cannot."""
+    ending, _ = listeners.sound(who)
+    piece = folder / f"{who.id}-{uuid.uuid4().hex}.{ending}"
+    codec = ["-c:a", "aac"] if ending == "m4a" else ["-c:a", "libmp3lame"]
     try:
         ffmpeg_bin.ffmpeg(
-            [
-                "-y",
-                "-loglevel",
-                "error",
-                "-ss",
-                str(start_s),
-                "-t",
-                str(length_s),
-                "-i",
-                str(media_path),
-                "-vn",
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "48k",
-                str(chunk),
-            ],
+            ["-y", "-loglevel", "error", "-ss", str(start_s), "-t", str(length_s), "-i", str(media_path),
+             "-vn", "-ac", "1", "-ar", "16000", *codec, "-b:a", "48k", str(piece)],
             timeout=900,
         )
-    except MediaError as exc:
-        raise RuntimeError(f"the audio could not be cut: {exc}") from exc
-    log.info("Groq: sending part %d of %d (%.0f s of audio)", idx + 1, total_parts, length_s)
-    try:
-        part = _groq_request(chunk.read_bytes(), language, spell_words)
-    except RuntimeError as exc:
-        raise RuntimeError(f"Groq: {exc}") from exc
+        data = piece.read_bytes()
+    except (MediaError, OSError) as exc:
+        raise ValidationError(f"The sound could not be cut: {exc}", code="sound_not_cut") from exc
     finally:
         try:
-            chunk.unlink(missing_ok=True)
+            piece.unlink(missing_ok=True)
         except OSError:
             pass
-    offset = start_s * 1000
-    return [Word(text=w.text, start_ms=w.start_ms + offset, end_ms=w.end_ms + offset) for w in part]
+    offset = int(start_s * 1000)
+    return [
+        Word(text=w.text, start_ms=w.start_ms + offset, end_ms=w.end_ms + offset)
+        for w in _timed_words(listeners.ask(who, data, language, spell_words))
+    ]
 
 
-def _transcribe_groq(
+def hear_with(
+    who: listeners.Helper, media_path: Path, folder: Path, start_s: float, length_s: float, language: str | None = None, spell_words: str = ""
+) -> list[Word]:
+    """The words of one part from this service only, and a note of how it went."""
+    words: list[Word] = []
+    step = listeners.piece_s(who)
+    try:
+        at = 0.0
+        while at < length_s and (at == 0 or length_s - at >= 1):
+            words += _hear_piece(who, media_path, folder, start_s + at, min(step, length_s - at), language, spell_words)
+            at += step
+    except ValidationError as exc:
+        if exc.code != "sound_not_cut":
+            listeners.note(who.id, False, exc.message)
+        raise
+    listeners.note(who.id, True, "Works")
+    return words
+
+
+# How long a service that failed is asked last. A key or credit does not heal by itself.
+_REST_S = {"listen_busy": 60.0, "listen_key": 600.0, "listen_credit": 600.0}
+
+
+def _hear_part(media_path: Path, folder: Path, start_s: float, length_s: float, language: str | None, spell_words: str) -> tuple[list[Word], str]:
+    """The words of one part from the first service that can write them, and its id."""
+    failed: list[str] = []
+    for who in listeners.awake_first(listeners.ready()):
+        try:
+            return hear_with(who, media_path, folder, start_s, length_s, language, spell_words), who.id
+        except ValidationError as exc:
+            log.warning("Listening: %s", exc.message)
+            if exc.code == "sound_not_cut":
+                raise
+            failed.append(exc.message)
+            listeners.rest(who.id, _REST_S.get(exc.code, 60.0))
+    raise ValidationError("No AI could listen to this video. " + " ".join(failed), code="listen_failed")
+
+
+TEST_SENTENCE = "Hello, this is TwistClip. Can you hear every word I say?"
+
+
+def try_listener(who: listeners.Helper) -> str:
+    """Say one sentence to a service and give back what it heard. Without a voice on this computer, it only gets silence."""
+    from twistclip.pipeline.faceless import _sapi_speech
+
+    with tempfile.TemporaryDirectory(prefix="twistclip-listen-") as name:
+        folder = Path(name)
+        sample = folder / "sample.wav"
+        spoken = _sapi_speech(TEST_SENTENCE, sample, "", folder)
+        if not spoken:
+            try:
+                ffmpeg_bin.ffmpeg(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "2", str(sample)], timeout=60)
+            except MediaError as exc:
+                raise ValidationError(f"The sound could not be made: {exc}", code="sound_not_cut") from exc
+        words = hear_with(who, sample, folder, 0, _duration_ms(sample) / 1000 or 5, "en")
+    if spoken and not words:
+        listeners.note(who.id, False, "It heard nothing")
+        raise ValidationError(f"{who.name} answered, but heard nothing.", code="listen_error")
+    return " ".join(word.text for word in words) if spoken else ""
+
+
+def _transcribe_online(
     media_path: Path, language: str | None, on_progress: Any = None, spell_words: str = ""
-) -> tuple[list[Word], list[Segment]] | None:
-    """Cut the audio into 10-minute parts and send them to Groq in parallel. Returns None on any failure."""
+) -> tuple[list[Word], list[Segment], str] | None:
+    """Cut the sound into 10-minute parts and send them out in parallel. Returns None when a part fails everywhere.
+
+    When a service stops in the middle of a video, the next one goes on with the
+    parts that are left. Parts that are done are not sent again.
+    """
     total_ms = _duration_ms(media_path)
     if total_ms <= 0:
-        log.warning("Groq: the length of the media could not be read, so speech was skipped")
+        log.warning("Listening: the length of the media could not be read, so speech was skipped")
         return None
-    starts = list(range(0, math.ceil(total_ms / 1000), GROQ_CHUNK_S))
-    chunks: list[tuple[int, int, float]] = []
-    for idx, start_s in enumerate(starts):
-        length_s = min(GROQ_CHUNK_S, (total_ms / 1000) - start_s)
+    parts: list[tuple[int, float]] = []
+    for start_s in range(0, math.ceil(total_ms / 1000), PART_S):
+        length_s = min(PART_S, (total_ms / 1000) - start_s)
         if length_s < 1:
             break
-        chunks.append((idx, start_s, length_s))
-    if not chunks:
-        log.warning("Groq: the audio had no words in it")
+        parts.append((start_s, length_s))
+    if not parts:
+        log.warning("Listening: the audio had no words in it")
         return None
-    total_parts = len(chunks)
-    words_by_idx: dict[int, list[Word]] = {}
-    workers = min(3, len(chunks))
-    with tempfile.TemporaryDirectory(prefix="twistclip-groq-") as folder:
-        folder_path = Path(folder)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+    heard: dict[int, tuple[list[Word], str]] = {}
+    with tempfile.TemporaryDirectory(prefix="twistclip-listen-") as folder:
+        with ThreadPoolExecutor(max_workers=min(3, len(parts))) as pool:
             futures = {
-                pool.submit(
-                    _groq_one_chunk,
-                    media_path,
-                    folder_path,
-                    idx,
-                    start_s,
-                    length_s,
-                    total_parts,
-                    language,
-                    spell_words,
-                ): idx
-                for idx, start_s, length_s in chunks
+                pool.submit(_hear_part, media_path, Path(folder), start_s, length_s, language, spell_words): idx
+                for idx, (start_s, length_s) in enumerate(parts)
             }
-            completed = 0
             for future in as_completed(futures):
-                idx = futures[future]
                 try:
-                    words_by_idx[idx] = future.result()
-                except RuntimeError as exc:
-                    log.warning("Groq: %s", exc)
+                    heard[futures[future]] = future.result()
+                except ValidationError as exc:
+                    log.warning("Listening: %s", exc.message)
                     pool.shutdown(wait=False, cancel_futures=True)
                     return None
-                completed += 1
                 if on_progress is not None:
                     try:
-                        frac = completed / max(1, total_parts)
-                        on_progress(frac, f"Transcribed part {completed} of {total_parts}")
+                        on_progress(len(heard) / len(parts), f"Transcribed part {len(heard)} of {len(parts)}")
                     except Exception:  # noqa: BLE001
                         pass
-    words: list[Word] = []
-    for idx, _, _ in chunks:
-        words.extend(words_by_idx.get(idx, []))
+    words = [word for idx in range(len(parts)) for word in heard[idx][0]]
     if not words:
-        log.warning("Groq: the audio had no words in it")
+        log.warning("Listening: the audio had no words in it")
         return None
-    return words, segment_words(words)
+    return words, segment_words(words), Counter(by for _, by in heard.values()).most_common(1)[0][0]
 
 
 _NUMBER_TAIL = re.compile(r"[.,]\d|%")
@@ -922,7 +881,9 @@ def _transcript_cache_key(
         "language": language or "",
         "backend": backend or cfg.asr_backend or "auto",
         "asr_backend": cfg.asr_backend,
-        "groq": bool(cfg.groq_api_key),
+        # Its old name, so words that Groq wrote before are still found. Which AI listens
+        # does not matter: the same video is not sent again after the order changes.
+        "groq": listening_available(),
         "stt_model": cfg.stt_model,
         "asr_settings": "|".join(
             (
@@ -1053,16 +1014,16 @@ def transcribe(
         if chosen == "sidecar":
             return Transcript(language=language or "en", provider="none", model="none")
 
-    if chosen in {"auto", "groq"} and cfg.groq_api_key:
-        groq = _transcribe_groq(path, language, on_progress=on_progress, **known)
-        if groq is not None:
-            words, segments = groq
+    if chosen in {"auto", "groq"} and listening_available():
+        online = _transcribe_online(path, language, on_progress=on_progress, **known)
+        if online is not None:
+            words, segments, by = online
             words = join_numbers(words)
-            log.info("Groq wrote %d words", len(words))
+            log.info("%s wrote %d words", listeners.BY_ID[by].name, len(words))
             _transcript = Transcript(
                 language=language or "en",
-                provider="groq",
-                model=cfg.stt_model,
+                provider=by,
+                model=cfg.stt_model if by == "groq" else listeners.BY_ID[by].model,
                 version="1",
                 words=words,
                 segments=segments,
@@ -1126,8 +1087,7 @@ def backends() -> dict[str, object]:
     cfg = settings.get()
     return {
         "configured": cfg.asr_backend,
-        "groq": bool(cfg.groq_api_key),
-        "groq_model": cfg.stt_model,
+        "listeners": [who.name for who in listeners.ready()],
         "faster_whisper": faster_whisper_available(),
         "sidecar_suffixes": list(SIDECAR_SUFFIXES),
     }

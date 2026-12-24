@@ -29,12 +29,20 @@ remove a phone at any time.
 
 Something is sent only when you use the feature that needs it:
 
-- **Groq**: the sound of a video, to write captions, when you add a Groq key.
+- **Your AIs that listen** (Pollinations, Groq, Cloudflare, Deepgram, OpenRouter or Cohere): the sound of a
+  video, to write the captions. It goes only to services you added a key for and let listen. Groq may
+  listen as soon as it has a key. The others wait until you turn them on, also when their key is already
+  saved for writing or drawing. When one fails, the parts of the sound that are left go to the next one.
+  With speech installed on this computer and no such service turned on, the sound is not sent anywhere.
 - **Your AI models** (OpenRouter, Claude, Google Gemini, Groq, Mistral, Cohere, NVIDIA or Kenari): text
   from a video, to choose moments and write titles, and the topic of a faceless video, to write its
   story. It goes only to services you added a key for and that are on your list. When one fails, the
   same text goes to the next one on the list.
-- **Pollinations**: your topic and text, to make pictures and voices, when you add a Pollinations key.
+- **Your picture AIs** (Pollinations, Cloudflare, Hugging Face, OpenRouter, Google Gemini, OpenAI or
+  NVIDIA): the description of each picture of a faceless video, to draw it. It goes only to services you
+  added a key for and let draw. When one fails, the same description goes to the next one.
+- **Pollinations**: also your topic and text, to write the story and speak the voice, when you add a
+  Pollinations key.
 - **TikTok or YouTube**: the video you choose to send, and the text you wrote where the service
   accepts it.
 - **GitHub and software download sites**: a request to look for updates or to get parts TwistClip needs.

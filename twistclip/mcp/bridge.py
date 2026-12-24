@@ -195,7 +195,7 @@ TOOLS: list[dict[str, Any]] = [
             "Make a faceless video with a voice, pictures, captions and music. Write the story yourself in scenes, "
             "with about 2.7 spoken words for every second. Without scenes, TWISTCLIP writes the story. "
             "It is saved in TWISTCLIP and never posted anywhere. Follow it with get_faceless_video. "
-            "It uses the person's Pollinations credit, so make one at a time unless they ask for more."
+            "The pictures are drawn with the person's own AI accounts, which can cost money, so make one at a time unless they ask for more."
         ),
         "inputSchema": {
             "type": "object",

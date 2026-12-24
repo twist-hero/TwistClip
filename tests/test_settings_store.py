@@ -94,7 +94,7 @@ def test_a_key_from_another_account_reads_as_not_set(data_dir, monkeypatch, capl
     view = settings.public_values()
     assert view["groq_key"]["set"] is False
     assert view["groq_key"]["mask"] == ""
-    assert settings.keys_ready() == {"speech": False, "model": False}
+    assert settings.keys_ready() == {"speech": False, "model": False, "pictures": False}
     # The file is left alone, and the failure is reported in the log.
     assert path.read_text(encoding="utf-8").count("dpapi:v1:") == 2
     assert any("decrypt" in record.message.lower() for record in caplog.records)

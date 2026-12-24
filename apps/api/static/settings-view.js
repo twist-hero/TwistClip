@@ -26,7 +26,7 @@ export function createSettings({ view, api, API, esc, ic, mb, ago, toast, copyTe
     const speech = diag.asr || {};
     return [
       [has(diag.ffmpeg) && has(diag.ffprobe_path) && diag.libx264, "Cutting and exporting videos", "Ready", "ffmpeg is missing. Close TwistClip and start it again, and it will be downloaded."],
-      [speech.groq || speech.faster_whisper, "Hearing what is said", speech.groq ? "Ready, with your Groq key" : "Ready, on this computer", "Not set up yet. Add a free key in AI setup."],
+      [speech.listeners?.length || speech.faster_whisper, "Hearing what is said", speech.listeners?.length ? `Ready, with ${speech.listeners.join(", then ")}` : "Ready, on this computer", "Not set up yet. Add a free key in AI setup."],
       [diag.ass, "Putting captions on videos", "Ready", "This copy of ffmpeg cannot draw captions."],
       [diag.loudnorm, "Evening out the sound", "Ready", "Not available. The sound stays as it was recorded."],
       [has(diag.ytdlp), "Downloading from links", "Ready", "Not available. You can still upload files."],
@@ -269,7 +269,7 @@ export function createSettings({ view, api, API, esc, ic, mb, ago, toast, copyTe
     const low = Number(d.free_gb || 0) < 5;
     const rows = [
       { ok: e.ffmpeg && e.ffprobe, name: "Video tools", say: e.ffmpeg && e.ffprobe ? "Ready" : "Missing. Close TwistClip and start it again to download them." },
-      { ok: speech.groq || speech.faster_whisper, name: "Speech to text", say: speech.groq ? "Ready, with your Groq key" : speech.faster_whisper ? "Ready, on this computer" : "Not set up. Add a free key in AI setup." },
+      { ok: Boolean(speech.listeners?.length || speech.faster_whisper), name: "Speech to text", say: speech.listeners?.length ? `Ready, with ${speech.listeners.join(", then ")}` : speech.faster_whisper ? "Ready, on this computer" : "Not set up. Add a free key in AI setup." },
       { ok: Boolean(e.live_stream), name: "Links and live streams", say: e.live_stream ? "Ready" : "The downloader was not found. You can still upload files." },
       { ok: !low, name: "Space on this disk", say: `${gb(d.free_gb)} free of ${gb(d.total_gb)}${low ? ". Make room before you export." : ""}` },
     ];
