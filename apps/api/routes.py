@@ -1886,11 +1886,11 @@ def run_check(request: Request, body: dict[str, Any]) -> dict[str, Any]:
     if step == 'tools':
         from twistclip.media import ffmpeg
         if not cfg.ffmpeg or not cfg.ffprobe:
-            return {'ok': False, 'detail': 'ffmpeg or ffprobe is missing, so no clip can be cut.', 'fix': 'Close TwistClip and open Start-TwistClip.bat again. It downloads the missing tools.'}
+            return {'ok': False, 'detail': 'ffmpeg or ffprobe is missing, so no clip can be cut.', 'fix': 'Close TwistClip and open TwistClip again. It downloads the missing tools.'}
         ytdlp = ingest.ytdlp_available()
         detail = 'Ready to cut and export.'
         if not ytdlp:
-            return {'ok': True, 'warn': True, 'detail': detail + ' The link downloader (yt-dlp) is missing, so you can only upload files.', 'fix': 'Close TwistClip and open Start-TwistClip.bat again.'}
+            return {'ok': True, 'warn': True, 'detail': detail + ' The link downloader (yt-dlp) is missing, so you can only upload files.', 'fix': 'Close TwistClip and open TwistClip again.'}
         return {'ok': True, 'detail': detail + ' Links work too.'}
     if step == 'speech':
         from twistclip.llm import listeners

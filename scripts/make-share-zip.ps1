@@ -244,7 +244,7 @@ function Test-Included([string]$rel) {
   if ($norm -match '(^|/)(\.git|\.venv|venv|node_modules|data|dist|build|__pycache__|\.pytest_cache|\.ruff_cache|\.freebuff|research|twistclip\.egg-info)(/|$)') {
     return $false
   }
-  if ($norm -match '^(docs|reports|desktop)/') { return $false }
+  if ($norm -match '^(docs|reports|desktop|setup)/') { return $false }
   if (-not $IncludeTests -and $norm -match '^tests/') { return $false }
   # Root-level scratch files and developer one-offs.
   if ($norm -match '^_[^/]+$') { return $false }

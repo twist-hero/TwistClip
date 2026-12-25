@@ -1133,6 +1133,18 @@ function Find-SystemPython {
   return $null
 }
 
+# TwistClip-Setup.exe installs a copy that has its own Python and ffmpeg in the
+# runtime folder, and leaves this marker file next to it.
+function Test-Installed {
+  return (Test-Path -LiteralPath (Join-Path $Root '.twistclip-installed') -PathType Leaf)
+}
+
+function Get-BuiltInPython {
+  $exe = Join-Path $Root 'runtime\python\python.exe'
+  if (Test-PythonOk $exe) { return $exe }
+  return $null
+}
+
 function Install-Python {
   $arch = $env:PROCESSOR_ARCHITECTURE
   if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
@@ -1217,6 +1229,7 @@ function Find-FfmpegDir {
     $d = Split-Path -Parent $env:TWISTCLIP_FFMPEG
     if ($d) { $dirs.Add($d) }
   }
+  $dirs.Add((Join-Path $Root 'runtime\ffmpeg\bin'))
   $cmd = Get-Command 'ffmpeg.exe' -ErrorAction SilentlyContinue
   if ($cmd -and $cmd.Source) { $dirs.Add((Split-Path -Parent $cmd.Source)) }
 
@@ -1678,7 +1691,9 @@ function Update-TwistClipViaZip {
 
     # Copy the rest (top-level files, scripts, tools, ...) over the current install.
     # Skip developer files that are not part of the shared app.
-    $skipNames = @('tests', 'docs', 'desktop', 'reports', 'research', '.github', '.git')
+    $skipNames = @('tests', 'docs', 'desktop', 'setup', 'reports', 'research', '.github', '.git')
+    # An installed copy is opened with TwistClip.exe and does not need these.
+    if (Test-Installed) { $skipNames += @('Start-TwistClip.bat', 'Make-Share-Zip.bat', 'HOW-TO-INSTALL-TWISTCLIP.txt', '.gitignore') }
     foreach ($item in (Get-ChildItem -LiteralPath $srcRoot -Force)) {
       if ($item.Name -eq 'apps' -or $item.Name -eq 'twistclip') { continue }
       if ($skipNames -contains $item.Name) { continue }
@@ -1688,6 +1703,10 @@ function Update-TwistClipViaZip {
         if ($item.Name -eq 'rea-dashboard.evidence.json') { continue }
       }
       $target = Join-Path $Root $item.Name
+      if ((Test-Installed) -and -not (Test-Path -LiteralPath $target)) {
+        # Uninstalling removes only what is on this list.
+        Add-Content -LiteralPath (Join-Path $Root '.twistclip-installed') -Value "item=$($item.Name)" -Encoding ASCII
+      }
       if ($item.PSIsContainer) {
         Copy-TreeOverlay $item.FullName $target
       } else {
@@ -1802,7 +1821,7 @@ function Show-UpdateNotice {
       Write-UiBoxTop 'Yellow'
       Write-UiBoxTitle 'UPDATE AVAILABLE' 'Yellow'
       Write-UiBoxBottom 'Yellow'
-      Warn "A newer version of TwistClip is available. Close the running TWISTCLIP window, then double-click Start-TwistClip.bat again to upgrade."
+      Warn "A newer version of TwistClip is available. Close the running TwistClip window, then open TwistClip again to upgrade."
     }
   } catch {}
 }
@@ -1858,7 +1877,7 @@ function Invoke-Main {
 
   # ---- 2. check for updates (prompt before installing) -------------------- #
   if (-not $SkipUpdate) {
-    [void](Update-TwistClip -Prompt)
+    [void](Update-TwistClip -Prompt:(-not (Test-Installed)))
   }
 
   # ---- 3. Python: reuse .venv, else find or install Python --------------- #
@@ -1866,12 +1885,22 @@ function Invoke-Main {
   $venvPy = Join-Path $venvDir 'Scripts\python.exe'
   $pyLabel = ''
   Show-Busy 'Checking Python'
+  $builtIn = Get-BuiltInPython
+  if ($builtIn) {
+    $venvPy = $builtIn
+    $venvDir = Split-Path -Parent $builtIn
+    # Keep this Python apart from any other one on the PC.
+    $env:PYTHONNOUSERSITE = '1'
+    Remove-Item Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
+  }
 
   if (Test-PythonOk $venvPy) {
     $pyVer = Get-PythonVersion $venvPy
     if (-not $pyVer) { $pyVer = 'ready' }
-    $pyLabel = "$pyVer (.venv)"
-    Ok "Python $pyVer (.venv)"
+    $pyWhere = '.venv'
+    if ($builtIn) { $pyWhere = 'built in' }
+    $pyLabel = "$pyVer ($pyWhere)"
+    Ok "Python $pyVer ($pyWhere)"
   } else {
     $basePy = Find-SystemPython
     if (-not $basePy) {
@@ -1991,6 +2020,9 @@ function Invoke-Main {
       Say "    To try again, delete: $clipsaiFailed" 'DarkGray'
     }
     $clipsaiLabel = 'not installed - heuristic scorer'
+  } elseif (-not $clipsaiOk -and $builtIn) {
+    # Not part of the installed copy: it would download for minutes on the first start.
+    $clipsaiLabel = 'not installed - heuristic scorer'
   } elseif (-not $clipsaiOk) {
     Clear-Busy
     Write-Host ''
@@ -2108,7 +2140,12 @@ function Invoke-Main {
 
   $serverArgs = @('-X', 'utf8', '-m', 'twistclip.cli', 'serve', '--port', "$chosen", '--log-level', 'warning')
   if (-not $NoBrowser) { $serverArgs += '--open-browser' }
-  & $venvPy @serverArgs
+  if ($env:TWISTCLIP_WINDOW -eq '1') {
+    # TwistClip.exe reads these lines to know when the app is up and where.
+    & $venvPy @serverArgs | Out-Host
+  } else {
+    & $venvPy @serverArgs
+  }
   $code = $LASTEXITCODE
   # 0 = normal stop, 130 / 0xC000013A = stopped with Ctrl+C or the window was closed
   $stoppedByUser = @(0, 130, -1073741510, 3221225786)

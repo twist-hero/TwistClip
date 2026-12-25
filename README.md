@@ -36,6 +36,24 @@ python -m twistclip.cli serve
 New users get a short tour over the real pages. The **?** button in the left bar opens the setup guide and
 can start the tour again.
 
+### Make the setup file (TwistClip-Setup.exe)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup\build.ps1
+```
+
+This makes `dist\TwistClip-Setup.exe`, one file with TwistClip, Python and ffmpeg inside. People open it, press
+**Install** and get a TwistClip icon. It installs for one Windows account in `%LOCALAPPDATA%\Programs\TwistClip`,
+needs no administrator password, and can be removed under **Installed apps** in Windows. Projects and keys stay in
+`%LOCALAPPDATA%\TWISTCLIP`.
+
+- Build it from the commit that is on `main`. An installed copy compares itself with `main` each time it starts and
+  updates **without asking**. So a new setup file is only needed when Python, ffmpeg or the small window changes.
+- The icon opens `TwistClip.exe`, a small window that runs `scripts\start.ps1` and stops everything when it closes.
+- The optional ClipsAI finder is not included. The built-in one is used.
+- The file is not signed, so Windows can show a blue warning: **More info**, then **Run anyway**.
+- `-KeepParts` uses the Python and ffmpeg of the last build again and is much faster.
+
 ### Share it with a friend (Windows one-click)
 
 Double-click **`Make-Share-Zip.bat`**. It builds a clean zip in `dist\` (for example

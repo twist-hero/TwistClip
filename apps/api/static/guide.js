@@ -191,7 +191,7 @@ export function createGuide({ state, api, esc, ic, toast, drawer, closeModal }) 
         ${ask("A video stopped halfway", "Open the project and press Try again. The Health page says what went wrong.")}
         ${ask("How do I make a faceless video?", "Open AI setup and add an AI that draws pictures, such as Pollinations. Then open Faceless videos in the left bar and answer the questions.")}
         ${ask("How do I post to TikTok or YouTube?", "Open Social profiles from the Asset library and connect YouTube or TikTok. The page shows each step. Every finished video then has a Post button.")}
-        ${ask("How do I get updates?", "Close the TwistClip window and open Start-TwistClip.bat again. It looks for a new version. Your projects and keys are kept.")}
+        ${ask("How do I get updates?", "Close the TwistClip window and open TwistClip again. It looks for a new version. Your projects and keys are kept.")}
         ${ask("Where are my videos?", "In the Asset library. Open Settings, then Your PC, to see the folder on this computer.")}
       </div>
       <nav class="gd-links"><a href="#/health" data-action="close-drawer">Health check</a><a href="#/settings" data-action="close-drawer">Settings</a><a href="#/agents" data-action="close-drawer">Connect AI agents</a></nav>

@@ -1,0 +1,7 @@
+TwistClip uses FFmpeg to cut and export videos. FFmpeg is a separate program,
+made by the FFmpeg developers, under the GNU General Public License, version 3
+(see GPL-3.0.txt next to this file). TwistClip does not change it.
+
+This copy is the "essentials" build from https://www.gyan.dev/ffmpeg/builds/
+Its source code: https://github.com/FFmpeg/FFmpeg and, for the parts inside it,
+the links at https://www.gyan.dev/ffmpeg/builds/#libraries
