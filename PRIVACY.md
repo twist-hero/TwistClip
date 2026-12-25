@@ -80,7 +80,7 @@ TwistClip also asks TikTok for your username and the posting choices your accoun
 see a video, to show them on the posting screen. They are not saved. TwistClip does not read your
 videos, messages or followers.
 
-If you press **Connect TikTok** without using your own TikTok app, the sign-in passes through
+If you connect TikTok without using your own TikTok app, the sign-in passes through
 twistclip.site, because TikTok requires a secret code that cannot be inside a public program. The site
 passes the sign-in code or token to TikTok and hands the answer back to your computer. It does this when
 you connect, when the sign-in is renewed and when you disconnect. It does not store or log your codes,

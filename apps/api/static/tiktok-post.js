@@ -49,8 +49,9 @@ export function createTikTokPost({ api, esc }) {
         ${tick("tt-ai", "Made with AI", "TikTok labels it as AI-generated.")}
         ${tick("tt-promo", "Promotes a brand, product or service", "Turn this on if the video promotes yourself or a business.")}
         <div id="tt-brands" class="tt-brands" hidden>
-          ${tick("tt-own", "Your brand", "You promote yourself or your own business. TikTok labels it Promotional content.")}
-          ${tick("tt-paid", "Branded content", "You are paid to promote another business. TikTok labels it Paid partnership.")}</div></fieldset>
+          ${tick("tt-own", "Your brand", "You are promoting yourself or your own business.")}
+          ${tick("tt-paid", "Branded content", "You are promoting another brand or a third party.")}
+          <div class="hint" id="tt-label" role="status"></div></div></fieldset>
       <div class="hint">The text below becomes the caption. After you press Post, it can take a few minutes to show on your profile.</div>
       <div class="hint tt-agree" id="tt-agree"></div>`;
   }
@@ -90,7 +91,7 @@ export function createTikTokPost({ api, esc }) {
     const long = at("tt-video")?.duration;
     if (may.max_seconds && long > may.max_seconds + 0.5) return `This video is too long. TikTok lets this account post up to ${may.max_seconds} seconds.`;
     if ((at("pub-text")?.value || "").trim().length > CAPTION) return "The text is too long. TikTok allows 2,200 characters.";
-    if (on("tt-promo") && !on("tt-own") && !on("tt-paid")) return "Say whether the video promotes your brand, another business, or both.";
+    if (on("tt-promo") && !on("tt-own") && !on("tt-paid")) return "You need to indicate if your content promotes yourself, a third party, or both.";
     if (!at("tt-privacy")?.value) return "Choose who can see this video.";
     return "";
   }
@@ -100,16 +101,18 @@ export function createTikTokPost({ api, esc }) {
     const promo = on("tt-promo"), paid = promo && on("tt-paid");
     const brands = at("tt-brands"), privacy = at("tt-privacy"), agree = at("tt-agree");
     if (brands) brands.hidden = !promo;
+    const label = at("tt-label");
+    if (label) label.textContent = paid ? "Your video will be labeled as 'Paid partnership'." : on("tt-own") ? "Your video will be labeled as 'Promotional content'." : "";
     const alone = privacy?.querySelector("option[value=SELF_ONLY]");
     if (alone) {
       alone.disabled = paid; // TikTok does not allow branded content nobody can see
-      alone.textContent = paid ? "Only me (not possible with branded content)" : "Only me";
+      alone.textContent = paid ? "Only me. Branded content visibility cannot be set to private." : "Only me";
       if (paid && privacy.value === "SELF_ONLY") privacy.value = "";
     }
     if (agree) agree.innerHTML = `By posting, you agree to TikTok's ${paid ? `${BRANDED} and ` : ""}${MUSIC}.`;
     const why = problem();
     const button = document.querySelector("[data-action=do-publish]");
-    if (button) button.disabled = Boolean(why);
+    if (button) { button.disabled = Boolean(why); button.title = why; }
     const say = at("pub-why");
     if (say) say.textContent = why;
   }

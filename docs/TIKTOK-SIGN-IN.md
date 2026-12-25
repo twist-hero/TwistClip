@@ -1,6 +1,6 @@
-# One-press "Connect TikTok"
+# One-press "Continue with TikTok"
 
-People press **Connect TikTok**, sign in, and are done. They do not make a TikTok app of their own.
+People press **Continue with TikTok**, sign in, and are done. They do not make a TikTok app of their own.
 
 TikTok wants the app's Client secret with every sign-in. TwistClip is public, so the secret cannot be in
 it. The website keeps the secret and adds it:

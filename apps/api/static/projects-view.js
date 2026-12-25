@@ -456,7 +456,7 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
       says: "Send clips to your TikTok inbox, or straight to your profile.",
       sees: "TwistClip sees your TikTok name and sends only the videos you choose. It does not read your other videos or messages.",
       rules: [["TikTok terms", "https://www.tiktok.com/legal/terms-of-service"]],
-      testing: "This is still being tested, so TikTok only lets in accounts that TwistClip has added. If TikTok refuses yours, use your own TikTok app.",
+      testing: "TikTok has not approved TwistClip yet, so it may only let in accounts that TwistClip has added. If TikTok says something about a sandbox, yours is not added: use your own TikTok app.",
       steps: [
         ["Make a TikTok app", "Sign in and create an app. Switch it to <b>Sandbox</b> and create a sandbox. No review is needed.",
           away("https://developers.tiktok.com/apps/", "Open TikTok for Developers")],
@@ -471,8 +471,12 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
   let onePress = {};
   const opened = new Set(); // the platforms whose setup steps are open
 
+  // TikTok asks for exactly these words, next to its logo.
+  const TIKTOK_LABEL = "Continue with TikTok";
+  const connectWords = (d) => d.name === "TikTok" ? TIKTOK_LABEL : `Connect ${d.name}`;
+
   const connectButton = (p, words, { quick, profile, main } = {}) =>
-    `<button type="button" class="${main ? "fv-make" : "so-quiet"}" data-action="direct-connect" data-platform="${p}"${quick ? ` data-one-press="1"` : ""}${profile ? ` data-profile="1"` : ""}>${main ? ic("plug", 16) : ""}${words}</button>`;
+    `<button type="button" class="${main ? "fv-make" : "so-quiet"}" data-action="direct-connect" data-platform="${p}"${quick ? ` data-one-press="1"` : ""}${profile ? ` data-profile="1"` : ""}>${main ? (words === TIKTOK_LABEL ? mark("tiktok", 17) : ic("plug", 16)) : ""}${words}</button>`;
 
   /** What TwistClip gets from the account, shown before and after connecting. Google asks for this inside the app. */
   const privacyNote = (d) => `<p class="so-says so-note">${d.sees} ${[["TwistClip privacy policy", "https://twistclip.site/privacy"], ...d.rules]
@@ -509,8 +513,8 @@ export function createProjects({ state, view, api, API, esc, mmss, ago, mb, ic, 
     const name = now.connected ? now.name || d.name : d.name;
     const main = !now.connected;
     const connect = quick
-      ? (offer ? connectButton(p, main ? `Connect ${d.name}` : "Connect again", { quick, profile: now.profile, main }) : "")
-      : now.configured ? connectButton(p, main ? `Connect ${d.name}` : "Connect again", { profile: now.profile, main }) : "";
+      ? (offer ? connectButton(p, main ? connectWords(d) : "Connect again", { quick, profile: now.profile, main }) : "")
+      : now.configured ? connectButton(p, main ? connectWords(d) : "Connect again", { profile: now.profile, main }) : "";
     const own = quick && now.configured ? connectButton(p, "Connect with my own app") : "";
     const words = now.configured ? "Change the codes" : quick ? `Use your own ${d.name} app` : `Set up ${d.name}`;
     const open = opened.has(p);
