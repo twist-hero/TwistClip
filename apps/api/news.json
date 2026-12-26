@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.6",
+    "date": "2026-12-26",
+    "title": "Quit from the page",
+    "points": [
+      "A Quit button in TwistClip, at the bottom left.",
+      "After you quit, the page says that TwistClip is closed. It comes back by itself when you open TwistClip again.",
+      "On Windows, Uninstall TwistClip is in the Start menu."
+    ]
+  },
+  {
     "version": "1.5",
     "date": "2026-12-26",
     "title": "More ideas for faceless videos",

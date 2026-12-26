@@ -147,6 +147,14 @@ found = run(PYTHON, "-X", "utf8", code / "scripts" / "start_mac.py", "--home", h
 assert f"already running at http://localhost:{PORT}/" in found, found
 print("ok   a second start finds the first one")
 
+# ---- quitting from the page --------------------------------------------------------- #
+
+ask = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/v1/quit", method="POST", headers={"x-twistclip": "1"})
+urllib.request.urlopen(ask, timeout=5).close()
+wait("Quit on the page closes the window and stops everything", lambda: not running() and not page() and not window(), 15)
+start()
+wait("it opens again", lambda: b"caption_styles" in page() and "TWISTCLIP_READY" in log.read_text())
+
 # ---- the person quits ---------------------------------------------------------- #
 
 pid = window()

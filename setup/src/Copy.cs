@@ -72,11 +72,13 @@ namespace TwistClip
                 }
                 Wipe(fresh);
 
-                string desktop = Path.Combine(o.Desktop, "TwistClip.lnk"), menu = Path.Combine(o.Menu, "TwistClip.lnk");
+                string desktop = Path.Combine(o.Desktop, "TwistClip.lnk"), menu = Path.Combine(o.Menu, "TwistClip.lnk"), away = Path.Combine(o.Menu, "Uninstall TwistClip.lnk");
                 Link(menu, dir);
+                Link(away, dir, Uninstaller, "Take TwistClip off this computer");
                 if (o.DesktopIcon) Link(desktop, dir);
                 List<string> note = new List<string>();
                 note.Add("menu=" + menu);
+                note.Add("menu=" + away);
                 note.Add("desktop=" + desktop);
                 note.Add("register=" + (o.Register ? "1" : "0"));
                 foreach (string name in names) note.Add("item=" + name);
@@ -176,7 +178,7 @@ namespace TwistClip
             try { Directory.Delete(dir); } catch { } // stays when the person keeps files of their own in it
         }
 
-        public const string Program = "TwistClip.exe";
+        public const string Program = "TwistClip.exe", Uninstaller = "Uninstall.exe";
 
         /// <summary>The same for every program that belongs to one folder, so they can find each other.</summary>
         public static string Tag(string dir)
@@ -274,13 +276,15 @@ namespace TwistClip
             return mb >= 1000 ? (mb / 1024).ToString("0.0") + " GB" : Math.Max(1, Math.Round(mb)).ToString("0") + " MB";
         }
 
-        static void Link(string file, string dir)
+        static void Link(string file, string dir) { Link(file, dir, Program, "Turn long videos into short clips"); }
+
+        static void Link(string file, string dir, string program, string about)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             IShellLinkW link = (IShellLinkW)new ShellLink();
-            link.SetPath(Path.Combine(dir, Program));
+            link.SetPath(Path.Combine(dir, program));
             link.SetWorkingDirectory(dir);
-            link.SetDescription("Turn long videos into short clips");
+            link.SetDescription(about);
             ((IPersistFile)link).Save(file, true);
         }
 
@@ -290,7 +294,9 @@ namespace TwistClip
             ((IPersistFile)link).Load(file, 0);
             StringBuilder path = new StringBuilder(1024);
             link.GetPath(path, path.Capacity, IntPtr.Zero, 4);
-            return string.Equals(path.ToString(), Path.Combine(dir, Program), StringComparison.OrdinalIgnoreCase);
+            foreach (string program in new string[] { Program, Uninstaller })
+                if (string.Equals(path.ToString(), Path.Combine(dir, program), StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         [ComImport, Guid("00021401-0000-0000-C000-000000000046")]

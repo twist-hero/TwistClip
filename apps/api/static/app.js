@@ -27,6 +27,7 @@ import { sendVideo } from "/static/send-video.js";
 
 import { createGuide } from "/static/guide.js";
 import { createNews } from "/static/news.js";
+import { createClosed, onThisComputer } from "/static/closed.js";
 
 import { createBrand } from "/static/brand-view.js";
 
@@ -388,6 +389,7 @@ const PATHS = {
   headset: '<path d="M4 13a8 8 0 0 1 16 0"/><path d="M4 13v4a2 2 0 0 0 2 2h1v-6H6z"/><path d="M20 13v4a2 2 0 0 1-2 2h-1v-6h2z"/>',
 
   pulse: '<path d="M3 12h4l2.5-6 4.5 12 2.5-6H21"/>',
+  power: '<path d="M12 3.500v8.500"/><path d="M7 6.300a8 8 0 1 0 10 0"/>',
 
 };
 
@@ -666,7 +668,8 @@ function openTools(anchor) {
     <a href="#/agents">${ic("plug", 16)}Connect AI agents</a>
     <a href="#/phone">${ic("phone", 16)}Use on your phone</a>
 
-    <button type="button" data-action="settings">${ic("list", 16)}Set up and help</button>`;
+    <button type="button" data-action="settings">${ic("list", 16)}Set up and help</button>
+    ${onThisComputer() ? `<button type="button" data-action="quit">${ic("power", 16)}Quit TwistClip</button>` : ""}`;
 
   document.body.appendChild(node);
 
@@ -685,6 +688,8 @@ function openTools(anchor) {
 
 
 const tiktokPost = createTikTokPost({ api, esc });
+
+const closed = createClosed({ api, confirmAction, toast });
 
 const projects = createProjects({
 
@@ -3395,6 +3400,8 @@ document.addEventListener("click", async (event) => {
 
       case "settings": guide.help(); return;
 
+      case "quit": closed.quit(); return;
+
       case "open-docs": {
 
         try {
@@ -4241,4 +4248,4 @@ document.addEventListener("mouseout", (event) => {
 
 
 boot();
-
+closed.watch();

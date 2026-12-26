@@ -123,6 +123,8 @@ function Build-Program([string]$Out, [string[]]$Sources, [string[]]$More = @()) 
 }
 
 Build-Program (Join-Path $app 'TwistClip.exe') @('Shell.cs', 'Copy.cs', 'Launcher.cs')
+# The same program. Its name tells it to remove TwistClip.
+Copy-Item -LiteralPath (Join-Path $app 'TwistClip.exe') -Destination (Join-Path $app 'Uninstall.exe')
 
 # ---- 4. one file ------------------------------------------------------------- #
 Write-Host 'Packing'

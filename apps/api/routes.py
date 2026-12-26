@@ -28,7 +28,7 @@ from typing import Any, AsyncIterator
 from fastapi import (APIRouter, File, Request, UploadFile)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse)
-from apps.api import away, news, phone, pieces
+from apps.api import away, leave, news, phone, pieces
 from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, CaptionDraft, ClipPatch, ClipPostPut, ClipPostWrite, LookRequest, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
 from twistclip import account, logs, settings
 from twistclip.domain.entitlements import for_plan
@@ -1290,6 +1290,23 @@ def reorder_clips(request: Request, project_id: str, body: dict[str, Any]) -> di
     ordered = [by_id[cid].model_copy(update={'idx': n}) for n, cid in enumerate(ids)]
     repo.replace_clips(project.id, ordered)
     return {'items': [_clip_view(c) for c in repo.list_clips(project.id)]}
+
+@router.get('/running')
+def running() -> dict[str, Any]:
+    '''Lets the page notice that TwistClip was closed. The number changes with every start.'''
+
+    return {'run': int(logs.STARTED * 1000)}
+
+@router.post('/quit', status_code=202)
+def quit_app(request: Request) -> dict[str, Any]:
+    '''Close TwistClip: what it is still making stops, projects stay saved.'''
+
+    if not _is_local_client(request):
+        raise ValidationError('TwistClip can only be closed on the computer it runs on.', code='local_only')
+    if getattr(request.app.state, 'desktop_token', ''):
+        raise ValidationError('Close the TwistClip window to quit.', code='use_window')
+    leave.leave()
+    return {'quitting': True}
 
 @router.get('/health')
 def health(request: Request) -> dict[str, Any]:

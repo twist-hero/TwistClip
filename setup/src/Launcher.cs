@@ -1,4 +1,5 @@
 // TwistClip.exe: starts TwistClip, stays open while it runs, and removes it when asked.
+// Uninstall.exe is the same program: under that name it goes straight to removing.
 // The real work is in scripts\start.ps1, so new versions reach it without a new setup file.
 using System;
 using System.Collections.Generic;
@@ -38,6 +39,7 @@ namespace TwistClip
                 else if (Regex.IsMatch(args[i], "^(-Port|-NoBrowser|-SkipUpdate|[0-9]{2,5})$")) pass.Append(' ').Append(args[i]);
             }
             extra = pass.ToString();
+            if (remove == null && Path.GetFileName(Remover.Me).Equals(Copy.Uninstaller, StringComparison.OrdinalIgnoreCase)) remove = "";
             if (remove != null) return Remover.Main(remove, home, quiet);
 
             string tag = Copy.Tag(home);
@@ -217,13 +219,20 @@ namespace TwistClip
     /// <summary>Uninstalling. It runs from a copy in the temp folder, because a program cannot delete itself.</summary>
     static class Remover
     {
+        public static string Me { get { return Process.GetCurrentProcess().MainModule.FileName; } }
+
         public static int Main(string dir, string home, bool quiet)
         {
             if (dir.Length == 0)
             {
+                if (!File.Exists(Path.Combine(home, Copy.Marker)))
+                {
+                    if (!quiet) MessageBox.Show("TwistClip is not installed in this folder:\n" + home, "TwistClip");
+                    return 1;
+                }
                 string copy = Path.Combine(Path.GetTempPath(), "TwistClip-uninstall.exe");
-                try { File.Copy(Path.Combine(home, Copy.Program), copy, true); }
-                catch { copy = Path.Combine(Path.GetTempPath(), "TwistClip-uninstall-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".exe"); File.Copy(Path.Combine(home, Copy.Program), copy, true); }
+                try { File.Copy(Me, copy, true); }
+                catch { copy = Path.Combine(Path.GetTempPath(), "TwistClip-uninstall-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".exe"); File.Copy(Me, copy, true); }
                 Process p = Process.Start(new ProcessStartInfo(copy, "/remove \"" + home + "\"" + (quiet ? " /quiet" : "")) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
                 return 0;
             }

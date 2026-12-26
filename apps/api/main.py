@@ -195,6 +195,8 @@ TAG_NAMES = {
     "capabilities": ("System", "What this build can do."),
     "entitlements": ("System", "Plan limits."),
     "system": ("System", "Engine facts."),
+    "running": ("System", "Whether TwistClip is open."),
+    "quit": ("System", "Close TwistClip."),
     "docs": ("System", "Open the API reference."),
 }
 
@@ -521,7 +523,7 @@ async def guard(request: Request, call_next):
 
     started = time.perf_counter()
     response = await call_next(request)
-    if not request.url.path.startswith("/static"):
+    if not request.url.path.startswith("/static") and request.url.path != "/api/v1/running":
         # The live log page shows these lines. They are the backbone of it: a
         # failing request is visible there even when the UI only sees a toast.
         logs.get_logger().info(

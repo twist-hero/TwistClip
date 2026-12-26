@@ -1186,3 +1186,16 @@ span.fv-play{background:none}
 }
 @media (prefers-reduced-motion:reduce){.ac-twist *{animation:none!important}}
 .ac-who{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+
+/* ---------- quit, and TwistClip is closed ---------- */
+.rail .rail-quit{width:34px;height:34px;border-radius:50%;border:0;color:#9C9DA1}
+.rail .rail-quit[hidden]{display:none}
+.rail .rail-quit:hover{background:#2A1310;color:var(--red)}
+.closed{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;background:var(--bg);text-align:center;animation:closed-in .35s ease-out both}
+.closed-mark{display:grid;place-items:center;width:72px;height:72px;border-radius:18px;background:#fff}
+.closed-mark svg{width:52px;height:52px}
+.closed h1{margin:18px 0 4px;font-size:clamp(26px,4vw,36px);line-height:1.15;letter-spacing:-.02em;color:var(--fg)}
+.closed p{margin:0;max-width:44ch;font-size:16px;line-height:1.55;color:var(--body);text-wrap:balance}
+@keyframes closed-in{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){.closed{animation:none}}

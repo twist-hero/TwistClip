@@ -83,3 +83,34 @@ def test_the_window_hears_that_the_app_is_up():
     assert "$env:TWISTCLIP_WINDOW -eq '1'" in LAUNCHER
     assert "& $venvPy @serverArgs | Out-Host" in LAUNCHER
     assert 'EnvironmentVariables["TWISTCLIP_WINDOW"] = "1"' in (ROOT / "setup" / "src" / "Launcher.cs").read_text(encoding="utf-8")
+
+
+def _link(file: Path) -> tuple[str, str]:
+    said = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command", f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{file}'); $l.TargetPath; $l.Arguments"],
+        capture_output=True, text=True, timeout=60, check=True,
+    ).stdout.splitlines()
+    return said[0], said[1]
+
+
+def test_an_older_copy_gets_uninstall_in_the_start_menu_once(work):
+    menu = work.parent / "Menu"
+    menu.mkdir()
+    note = work / ".twistclip-installed"
+    _run(work, "Add-UninstallLink")  # not installed: nothing happens
+    assert not list(menu.iterdir())
+    note.write_text(f"menu={menu / 'TwistClip.lnk'}\nitem=apps\n", encoding="utf-8")
+    (work / "TwistClip.exe").write_bytes(b"x")
+    _run(work, "Add-UninstallLink")
+    link = menu / "Uninstall TwistClip.lnk"
+    assert _link(link) == (str(work / "TwistClip.exe"), "/uninstall")
+    assert f"menu={link}" in note.read_text(encoding="utf-8").splitlines()  # so uninstalling deletes it too
+    link.unlink()
+    _run(work, "Add-UninstallLink")
+    assert not link.exists()
+
+
+def test_the_setup_brings_an_uninstall_program():
+    assert "'Uninstall.exe'" in (ROOT / "setup" / "build.ps1").read_text(encoding="utf-8")
+    copy = (ROOT / "setup" / "src" / "Copy.cs").read_text(encoding="utf-8")
+    assert 'Uninstaller = "Uninstall.exe"' in copy and '"Uninstall TwistClip.lnk"' in copy

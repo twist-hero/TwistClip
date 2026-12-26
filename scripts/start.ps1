@@ -1139,6 +1139,27 @@ function Test-Installed {
   return (Test-Path -LiteralPath (Join-Path $Root '.twistclip-installed') -PathType Leaf)
 }
 
+# "Uninstall TwistClip" in the Start menu, for copies installed before the setup made it.
+# Made once: a person who deletes it does not get it back.
+function Add-UninstallLink {
+  $list = Join-Path $Root '.twistclip-installed'
+  $exe = Join-Path $Root 'TwistClip.exe'
+  if (-not (Test-Installed) -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { return }
+  try {
+    $menu = @([IO.File]::ReadAllLines($list) | Where-Object { $_ -like 'menu=*' } | ForEach-Object { $_.Substring(5) })
+    if ($menu.Count -ne 1) { return }
+    $file = Join-Path (Split-Path -Parent $menu[0]) 'Uninstall TwistClip.lnk'
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($file)
+    $link.TargetPath = $exe
+    $link.Arguments = '/uninstall'
+    $link.WorkingDirectory = $Root
+    $link.Description = 'Take TwistClip off this computer'
+    $link.Save()
+    # Uninstalling deletes the icons on this list.
+    [IO.File]::AppendAllText($list, "menu=$file`r`n", (New-Object Text.UTF8Encoding($false)))
+  } catch {}
+}
+
 function Get-BuiltInPython {
   $exe = Join-Path $Root 'runtime\python\python.exe'
   if (Test-PythonOk $exe) { return $exe }
@@ -2097,6 +2118,8 @@ function Invoke-Main {
     $ffLabel = 'missing'
     Warn "ffmpeg is not available. The app still opens, but clips and faceless videos need ffmpeg."
   }
+
+  Add-UninstallLink
 
   # ---- 6. start the web app ----------------------------------------------- #
   $url = "http://localhost:$chosen/"
