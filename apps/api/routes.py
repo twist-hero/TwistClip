@@ -2216,6 +2216,21 @@ def faceless_catalog() -> dict[str, Any]:
     return data
 
 
+@router.post('/faceless/ideas')
+def write_faceless_ideas(request: Request, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    '''New topics from the AI, none that is on the screen or was made before.'''
+    from twistclip.llm.gateway import Gateway
+    from twistclip.pipeline import faceless as faceless_mod, ideas
+    body = body or {}
+    kind = str(body.get('kind') or ideas.MIX)
+    shown = body.get('avoid') if isinstance(body.get('avoid'), list) else []
+    made = [str((v.spec or {}).get('topic') or '') for v in repo.list_faceless_videos(workspace_id(request), limit=30)]
+    avoid = [' '.join(text.split())[:200] for text in [*shown[:30], *made] if isinstance(text, str)]
+    language = next((v['label'] for v in faceless_mod.LANGUAGES if v['id'] == body.get('language')), 'English')
+    about = ' '.join(str(body.get('about') or '').split())[:400]
+    return {'kind': kind, 'items': ideas.write_ideas(Gateway(), kind=kind, about=about, language=language, avoid=avoid)}
+
+
 @router.post('/faceless/videos', status_code=201)
 def create_faceless_video(request: Request, body: dict[str, Any] | None = None) -> dict[str, Any]:
     from twistclip.pipeline import faceless as faceless_mod

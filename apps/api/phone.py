@@ -368,7 +368,7 @@ JSON_RULES = _rules(
     "POST /look",
     "POST /jobs/{id}/(cancel|retry)",
     "DELETE /assets/{name}",
-    "POST /faceless/(videos|image)",
+    "POST /faceless/(videos|image|ideas)",
     "POST /faceless/videos/{id}/scenes/{n}/(image|voice)",
     "DELETE /faceless/videos/{id}",
 )

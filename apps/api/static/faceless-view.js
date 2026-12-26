@@ -79,6 +79,64 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
   const set = (field, value, on, body, cls = "") => `<button type="button" class="fv-pick ${cls}" data-action="faceless-set" data-field="${field}" data-value="${esc(value)}" aria-pressed="${Boolean(on)}">${body}</button>`;
   const head = (title, text) => `<h2 tabindex="-1">${title}</h2><p class="fv-lead">${text}</p>`;
 
+  // ---- ideas for a topic ---------------------------------------------------
+
+  const PAGE = 6;
+  const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const orders = {};
+
+  function shuffle(list) {
+    const out = [...list];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  }
+
+  /** The ready ideas of a kind, in an order that stays the same until the page is opened again. */
+  function order(st, kind) {
+    const kinds = st.catalog?.idea_kinds || [];
+    if (!kinds.length) return [];
+    // A mix takes one of each kind in turn, so a page never shows only one sort.
+    orders[kind] ||= kind === "mix"
+      ? kinds[0].ideas.flatMap((_, i) => shuffle(kinds.map((k) => order(st, k.id)[i]).filter(Boolean)))
+      : shuffle(find(kinds, kind).ideas || []);
+    return orders[kind];
+  }
+
+  /** What is on the screen: ideas from the AI, or the next few from the list that were not made yet. */
+  function ideas(st) {
+    const kind = st.ideaKind || "mix";
+    if (st.ideasNew?.kind === kind) return st.ideasNew.items;
+    const made = (st.videos || []).map((v) => v.spec?.topic || "");
+    const left = order(st, kind).filter((idea) => !made.some((m) => same(m, idea)));
+    const from = left.length ? ((st.ideaPage || 0) * PAGE) % left.length : 0;
+    return [...left.slice(from), ...left.slice(0, from)].slice(0, PAGE);
+  }
+
+  /** The words the person typed. A picked idea is not their own subject, but the one it was written about still is. */
+  function ownTopic(st) {
+    const topic = (st.spec.topic || "").trim();
+    if ((st.ideasNew?.items || []).some((idea) => same(idea, topic))) return st.ideasNew.about;
+    const ready = (st.catalog?.idea_kinds || []).flatMap((k) => k.ideas);
+    return [...ready, st.ideaPicked || ""].some((idea) => same(idea, topic)) ? "" : topic;
+  }
+
+  function ideasHtml(st) {
+    const kind = st.ideaKind || "mix";
+    const kinds = [{ id: "mix", label: "All" }, ...(st.catalog?.idea_kinds || [])];
+    const own = ownTopic(st);
+    return `<h3 id="fv-need-t">Need an idea?</h3>
+      <div class="fv-kinds" role="group" aria-label="Kind of idea">${kinds.map((k) => `<button type="button" data-action="faceless-idea-kind" data-value="${esc(k.id)}" aria-pressed="${k.id === kind}">${esc(k.label)}</button>`).join("")}</div>
+      <div class="fv-ideas" aria-live="polite" aria-busy="${Boolean(st.ideasBusy)}">${ideas(st).map((idea) => `<button type="button" data-action="faceless-idea-pick" data-value="${esc(idea)}" aria-pressed="${same(idea, st.spec.topic || "")}">${esc(idea)}</button>`).join("")}</div>
+      <div class="fv-more-ideas"><button type="button" class="fv-btn" data-action="faceless-idea-more">${ic("refresh", 16)}Other ideas</button>
+        <button type="button" class="fv-btn" data-action="faceless-idea-write" ${st.ideasBusy ? "disabled" : ""}>${ic("sparkles", 16)}${st.ideasBusy ? "Thinking of ideas" : "Write new ones with AI"}</button>
+        <p id="fv-need-own">${ownSays(own)}</p></div>`;
+  }
+
+  const ownSays = (own) => own ? `The AI uses your words: ${esc(own.length > 60 ? `${own.slice(0, 60).trim()}...` : own)}` : "Type a subject above and the AI writes ideas about it.";
+
   function topicStep(st) {
     const { spec, catalog: cat } = st;
     const topic = spec.topic || "";
@@ -86,8 +144,7 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
       <label class="sr" for="fl-topic">Video topic</label>
       <textarea id="fl-topic" class="fv-topic" rows="3" maxlength="400" placeholder="Why the ocean is still a mystery">${esc(topic)}</textarea>
       <div class="fv-count" id="fl-topic-count">${topic.length}/400</div>
-      <h3>Need an idea?</h3>
-      <div class="fv-ideas">${(cat?.topic_ideas || []).map((idea, i) => `<button type="button" data-action="faceless-idea-pick" data-index="${i}">${esc(idea)}</button>`).join("")}</div>
+      <section id="fv-need" class="fv-need" aria-labelledby="fv-need-t">${ideasHtml(st)}</section>
       <div class="fv-pair">
         <div><h3>Length</h3><div class="fv-row">${[30, 60, 120].map((n) => set("target_duration", n, Number(spec.target_duration) === n, n >= 60 ? `${n / 60} min` : `${n} sec`)).join("")}</div></div>
         <div><h3>Scenes</h3><div class="fv-row">${(cat?.scene_counts || [3, 4, 5, 6]).map((n) => set("scenes", n, Number(spec.scenes) === Number(n), esc(n))).join("")}</div></div>
@@ -251,6 +308,8 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
   function touch(st) {
     const plan = document.getElementById("fv-plan");
     if (plan) plan.innerHTML = `<p>${planSays(st)}</p>${makeButton(st)}`;
+    const own = document.getElementById("fv-need-own");
+    if (own) own.innerHTML = ownSays(ownTopic(st));
     choices(st).forEach((said, i) => {
       const el = document.querySelector(`[data-fv-said="${i}"]`);
       if (el) el.textContent = said;
@@ -405,5 +464,5 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
     </div>`;
   }
 
-  return { viewHtml, previewHtml, progressHtml, imagePreviewHtml, galleryHtml, stageLabel, canCreate, soundKey, play, touch };
+  return { viewHtml, ideas, ideasHtml, ownTopic, previewHtml, progressHtml, imagePreviewHtml, galleryHtml, stageLabel, canCreate, soundKey, play, touch };
 }

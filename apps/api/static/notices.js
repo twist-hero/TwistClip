@@ -57,6 +57,7 @@ const KNOWN = {
   llm_all_failed: ["No AI model answered", "", AI_SETUP],
   translate_no_key: ["Translating needs an AI model", "Add a free one and try again.", AI_SETUP],
   translate_failed: ["The translation did not work", "The free AI may be busy. Wait a minute and try again."],
+  ideas_bad_answer: ["The AI gave an answer we could not use", "Press Write new ones again."],
   post_text_bad_answer: ["The AI gave an answer we could not use", "Press Write again."],
   no_pollinations_key: ["No Pollinations key is saved", "This computer needs it for the voice.", AI_SETUP],
   no_picture_key: ["No AI can draw pictures yet", "Add one in AI setup. Start with Pollinations.", AI_SETUP],

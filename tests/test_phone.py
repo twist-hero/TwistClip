@@ -158,7 +158,7 @@ OPEN_TO_PHONES = {
     "POST /assets", "GET /assets", "GET /assets/{name}", "DELETE /assets/{name}", "GET /files/{render_id}", "GET /exports",
     "GET /brand", "GET /brand/stamp", "GET /jobs", "GET /jobs/{job_id}", "POST /jobs/{job_id}/cancel", "POST /jobs/{job_id}/retry",
     "GET /jobs/{job_id}/events", "GET /speech/install", "GET /motion/engine",
-    "POST /faceless/image", "GET /faceless/images", "GET /faceless/image/{filename}", "POST /faceless/music",
+    "POST /faceless/image", "POST /faceless/ideas", "GET /faceless/images", "GET /faceless/image/{filename}", "POST /faceless/music",
     "GET /faceless/music/{filename}", "GET /faceless/soundtrack/{mood}", "GET /faceless/catalog", "POST /faceless/videos",
     "GET /faceless/videos", "GET /faceless/videos/{video_id}", "POST /faceless/videos/{video_id}/scenes/{index}/image",
     "POST /faceless/videos/{video_id}/scenes/{index}/voice", "GET /faceless/videos/{video_id}/file",

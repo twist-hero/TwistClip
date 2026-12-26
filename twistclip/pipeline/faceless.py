@@ -39,6 +39,7 @@ from twistclip.domain.errors import MediaError, NotFound, ValidationError
 from twistclip.domain.models import FacelessVideo, Word
 from twistclip.media import captions as cap
 from twistclip.media import branding, comic, ffmpeg, mac_voice, probe
+from twistclip.pipeline import ideas
 from twistclip.store import db, repo
 
 log = logging.getLogger("twistclip")
@@ -187,17 +188,6 @@ EXTRAS: list[dict[str, Any]] = [
     {"id": "shake-glitch", "label": "Shake & glitch", "desc": "Short camera shakes with RGB split glitch bursts"},
 ]
 
-TOPIC_IDEAS: list[str] = [
-    "3 creepy history facts that sound fake",
-    "Why your brain can't stop scrolling short videos",
-    "A day in the life of a faceless creator",
-    "5 money habits nobody taught you",
-    "The deepest ocean mystery scientists still can't solve",
-    "How AI is changing storytelling forever",
-    "The weird history of Saturday morning cartoons",
-    "A quick guide to beating procrastination",
-]
-
 RATIOS: list[dict[str, Any]] = [
     {"id": "9:16", "label": "9:16 Vertical", "w": 1080, "h": 1920},
     {"id": "1:1", "label": "1:1 Square", "w": 1080, "h": 1080},
@@ -229,7 +219,7 @@ def catalog() -> dict[str, Any]:
         "looks": [dict(v, preview=f"/static/faceless-looks/{v['id']}.jpg", rules=_picture_rules(v).strip()) for v in VISUAL_LOOKS],
         "caption_styles": [dict(v) for v in CAPTION_STYLES],
         "extras": [dict(v) for v in EXTRAS],
-        "topic_ideas": list(TOPIC_IDEAS),
+        "idea_kinds": [dict(k) for k in ideas.KINDS],
         "ratios": [dict(r) for r in RATIOS],
         "scene_counts": list(SCENE_COUNTS),
         "steps": [

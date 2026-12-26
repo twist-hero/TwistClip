@@ -2328,6 +2328,33 @@ function facelessPaintPage(opts = {}) {
 
 
 
+/** Only the ideas are drawn again, so somebody who is typing a topic is not disturbed. */
+function facelessPaintIdeas() {
+  const box = document.getElementById("fv-need");
+  if (!box) return;
+  const at = document.activeElement?.closest?.("#fv-need [data-action]");
+  box.innerHTML = facelessView.ideasHtml(facelessState());
+  if (!at) return;
+  const value = at.dataset.value === undefined ? "" : `[data-value="${CSS.escape(at.dataset.value)}"]`;
+  box.querySelector(`[data-action="${at.dataset.action}"]${value}`)?.focus({ preventScroll: true });
+}
+
+async function facelessWriteIdeas() {
+  const st = facelessState();
+  if (st.ideasBusy) return;
+  const kind = st.ideaKind || "mix";
+  const body = { kind, about: facelessView.ownTopic(st), language: st.spec.language, avoid: facelessView.ideas(st) };
+  st.ideasBusy = true;
+  facelessPaintIdeas();
+  try {
+    st.ideasNew = { ...await api("/faceless/ideas", { method: "POST", body }), about: body.about };
+  } catch (err) {
+    toast(err, true);
+  }
+  st.ideasBusy = false;
+  facelessPaintIdeas();
+}
+
 function facelessAttachInputs() {
   const topic = document.getElementById("fl-topic");
   if (topic) {
@@ -3505,13 +3532,27 @@ document.addEventListener("click", async (event) => {
       }
       case "faceless-idea-pick": {
         const st = facelessState();
-        const idea = (st.catalog?.topic_ideas || [])[Number(target.dataset.index)];
+        const idea = target.dataset.value;
         if (!idea) return;
         st.spec.topic = idea;
+        st.ideaPicked = idea;
         facelessSaveDraft(st);
         facelessPaintPage({ scroll: "flow" });
         return;
       }
+      case "faceless-idea-kind":
+        facelessState().ideaKind = target.dataset.value;
+        facelessPaintIdeas();
+        return;
+      case "faceless-idea-more": {
+        const st = facelessState();
+        // From the AI's ideas back to the list, or on to the next few.
+        if (st.ideasNew) st.ideasNew = null;
+        st.ideaPage = (st.ideaPage || 0) + 1;
+        facelessPaintIdeas();
+        return;
+      }
+      case "faceless-idea-write": return facelessWriteIdeas();
       case "faceless-set": {
         const st = facelessState();
         const field = target.dataset.field || "";
