@@ -115,22 +115,11 @@ codesign --verify --strict "$app"
 ln -s /Applications "$work/stage/Applications"
 cp "$here/If your Mac blocks TwistClip.txt" "$work/stage/"
 out="$root/dist/TwistClip-Mac-$name.dmg"
-# Fill an empty disk first and pack it after that. "hdiutil create -srcfolder" does both at
-# once, and hung for minutes on GitHub's Intel Macs.
+# The disk is made without opening it. Opening one, which "hdiutil create -srcfolder" also
+# does, took minutes or never finished on GitHub's Intel Macs.
 disk="$work/disk.dmg"
-inside="$work/disk"
 rm -f "$disk" "$out"
-mkdir -p "$inside"
-size=$(($(du -sm "$work/stage" | cut -f1) * 12 / 10 + 40))
-hdiutil create -size "${size}m" -fs HFS+ -volname TwistClip -type UDIF "$disk"
-hdiutil attach "$disk" -nobrowse -noautoopen -mountpoint "$inside"
-echo "Copying"
-ditto "$work/stage" "$inside"
-for try in 1 2 3 4 5; do
-  hdiutil detach "$inside" && break
-  [ $try != 5 ] || exit 1
-  sleep 3
-done
+hdiutil makehybrid -hfs -hfs-volume-name TwistClip -o "$disk" "$work/stage"
 echo "Packing"
 hdiutil convert "$disk" -format UDZO -o "$out"
 rm -f "$disk"

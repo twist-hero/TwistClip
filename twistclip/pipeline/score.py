@@ -727,6 +727,18 @@ def snap_candidates(
     ]
 
 
+def inside_source(candidates: Sequence[Candidate], duration_ms: int) -> list[Candidate]:
+    """End every window by the end of the video.
+
+    The sound is measured in steps and often runs a moment longer than the picture,
+    so a window at the end can stick out. An export would refuse such a clip.
+    """
+    if duration_ms <= 0:
+        return list(candidates)
+    cut = [replace(c, end_ms=min(c.end_ms, duration_ms)) for c in candidates]
+    return [c for c in cut if c.end_ms - c.start_ms >= 250]
+
+
 # Backwards/alternate names for callers and tests.
 snap_ms = snap_start_ms
 snap_to_word = snap_candidate

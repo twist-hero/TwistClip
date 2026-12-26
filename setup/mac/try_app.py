@@ -93,7 +93,8 @@ print("in the dmg:", sorted(p.name for p in mount.iterdir()))
 if APP.exists():
     shutil.rmtree(APP)
 run("ditto", mount / "TwistClip.app", APP)
-run("hdiutil", "detach", mount)
+# Slow on GitHub's Intel Macs, and nothing below needs it.
+subprocess.Popen(["hdiutil", "detach", "-force", str(mount)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 # As after a download from the website: everything is marked, and the person has pressed Open Anyway for the app.
 print("Gatekeeper:", subprocess.run(["spctl", "--status"], capture_output=True, text=True, check=False).stdout.strip())

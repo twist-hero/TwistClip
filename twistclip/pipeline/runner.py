@@ -330,6 +330,7 @@ def analyse(
                 candidates = score._select(merged, count=project.options.clip_count)
     except Exception:  # noqa: BLE001
         pass
+    candidates = score.inside_source(candidates, source.duration_ms)
     if not candidates:
         duration_s = (getattr(source, "duration_ms", 0) or 0) // 1000
         raise MediaError(

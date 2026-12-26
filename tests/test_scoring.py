@@ -11,6 +11,7 @@ import pytest
 
 from twistclip.domain.models import ProjectOptions, Segment, Transcript, Word
 from twistclip.media.audio import Envelope
+from twistclip.pipeline import score
 from twistclip.pipeline.score import (
     Candidate,
     _select,
@@ -282,3 +283,14 @@ def test_heuristic_prefilter_limits_candidates(monkeypatch):
     transcript = make_transcript(SPEECH * 3)
     S.select_clips(transcript=transcript, env=env, options=opts, count=2, gateway=gw)
     assert seen.get("n", 0) <= 6
+
+
+def test_a_window_never_ends_after_the_video():
+    """Sound is measured in steps, so the last step can stick out past the last picture."""
+    env = Envelope(values=[-20.0] * 25, hop_ms=250, start_ms=0)
+    options = ProjectOptions(clip_count=1, min_duration_ms=5000, max_duration_ms=10_000)
+    found = score._from_energy(env, options, 1)
+    assert found[0].end_ms == 6250
+    assert [(c.start_ms, c.end_ms) for c in score.inside_source(found, 6000)] == [(0, 6000)]
+    assert score.inside_source(found, 0) == found, "an unknown length changes nothing"
+    assert score.inside_source(found, 100) == [], "too short to export"
