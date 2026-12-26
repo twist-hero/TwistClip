@@ -93,6 +93,8 @@ print("in the dmg:", sorted(p.name for p in mount.iterdir()))
 if APP.exists():
     shutil.rmtree(APP)
 run("ditto", mount / "TwistClip.app", APP)
+run("codesign", "--verify", "--strict", APP)
+print("ok   the app's seal is whole after installing")
 # Slow on GitHub's Intel Macs, and nothing below needs it.
 subprocess.Popen(["hdiutil", "detach", "-force", str(mount)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -169,7 +171,7 @@ env = {
     "PIP_USER": "1", "PIP_BREAK_SYSTEM_PACKAGES": "1",
 }
 print(run(PYTHON, "-X", "utf8", "-m", "twistclip.cli", "demo", "--seconds", 30, "--count", 2, "--render", 1, "--short-side", 480, env=env, cwd=code)[-900:])
-clips = [p for p in data.rglob("*.mp4") if p.name != "demo.mp4" and p.stat().st_size > 20_000]
+clips = [p for p in (data / "renders").rglob("*.mp4") if p.stat().st_size > 20_000]
 assert clips, "no clip was made"
 shape = json.loads(run(RES / "ffmpeg" / "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "json", clips[0]))
 print("ok   it makes clips", shape["streams"])
