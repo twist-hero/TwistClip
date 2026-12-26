@@ -43,7 +43,7 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
   /** Who draws and speaks, so nobody is surprised by whose account is used. */
   function helpers(st) {
     const [first, second] = st.ready.pictures;
-    return `${first} draws the pictures${second ? `, and ${second} takes over if it cannot` : ""}. ${st.ready.voice === "windows" ? "Windows" : "Pollinations"} speaks the voice.`;
+    return `${first} draws the pictures${second ? `, and ${second} takes over if it cannot` : ""}. ${{ windows: "Windows", mac: "Your Mac" }[st.ready.voice] || "Pollinations"} speaks the voice.`;
   }
   const canCreate = (st) => Boolean((st.spec?.topic || "").trim()) && canDraw(st) && st.ready?.ffmpeg !== false && !st.busy && !jobActive(st.activeJob);
   const soundKey = (spec) => (spec?.soundtrack === "custom" ? `custom:${spec.soundtrack_file || ""}` : spec?.soundtrack || "");

@@ -67,7 +67,7 @@ const KNOWN = {
   picture_failed: ["No picture AI could draw this", "", AI_SETUP],
   pollinations_rate_limited: ["Too many pictures at once", "Wait a minute, then try again."],
   no_account_connected: ["Posting is not set up", "Connect YouTube or TikTok first.", { label: "Connect an account", href: "#/social" }],
-  dub_unavailable: ["The Windows voice is not available", ""],
+  dub_unavailable: ["The voice of this computer is not available", ""],
 };
 
 const TECHNICAL = /Traceback|validation error|pydantic|[A-Z][A-Za-z]+(Error|Exception)\b|errno|exit(ed)? (code|with)|https?:\/\/errors\.|\bNoneType\b|^\d{3} /i;

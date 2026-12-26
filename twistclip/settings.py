@@ -156,7 +156,10 @@ _saved_cache: dict[str, str] | None = None
 # Windows DPAPI: the key is encrypted for this Windows user on this PC
 # --------------------------------------------------------------------------- #
 
-_SECRET_PREFIX = "dpapi:v1:"
+_WINDOWS_PREFIX, _MAC_PREFIX = "dpapi:v1:", "keychain:v1:"
+_SECRET_PREFIX = _MAC_PREFIX if sys.platform == "darwin" else _WINDOWS_PREFIX
+# Saved keys the Keychain would not open this time. Saving something else must not lose them.
+_unreadable: dict[str, str] = {}
 _ENTROPY = b"twistclip-settings-v1"
 _log = logging.getLogger("twistclip.settings")
 
@@ -166,7 +169,13 @@ def _dpapi(data: bytes, *, protect: bool) -> bytes:
 
     No extra package is needed. The ciphertext is tied to the Windows user, so
     copying settings.json to another account or PC gives nothing readable.
+    On a Mac the same job is done with the login Keychain.
     """
+    if sys.platform == "darwin":
+        from twistclip import mac_keys
+
+        return mac_keys.protect(data) if protect else mac_keys.unprotect(data)
+
     import ctypes
     from ctypes import wintypes
 
@@ -213,8 +222,9 @@ def _dpapi(data: bytes, *, protect: bool) -> bytes:
 
 
 ENCRYPT_FAILED = (
-    "Windows could not encrypt this key on this computer, so it was not saved. "
-    "Restart the app and try again."
+    "The Mac's Keychain did not allow it, so this key was not saved. Try again, and choose Always Allow when your Mac asks."
+    if sys.platform == "darwin"
+    else "Windows could not encrypt this key on this computer, so it was not saved. Restart the app and try again."
 )
 
 
@@ -222,8 +232,8 @@ def _protect(value: str) -> str:
     """Encrypt one secret. A failure stops the save; the key is never written plain."""
     if not value or value.startswith(_SECRET_PREFIX):
         return value
-    if os.name != "nt":
-        # DPAPI only exists on Windows. Other systems keep the old behaviour.
+    if os.name != "nt" and sys.platform != "darwin":
+        # Windows has DPAPI and a Mac has the Keychain. Other systems keep the old behaviour.
         return value
     try:
         blob = _dpapi(value.encode("utf-8"), protect=True)
@@ -235,6 +245,9 @@ def _protect(value: str) -> str:
 
 def _unprotect(value: str) -> str:
     """Decrypt one secret. A key from another user or PC reads as empty."""
+    if value.startswith((_WINDOWS_PREFIX, _MAC_PREFIX)) and not value.startswith(_SECRET_PREFIX):
+        _log.warning("a saved key could not be decrypted: it was saved on another kind of computer")
+        return ""
     if not value or not value.startswith(_SECRET_PREFIX):
         return value
     try:
@@ -272,6 +285,9 @@ def _saved_all() -> dict[str, str]:
         # Older builds could post through Postiz. Its keys are no longer used, so the next save drops them.
         doc = _decrypt_doc({str(k): str(v) for k, v in raw.items() if not str(k).startswith("postiz_")})
         _saved_cache = doc
+        _unreadable.clear()
+        if sys.platform == "darwin":
+            _unreadable.update({k: str(raw[k]) for k, v in doc.items() if _is_secret(k) and not v and raw.get(k)})
         # A file written by an older build holds plain keys. Encrypt it now.
         if any(_is_secret(k) and v and not str(raw.get(k, "")).startswith(_SECRET_PREFIX) for k, v in doc.items()):
             try:
@@ -443,7 +459,9 @@ def _write_saved(doc: dict[str, str]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / SAVED_FILE
     tmp = target.with_suffix(".json.tmp")
-    text = json.dumps(_encrypt_doc(doc), indent=2)
+    sealed = _encrypt_doc(doc)
+    sealed.update({k: v for k, v in _unreadable.items() if k in doc and not doc[k]})
+    text = json.dumps(sealed, indent=2)
     # An interrupted save can leave a temp file that can be deleted but not reopened.
     tmp.unlink(missing_ok=True)
     tmp.write_text(text, encoding="utf-8")

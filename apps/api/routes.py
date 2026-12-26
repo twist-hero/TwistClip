@@ -35,7 +35,7 @@ from twistclip.domain.entitlements import for_plan
 from twistclip.domain.errors import MediaError, NotFound, ValidationError
 from twistclip.domain.models import (SHORT_SIDES, BrandKit, CaptionCue, Clip, ClipPost, FacelessVideo, JobStatus, Project, ProjectOptions, ProjectStatus, Source, Transcript, Word, canvas_for, new_id)
 from twistclip.media import captions as cap
-from twistclip.media import branding, motion, motion_engine, plans, previews, probe
+from twistclip.media import branding, mac_voice, motion, motion_engine, plans, previews, probe
 from twistclip.pipeline import (ingest, render, runner, transcribe)
 from twistclip.store import db, repo
 router = APIRouter()
@@ -2199,7 +2199,7 @@ def faceless_catalog() -> dict[str, Any]:
     data = faceless_mod.catalog()
     data['ready'] = {
         'pictures': [p.name for p in pictures.ready()],
-        'voice': 'pollinations' if (cfg.pollinations_api_key or '').strip() else 'windows' if os.name == 'nt' else '',
+        'voice': 'pollinations' if (cfg.pollinations_api_key or '').strip() else 'windows' if os.name == 'nt' else 'mac' if mac_voice.available() else '',
         'ffmpeg': bool(cfg.ffmpeg and cfg.ffprobe),
     }
     data['social'] = {'available': accounts.available()}
@@ -2218,7 +2218,7 @@ def create_faceless_video(request: Request, body: dict[str, Any] | None = None) 
     if not pictures.ready():
         raise ValidationError('Add an AI that draws pictures in Settings, AI setup.', code='no_picture_key')
     # Without this the pictures would be drawn, and maybe paid for, before the voice fails.
-    if os.name != 'nt' and not (cfg.pollinations_api_key or '').strip():
+    if os.name != 'nt' and not mac_voice.available() and not (cfg.pollinations_api_key or '').strip():
         raise ValidationError('This computer cannot speak the voice by itself. Add a Pollinations key in Settings, AI setup.', code='no_pollinations_key')
     ws = workspace_id(request)
     # Structural duplicate prevention: reuse an existing video with the same spec

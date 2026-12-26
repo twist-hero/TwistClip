@@ -1,6 +1,6 @@
-"""Make a spoken line for each caption on this computer, with Windows speech.
+"""Make a spoken line for each caption on this computer, with its own voice.
 
-No cloud voice service and no key: Windows already has a speech engine. Each cue
+No cloud voice service and no key: Windows and macOS have a speech engine. Each cue
 becomes one small WAV, placed at its own time, so the voice follows the picture.
 The result is a robot voice, not a clone; it is meant as a first pass.
 """
@@ -14,6 +14,7 @@ from pathlib import Path
 from twistclip.domain.errors import ValidationError
 from twistclip.domain.models import DubClip, RenderPlan
 
+from . import mac_voice
 from .translate import plain
 
 SPEAK_PS1 = r"""
@@ -30,7 +31,7 @@ MAX_LINES = 40
 
 
 def available() -> bool:
-    return os.name == "nt"
+    return os.name == "nt" or mac_voice.available()
 
 
 def dub_plan(plan: RenderPlan, workdir: str | Path) -> RenderPlan:
@@ -39,7 +40,7 @@ def dub_plan(plan: RenderPlan, workdir: str | Path) -> RenderPlan:
         return plan
     if not available():
         raise ValidationError(
-            "Dubbing needs Windows speech, which this computer does not have.",
+            "Dubbing needs a voice that this computer does not have.",
             code="dub_unavailable",
         )
     work = Path(workdir)
@@ -50,6 +51,10 @@ def dub_plan(plan: RenderPlan, workdir: str | Path) -> RenderPlan:
     for index, cue in enumerate(lines[:MAX_LINES]):
         text = plain(cue.text)
         target = work / f"dub-{index:02d}.wav"
+        if os.name != "nt":
+            if mac_voice.speak(text, target):
+                clips.append(DubClip(path=str(target), start_ms=cue.start_ms))
+            continue
         try:
             subprocess.run(  # noqa: S603 - fixed argv, text goes through stdin
                 [
@@ -72,7 +77,7 @@ def dub_plan(plan: RenderPlan, workdir: str | Path) -> RenderPlan:
             clips.append(DubClip(path=str(target), start_ms=cue.start_ms))
     if not clips:
         raise ValidationError(
-            "Windows speech made no sound for this clip. Try a shorter clip.",
+            "The voice of this computer made no sound for this clip. Try a shorter clip.",
             code="dub_failed",
         )
     return plan.model_copy(

@@ -147,7 +147,7 @@ export function createSetup({ state, api, esc, ic, toast, paintSpeechInstall, st
         <div class="su-paste"><label class="su-key"><span class="sr">Any key</span><input type="password" data-main spellcheck="false" autocomplete="off" placeholder="Paste any key here"><button type="button" data-su="show" aria-pressed="false">Show</button></label><button class="fv-make" type="submit">Add key</button></div>
         <div role="status" data-su-said>${said()}</div>${logos()}</form>`}
       <div class="su-board ${open ? "one" : ""}">${clip(open?.id)}${open ? panel(open) : `<ul class="su-jobs">${JOBS.map(row).join("")}${postRow()}</ul>`}</div>
-      <footer><div><h2>Your keys stay here</h2><p>They are saved in a file on this computer that only your Windows account can read, and are sent only to the service they belong to.</p><code>${esc(data.data_dir)}\\settings.json</code></div>
+      <footer><div><h2>Your keys stay here</h2><p>They are saved in a file on this computer that only your account can read, and are sent only to the service they belong to.</p><code>${esc(data.data_dir)}${data.data_dir.includes("\\") ? "\\" : "/"}settings.json</code></div>
         <div class="fv-acts"><button type="button" class="fv-btn" data-action="check">Test everything</button><a class="fv-btn" href="#/agents">Connect AI agents</a></div></footer>
     </div>`;
     const into = box.querySelector("#su-list");

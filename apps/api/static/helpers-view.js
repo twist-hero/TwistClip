@@ -88,7 +88,7 @@ export function createHelpers(name, { api, esc, ic, toast, changed }) {
     const off = s.set && !s.on;
     const wait = said[s.id]?.busy ? "disabled" : "";
     return `<li><button type="button" class="mo-sv" data-pi="open" data-id="${s.id}" aria-expanded="${on}">${serviceLogo(s.id)}<b>${esc(s.name)}</b><span class="${s.on ? "ok" : ""}">${s.on ? `${ic("check", 15)}${kind.does}` : off ? "Key saved, turned off" : COST[s.cost]}</span>${ic("right", 16)}</button>
-      ${on ? `<div class="mo-key"><p>${esc(s.note)}</p>${s.from_env ? `<p>The key comes from a setting in Windows.</p>` : s.set ? `<p>Your key ends in <b>${esc(s.mask.replace(/^[^A-Za-z0-9]+/, ""))}</b>.${s.writes ? " The AI models that write use it too." : ["pollinations", "cloudflare"].includes(s.id) ? ` ${kind.also}` : ""}</p>` : ""}
+      ${on ? `<div class="mo-key"><p>${esc(s.note)}</p>${s.from_env ? `<p>The key comes from a setting on this computer.</p>` : s.set ? `<p>Your key ends in <b>${esc(s.mask.replace(/^[^A-Za-z0-9]+/, ""))}</b>.${s.writes ? " The AI models that write use it too." : ["pollinations", "cloudflare"].includes(s.id) ? ` ${kind.also}` : ""}</p>` : ""}
         ${off ? `<div class="fv-acts"><button type="button" class="fv-make" data-pi="on" data-id="${s.id}">${kind.let}</button></div>` : ""}
         <form data-service="${s.id}" autocomplete="off">${boxes(s)}
           <div class="fv-acts"><button class="${off ? "fv-btn" : "fv-make"}" type="submit" ${wait}>Save and check</button><a class="fv-btn" href="${esc(s.home)}" target="_blank" rel="noopener">${s.id === "cloudflare" ? "Open Cloudflare" : "Get a key"}</a>${s.set && !s.from_env && s.remove ? `<button class="fv-btn" type="button" data-pi="clear" data-id="${s.id}">Remove</button>` : ""}</div></form>

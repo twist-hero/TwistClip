@@ -10,10 +10,12 @@ holds one frame, so making it stay longer costs nothing and needs no new film.
 
 from __future__ import annotations
 
+import contextlib
 import html
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -418,12 +420,32 @@ def _run(argv: list[str], env: dict[str, str], cwd: Path, on_progress: Callable[
         raise MediaError("The moving graphic could not be drawn.", code="motion_failed", detail=tail)
 
 
+def _started_by(pid: int) -> list[int]:
+    """Every program that this one started, and the ones those started (Mac and Linux)."""
+    try:
+        listed = subprocess.run(["/bin/ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    children: dict[int, list[int]] = {}
+    for line in listed.stdout.splitlines():
+        child, parent = map(int, line.split())
+        children.setdefault(parent, []).append(child)
+    found, look = [], [pid]
+    while look:
+        more = children.get(look.pop(), [])
+        found += more
+        look += more
+    return found
+
+
 def stop_tree(proc: subprocess.Popen[Any]) -> None:
     """Stop a program we started together with the browser it opened."""
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False)
     else:
-        proc.kill()
+        for pid in (*_started_by(proc.pid), proc.pid):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:

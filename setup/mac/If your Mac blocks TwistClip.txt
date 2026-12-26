@@ -1,0 +1,10 @@
+How to open TwistClip the first time
+
+1. Drag TwistClip into the Applications folder.
+2. Open TwistClip from Applications. Your Mac says it could not check the app.
+   Press Done. Do not move it to the Bin.
+3. Open System Settings, then Privacy & Security. Scroll down to Security.
+   Next to the line about TwistClip, press Open Anyway, and confirm.
+
+You only do this once. Your Mac asks because TwistClip is not registered with
+Apple yet. Only do this for a copy that you downloaded from twistclip.site.

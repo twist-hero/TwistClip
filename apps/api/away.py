@@ -169,7 +169,8 @@ def find_tailscale() -> str:
     for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
         if base and (exe := Path(base) / "Tailscale" / "tailscale.exe").is_file():
             return str(exe)
-    return shutil.which("tailscale") or ""
+    on_mac = Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+    return shutil.which("tailscale") or (str(on_mac) if on_mac.is_file() else "")
 
 
 def _quiet() -> dict[str, Any]:

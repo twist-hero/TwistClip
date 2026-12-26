@@ -63,7 +63,7 @@ export function createModels({ api, esc, ic, toast, changed }) {
   function serviceRow(s) {
     const on = open === s.id;
     return `<li><button type="button" class="mo-sv" data-mo="open" data-id="${s.id}" aria-expanded="${on}">${serviceLogo(s.id)}<b>${esc(s.name)}</b><span class="${s.set ? "ok" : ""}">${s.set ? `${ic("check", 15)}Key saved` : s.cost === "paid" ? "Paid" : "Free to start"}</span>${ic("right", 16)}</button>
-      ${on ? `<div class="mo-key"><p>${esc(s.note)}</p>${s.from_env ? `<p>The key comes from a setting in Windows.</p>` : ""}
+      ${on ? `<div class="mo-key"><p>${esc(s.note)}</p>${s.from_env ? `<p>The key comes from a setting on this computer.</p>` : ""}
         ${s.set && !s.from_env ? `<p>Your key ends in <b>${esc(s.mask.replace(/^[^A-Za-z0-9]+/, ""))}</b>.</p>` : ""}
         <form data-service="${s.id}" autocomplete="off"><label class="su-key"><span class="sr">${esc(s.name)} key</span><input type="password" spellcheck="false" autocomplete="off" placeholder="${s.set ? "Paste a different key" : "Paste your key"}"><button type="button" data-mo="show" aria-pressed="false">Show</button></label>
           <div class="fv-acts"><button class="fv-make" type="submit" ${said[s.id]?.busy ? "disabled" : ""}>Save and check</button><a class="fv-btn" href="${esc(s.home)}" target="_blank" rel="noopener">Get a key</a>${s.set && !s.from_env ? `<button class="fv-btn" type="button" data-mo="clear" data-id="${s.id}">Remove</button>` : ""}</div></form>

@@ -38,7 +38,7 @@ from twistclip import settings
 from twistclip.domain.errors import MediaError, NotFound, ValidationError
 from twistclip.domain.models import FacelessVideo, Word
 from twistclip.media import captions as cap
-from twistclip.media import branding, comic, ffmpeg, probe
+from twistclip.media import branding, comic, ffmpeg, mac_voice, probe
 from twistclip.store import db, repo
 
 log = logging.getLogger("twistclip")
@@ -1237,13 +1237,15 @@ def generate_voiceover(
     wav = workdir / f"voice-{index:02d}.wav"
     if _sapi_speech(clean, wav, voice, workdir):
         return wav, "windows"
+    if mac_voice.speak(clean, wav, VOICE_GENDER.get(voice, "")):
+        return wav, "mac"
 
     if not (cfg.pollinations_api_key or "").strip():
         raise ValidationError("This computer cannot speak the voice by itself. Add a Pollinations key in Settings, AI setup.", code="tts_failed")
     raise ValidationError(
         "Could not make the voiceover. Pollinations speech failed"
         + (f" ({pollinations_error})" if pollinations_error else "")
-        + " and Windows speech is not available.",
+        + " and the voice of this computer is not available.",
         code="tts_failed",
     )
 

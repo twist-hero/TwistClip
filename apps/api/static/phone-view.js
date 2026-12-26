@@ -24,7 +24,7 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
         <button type="button" class="fv-btn" data-ph="again">Try again</button></div>`;
     }
     return `<div class="ph-start"><button type="button" class="fv-make" data-ph="start" ${busy ? "disabled" : ""}>${ic("phone", 18)}${busy ? "Turning on" : "Turn on phone access"}</button>
-        <p class="ag-small">Windows may ask about your network the first time. Tick the kind of network you use at home, then choose Allow access.</p></div>
+        <p class="ag-small">Your computer may ask about your network the first time. Choose Allow. In Windows, tick the kind of network you use at home.</p></div>
       <section><h3>What you can do from your phone</h3>
         <ul class="ag-can">${["Send a video from your Photos", "Paste a link and make clips", "Change captions and cuts", "Watch and save finished videos"].map((t) => `<li>${ic("check", 15)}${t}</li>`).join("")}</ul>
         <p class="ag-small">Keys, settings and posting stay on the PC.</p></section>`;
@@ -52,7 +52,7 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
       <div class="fv-acts ph-off"><button type="button" class="fv-btn" data-ph="stop" ${busy ? "disabled" : ""}>Turn off phone access</button></div>
       <details class="fv-more"><summary>The page does not open on my phone</summary><ul class="ph-help">
         <li>Check that both are on the same Wi-Fi. A guest network does not work, and a VPN on the phone can block it.</li>
-        <li>In Windows, search for “Allow an app through Windows Firewall”. Find Python and tick Private. If Windows calls your home network Public, tick Public too.</li>
+        <li>On a Mac, open System Settings, Network, Firewall, and allow Python. In Windows, search for “Allow an app through Windows Firewall”. Find Python and tick Private. If Windows calls your home network Public, tick Public too.</li>
         ${many ? `<li>This PC has more than one address. Try another one:<span class="ph-other">${now.addresses.filter((a) => a !== now.address).map((a) => `<button type="button" class="fv-btn" data-ph="start" data-address="${esc(a)}">${esc(a)}</button>`).join("")}</span></li>` : ""}
       </ul></details>`;
   }

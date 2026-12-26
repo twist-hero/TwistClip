@@ -98,7 +98,7 @@ export function createSettings({ view, api, API, esc, ic, mb, ago, toast, copyTe
         ["Processor", `${esc(d.cores)} cores<small>${esc(d.cpu)}</small>`],
         ["Memory", d.ram_gb ? `${Math.round(d.ram_gb)} GB` : "Could not be read"],
         ["Free space", `${gb(d.free_gb)} of ${gb(d.total_gb)}`],
-        ["Windows version", esc(d.os)],
+        ["System", esc(d.os)],
         ["TwistClip has been on for", uptime(d.uptime_seconds || 0)],
       ])}</section>
       <section class="st-first st-tips"><h2>Make exports faster</h2><ul><li>Close games, video calls and big browser windows.</li><li>Keep a laptop plugged in.</li><li>Use 1080p. A 4K export can take four times as long.</li></ul></section></div>

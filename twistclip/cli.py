@@ -122,6 +122,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
                     pass
             except Exception:  # noqa: BLE001 - any read failure means the pipe is gone
                 pass
+            if os.name == "posix" and os.getpgrp() == os.getpid():
+                # The Mac window is gone: end the programs we started too, such as
+                # the one that keeps the address for other phones open.
+                import signal
+
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                os.killpg(0, signal.SIGTERM)
             os._exit(0)
 
         threading.Thread(target=_watch, name="parent-watchdog", daemon=True).start()

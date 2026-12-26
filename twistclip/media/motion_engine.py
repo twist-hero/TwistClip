@@ -12,10 +12,12 @@ import atexit
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import threading
 import urllib.request
 import zipfile
@@ -30,8 +32,25 @@ _LOCK_FILES = Path(__file__).resolve().parents[1] / "assets" / "motion"
 
 NODE_AT_LEAST = (22, 19)
 NODE_VERSION = "24.24.0"
-NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-win-x64.zip"
-NODE_SHA256 = "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+# From https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
+NODE_FILES = {
+    "win-x64.zip": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+    "darwin-arm64.tar.gz": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+    "darwin-x64.tar.gz": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272",
+}
+
+
+def _node_file() -> str | None:
+    """Which Node.js download fits this computer."""
+    if sys.platform == "win32":
+        return "win-x64.zip"
+    if sys.platform == "darwin":
+        return "darwin-arm64.tar.gz" if platform.machine() == "arm64" else "darwin-x64.tar.gz"
+    return None
+
+
+NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-{_node_file() or 'win-x64.zip'}"
+NODE_SHA256 = NODE_FILES[_node_file() or "win-x64.zip"]
 STEP_TIMEOUT_S = 20 * 60
 
 NOT_READY = "Moving graphics need one download first. Open the clip in the editor, choose Motion, and press Get moving graphics."
@@ -70,7 +89,10 @@ def _npm_for(node: Path) -> Path | None:
 
 
 def _own_node() -> Path:
-    return folder() / "node" / f"node-v{NODE_VERSION}-win-x64" / "node.exe"
+    base = folder() / "node"
+    if sys.platform == "darwin":
+        return base / f"node-v{NODE_VERSION}-{str(_node_file()).removesuffix('.tar.gz')}" / "bin" / "node"
+    return base / f"node-v{NODE_VERSION}-win-x64" / "node.exe"
 
 
 def find_node() -> Path | None:
@@ -204,13 +226,13 @@ def _call(argv: list[str], cwd: Path, env: dict[str, str]) -> None:
 
 
 def _get_node() -> Path:
-    if sys.platform != "win32":
+    if _node_file() is None:
         raise MediaError("Install Node.js 22 or newer from nodejs.org, then try again.", code="motion_install_failed")
-    _say("Getting Node.js, 36 MB")
+    _say("Getting Node.js, 36 MB" if sys.platform == "win32" else "Getting Node.js, about 50 MB")
     base = folder() / "node"
     shutil.rmtree(base, ignore_errors=True)
     base.mkdir(parents=True)
-    packed = base / "node.zip"
+    packed = base / ("node.zip" if sys.platform == "win32" else "node.tar.gz")
     digest = hashlib.sha256()
     with urllib.request.urlopen(NODE_URL, timeout=60) as resp, open(packed, "wb") as out:
         while block := resp.read(1 << 20):
@@ -219,8 +241,12 @@ def _get_node() -> Path:
     if digest.hexdigest() != NODE_SHA256:
         packed.unlink(missing_ok=True)
         raise MediaError("The Node.js download was not the real file, so it was deleted.", code="motion_install_failed")
-    with zipfile.ZipFile(packed) as doc:
-        doc.extractall(base)
+    if packed.suffix == ".zip":
+        with zipfile.ZipFile(packed) as doc:
+            doc.extractall(base)
+    else:
+        with tarfile.open(packed) as doc:
+            doc.extractall(base, filter="data")
     packed.unlink(missing_ok=True)
     node = find_node()
     if node is None:

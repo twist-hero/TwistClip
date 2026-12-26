@@ -1,0 +1,74 @@
+# Every change is tried on Windows and on both kinds of Mac, because one version
+# goes to all of them. The Mac apps that come out are under "Artifacts".
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Get ffmpeg
+        run: choco install ffmpeg --no-progress -y
+      - name: Get the packages
+        run: python -m pip install -q -e ".[dev]" pytest-xdist
+      - name: Tests
+        run: python -m pytest -q -n auto
+
+  mac:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Mac with Apple chip
+            runner: macos-15
+            file: TwistClip-Mac-Apple
+          - name: Mac with Intel chip
+            runner: macos-15-intel
+            file: TwistClip-Mac-Intel
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the app
+        run: bash setup/mac/build.sh
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Get the packages
+        run: python -m pip install -q -e ".[dev]" pytest-xdist
+      - name: Tests
+        run: |
+          export TWISTCLIP_FFMPEG="$PWD/build/mac/stage/TwistClip.app/Contents/Resources/ffmpeg/ffmpeg"
+          export TWISTCLIP_FFPROBE="$PWD/build/mac/stage/TwistClip.app/Contents/Resources/ffmpeg/ffprobe"
+          python -m pytest -q -n auto
+      - name: Install it, open it, update it, make a clip
+        if: ${{ !cancelled() }}
+        run: python setup/mac/try_app.py "dist/${{ matrix.file }}.dmg" pictures "${{ github.head_ref || github.ref_name }}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.file }}-pictures
+          path: pictures
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.file }}
+          path: dist/${{ matrix.file }}.dmg
+          compression-level: 0
