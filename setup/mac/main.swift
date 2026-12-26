@@ -45,7 +45,9 @@ final class PillButton: NSButton {
     private func paint() {
         let color = fill == nil && inside ? NSColor.white : tint
         let font = fill == nil ? face("PlusJakartaSans-SemiBold", 14, .semibold) : face("PlusJakartaSans-Bold", 15, .bold)
-        attributedTitle = styled(title, font, color)
+        let text = NSMutableAttributedString(attributedString: styled(title, font, color))
+        text.setAlignment(.center, range: NSRange(location: 0, length: text.length))
+        attributedTitle = text
         layer?.backgroundColor = (inside ? fill?.blended(withFraction: 0.14, of: ink) : fill)?.cgColor
     }
 

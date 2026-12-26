@@ -49,6 +49,7 @@ def wait(what: str, check, seconds: float = 90) -> None:
         time.sleep(0.5)
     picture("failed")
     print(log.read_text() if log.exists() else "the window said nothing")
+    print("running:", *running(), sep="\n  ")
     raise SystemExit(f"FAILED  {what}")
 
 

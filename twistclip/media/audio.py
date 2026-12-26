@@ -236,7 +236,9 @@ def loudest_windows(env: Envelope, *, count: int, window_ms: int) -> list[tuple[
         window = env.values[i : i + span]
         power = sum(10 ** (v / 10.0) for v in window) / len(window)
         scored.append((10.0 * math.log10(max(power, 1e-12)), i))
-    scored.sort(reverse=True)
+    # Equally loud parts differ by a hair from one ffmpeg to the next. Rounding keeps
+    # the choice the same on every computer.
+    scored.sort(key=lambda x: (round(x[0], 1), x[1]), reverse=True)
 
     chosen: list[tuple[int, int, float]] = []
     used: list[tuple[int, int]] = []

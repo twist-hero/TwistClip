@@ -47,20 +47,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build the app
+        timeout-minutes: 12
         run: bash setup/mac/build.sh
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      # Before the tests, on a Mac that is still as new.
+      - name: Install it, open it, update it, make a clip
+        timeout-minutes: 15
+        run: python setup/mac/try_app.py "dist/${{ matrix.file }}.dmg" pictures "${{ github.head_ref || github.ref_name }}"
       - name: Get the packages
+        if: ${{ !cancelled() }}
         run: python -m pip install -q -e ".[dev]" pytest-xdist numpy
       - name: Tests
+        if: ${{ !cancelled() }}
         run: |
           export TWISTCLIP_FFMPEG="$PWD/build/mac/stage/TwistClip.app/Contents/Resources/ffmpeg/ffmpeg"
           export TWISTCLIP_FFPROBE="$PWD/build/mac/stage/TwistClip.app/Contents/Resources/ffmpeg/ffprobe"
           python -m pytest -q -n auto
-      - name: Install it, open it, update it, make a clip
-        if: ${{ !cancelled() }}
-        run: python setup/mac/try_app.py "dist/${{ matrix.file }}.dmg" pictures "${{ github.head_ref || github.ref_name }}"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

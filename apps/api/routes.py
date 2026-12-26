@@ -511,6 +511,7 @@ def _compile_caption_plan(clip: Clip, project: Project, *, watermark: str | None
     except ValidationError:
         raise
     except Exception as exc:
+        logs.get_logger().warning('Captions for %s could not be built', clip.id, exc_info=True)
         raise ValidationError('Captions could not be built for this clip. Check that it has a transcript.', code='captions_unavailable') from exc
 
 def _logo_view(plan: Any) -> dict[str, Any] | None:

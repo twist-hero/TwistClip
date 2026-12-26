@@ -8,7 +8,9 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import urllib.error
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -379,7 +381,8 @@ def test_a_video_can_be_made_without_pollinations(client, monkeypatch) -> None:
             raise RuntimeError("queued")
 
     monkeypatch.setattr("apps.api.routes.runner.get_runner", lambda: Runner())
-    monkeypatch.setattr("apps.api.routes.os.name", "nt")
+    # Only for the routes: the rest of Python must keep knowing which computer this is.
+    monkeypatch.setattr("apps.api.routes.os", SimpleNamespace(**{**vars(os), "name": "nt"}))
     spec = {"spec": {"topic": "cats", "scenes": 3}, "force": True}
     assert client.post("/api/v1/faceless/videos", json=spec).json()["code"] == "no_picture_key"
     assert client.get("/api/v1/faceless/catalog").json()["ready"]["pictures"] == []

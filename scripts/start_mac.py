@@ -267,7 +267,7 @@ def environment(code: Path, home: Path, tools: Path | None) -> dict[str, str]:
         PIP_CONFIG_FILE=os.devnull,
     )
     # Python only looks in this folder when it is there at the start.
-    site = Path(sysconfig.get_path("purelib", f"{os.name}_user", vars={"userbase": str(packages)}))
+    site = Path(sysconfig.get_path("purelib", sysconfig.get_preferred_scheme("user"), vars={"userbase": str(packages)}))
     site.mkdir(parents=True, exist_ok=True)
     if tools and (tools / "ffmpeg").is_file():
         env["TWISTCLIP_FFMPEG"], env["TWISTCLIP_FFPROBE"] = str(tools / "ffmpeg"), str(tools / "ffprobe")

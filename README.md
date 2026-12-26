@@ -54,6 +54,21 @@ needs no administrator password, and can be removed under **Installed apps** in 
 - The file is not signed, so Windows can show a blue warning: **More info**, then **Run anyway**.
 - `-KeepParts` uses the Python and ffmpeg of the last build again and is much faster.
 
+### Make the Mac app (TwistClip-Mac-Apple.dmg and TwistClip-Mac-Intel.dmg)
+
+A Mac app can only be made on a Mac, so GitHub makes both. Every push runs `.github/workflows/tests.yml`: all
+tests on Windows, on a Mac with an Apple chip and on one with an Intel chip. The Macs also build the app, install
+it, open it, let it update itself and make a clip. The finished files are under **Artifacts** on the page of that
+run. On a Mac of your own, `bash setup/mac/build.sh` makes the one for that Mac.
+
+- `scripts/start_mac.py` does on a Mac what `scripts/start.ps1` does on Windows. It looks at the same `main` branch
+  when TwistClip opens and installs a new version **without asking**, so both get every change at the same time.
+- A version without `scripts/start_mac.py` is never installed on a Mac.
+- The code runs from `~/Library/Application Support/TwistClip App`. Projects and settings are in
+  `~/Library/Application Support/TWISTCLIP`. Saved keys are encrypted, and the key for that is in the Mac's Keychain.
+- The app is not registered with Apple, so the first time it needs **System Settings, Privacy & Security, Open
+  Anyway**. The steps are in a text file next to the app.
+
 ### Share it with a friend (Windows one-click)
 
 Double-click **`Make-Share-Zip.bat`**. It builds a clean zip in `dist\` (for example

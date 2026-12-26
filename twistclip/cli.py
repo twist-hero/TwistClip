@@ -124,10 +124,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
                 pass
             if os.name == "posix" and os.getpgrp() == os.getpid():
                 # The Mac window is gone: end the programs we started too, such as
-                # the one that keeps the address for other phones open.
+                # the one that keeps the address for other phones open. The server
+                # catches this signal itself, so the exit below still happens.
                 import signal
 
-                signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 os.killpg(0, signal.SIGTERM)
             os._exit(0)
 
