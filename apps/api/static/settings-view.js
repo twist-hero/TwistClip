@@ -4,7 +4,7 @@ import { TEMPLATE_LOOK, TEMPLATE_NAMES } from "/static/captions.js";
 
 const TABS = [
   ["overview", "Overview"], ["ai", "AI setup"], ["render", "Exports"], ["usage", "Storage"],
-  ["system", "Your computer"], ["projects", "Projects"], ["account", "Account"], ["logs", "Live log"],
+  ["system", "Your computer"], ["projects", "Projects"], ["account", "Account"], ["updates", "Updates"], ["logs", "Live log"],
 ];
 const SHAPES = { "9:16": ["Tall", "TikTok, Reels, Shorts"], "4:5": ["Portrait", "Instagram feed"], "1:1": ["Square", "Feeds, WhatsApp"], "16:9": ["Wide", "YouTube, TV"] };
 const SIZES = { 360: "Smallest file", 480: "Small file", 540: "Small file", 720: "Fine on a phone", 1080: "Best for most posts", 1440: "Extra sharp", 2160: "4K, the biggest file" };
@@ -17,7 +17,7 @@ const gb = (n) => `${Number(n || 0) >= 100 ? Math.round(n) : Number(n || 0).toFi
 const uptime = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.max(1, Math.floor(s / 60))} min`);
 const has = (v) => Boolean(v) && v !== "unavailable" && v !== "missing";
 
-export function createSettings({ view, api, API, esc, ic, mb, ago, toast, copyText, confirmAction, quietImages, setup, account, loader, nav }) {
+export function createSettings({ view, api, API, esc, ic, mb, ago, toast, copyText, confirmAction, quietImages, setup, account, news, loader, nav }) {
   let tab = "overview";
   const log = { es: null, items: [], paused: false, level: "", q: "", after: 0 };
 
@@ -232,7 +232,7 @@ export function createSettings({ view, api, API, esc, ic, mb, ago, toast, copyTe
     const slot = document.createElement("div");
     try {
       if (mine === "logs" || mine === "ai") { box.innerHTML = ""; await (mine === "ai" ? setup.render(box) : logs(box)); return; }
-      await { overview, usage, render: exportsTab, system, projects: projectsTab, account: account.render }[mine](slot);
+      await { overview, usage, render: exportsTab, system, projects: projectsTab, account: account.render, updates: news.render }[mine](slot);
     } catch (err) {
       slot.innerHTML = `${head("This page could not load", esc(err.message))}<div class="fv-acts st-end"><button class="fv-make" type="button" data-action="refresh-settings">Try again</button></div>`;
     }

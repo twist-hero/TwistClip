@@ -127,6 +127,9 @@ Friends' copies check the repository configured in `scripts\update-source.json` 
 So the workflow is just: make your changes, commit them, and `git push` to `main`. Friends get the update the
 next time they start TwistClip (if the app is already open, close the TWISTCLIP window first).
 
+To tell people what changed, add a version at the top of `apps\api\news.json`. The app shows it in a small
+message after the update, and in Settings under Updates. Without a new entry it only says that it was updated.
+
 **Important:** automatic updates need the GitHub repository to stay **public** (or the friend's copy must
 have git access to it). The share zip needs to include the updated launcher only once; after that, future
 updates arrive automatically.

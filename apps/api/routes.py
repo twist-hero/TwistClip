@@ -28,7 +28,7 @@ from typing import Any, AsyncIterator
 from fastapi import (APIRouter, File, Request, UploadFile)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse)
-from apps.api import away, phone, pieces
+from apps.api import away, news, phone, pieces
 from apps.api.schemas import (AnalyseRequest, BrandPatch, CaptionCuesPut, CaptionDraft, ClipPatch, ClipPostPut, ClipPostWrite, LookRequest, PackageRequest, ProjectBatchCreate, ProjectBatchItem, ProjectCreate, ProjectPatch, RenderRequest)
 from twistclip import account, logs, settings
 from twistclip.domain.entitlements import for_plan
@@ -1295,7 +1295,6 @@ def reorder_clips(request: Request, project_id: str, body: dict[str, Any]) -> di
 def health(request: Request) -> dict[str, Any]:
     '''One page of plain facts: engine, disk, database, failed jobs, last errors.'''
 
-    from twistclip.domain.models import ENGINE_VERSION
     from twistclip.media import ffmpeg
     cfg = settings.get()
     ws = workspace_id(request)
@@ -1323,7 +1322,7 @@ def health(request: Request) -> dict[str, Any]:
             status_count['queued'] += 1
     errors = [row for row in logs.items() if row.get('level') == 'error'][-6:]
     errors.reverse()
-    return {'ok': bool(cfg.ffmpeg and cfg.ffprobe), 'workspace': ws, 'plan': for_plan(_plan(request)).plan, 'workers': runner.get_runner().concurrency, 'queue': repo.active_jobs(ws), 'time': db.now_ms(), 'engine': {'ok': bool(cfg.ffmpeg and cfg.ffprobe), 'version': ENGINE_VERSION, 'uptime_seconds': round(time.time() - logs.STARTED), 'ffmpeg': bool(cfg.ffmpeg), 'ffprobe': bool(cfg.ffprobe), 'ffmpeg_version': ffmpeg.version_line(), 'live_stream': ingest.ytdlp_location(), 'speech': transcribe.backends()}, 'disk': {'path': str(cfg.data_dir), 'free_gb': free, 'total_gb': total, 'used_pct': used_pct}, 'database': {'path': str(db_path), 'megabytes': round(db_bytes / 1000000.0, 1), 'projects': int(projects['n']) if projects else 0, 'clips': int(clips['n']) if clips else 0, 'renders': int(renders['n']) if renders else 0}, 'jobs': status_count, 'failed_jobs': [{'id': j.id, 'kind': j.kind, 'project_id': j.project_id, 'message': j.message, 'error': _short_error(j), 'finished_at': j.finished_at} for j in failed], 'errors': errors}
+    return {'ok': bool(cfg.ffmpeg and cfg.ffprobe), 'workspace': ws, 'plan': for_plan(_plan(request)).plan, 'workers': runner.get_runner().concurrency, 'queue': repo.active_jobs(ws), 'time': db.now_ms(), 'engine': {'ok': bool(cfg.ffmpeg and cfg.ffprobe), 'version': news.read()[0]['version'], 'uptime_seconds': round(time.time() - logs.STARTED), 'ffmpeg': bool(cfg.ffmpeg), 'ffprobe': bool(cfg.ffprobe), 'ffmpeg_version': ffmpeg.version_line(), 'live_stream': ingest.ytdlp_location(), 'speech': transcribe.backends()}, 'disk': {'path': str(cfg.data_dir), 'free_gb': free, 'total_gb': total, 'used_pct': used_pct}, 'database': {'path': str(db_path), 'megabytes': round(db_bytes / 1000000.0, 1), 'projects': int(projects['n']) if projects else 0, 'clips': int(clips['n']) if clips else 0, 'renders': int(renders['n']) if renders else 0}, 'jobs': status_count, 'failed_jobs': [{'id': j.id, 'kind': j.kind, 'project_id': j.project_id, 'message': j.message, 'error': _short_error(j), 'finished_at': j.finished_at} for j in failed], 'errors': errors}
 
 def _ram_gb() -> float | None:
     '''Total physical memory, without adding a psutil dependency.'''
@@ -1380,6 +1379,16 @@ async def log_stream(request: Request) -> StreamingResponse:
             await asyncio.sleep(0.6)
 
     return StreamingResponse(stream(), media_type='text/event-stream', headers={'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', 'connection': 'keep-alive'})
+
+@router.get('/news')
+def news_view() -> dict[str, Any]:
+    '''Which version this is, and what is new since the person last closed the message.'''
+    return news.view()
+
+@router.post('/news/seen')
+def news_seen() -> dict[str, Any]:
+    news.mark_seen()
+    return news.view()
 
 @router.post('/logs/clear')
 def clear_logs() -> dict[str, Any]:

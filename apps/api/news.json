@@ -1,0 +1,57 @@
+[
+  {
+    "version": "1.4",
+    "date": "2026-12-26",
+    "title": "See when TwistClip was updated",
+    "points": [
+      "A message like this one after each update says what is new.",
+      "Settings has an Updates tab with your version, the day it was installed and everything that changed."
+    ]
+  },
+  {
+    "version": "1.3",
+    "date": "2026-12-26",
+    "title": "TwistClip for Mac, and updates that arrive by themselves",
+    "points": [
+      "TwistClip also works on a Mac.",
+      "New versions install by themselves when you open TwistClip, on Windows and on Mac.",
+      "On Windows, one setup file with everything inside, a TwistClip icon, and a small window instead of the black one.",
+      "Short videos without speech no longer give a clip that cannot be exported."
+    ]
+  },
+  {
+    "version": "1.2",
+    "date": "2026-12-23",
+    "title": "Comics that move, moving graphics and safer downloads",
+    "points": [
+      "Comic stickman: the same character in every scene, with 12 moves, comic panels, close-ups and speed lines.",
+      "Creepy comic: panels that slide in, flickering light and old-paper borders.",
+      "Motion tab in the editor: big titles, name tags, rolling numbers, quotes, follow buttons and lists.",
+      "Make clips from only a part of a link, and list the names you want spelled right.",
+      "Long numbers stay in one piece in the captions.",
+      "Stricter checks on links, downloads and video files."
+    ]
+  },
+  {
+    "version": "1.1",
+    "date": "2026-12-22",
+    "title": "A new look for every screen",
+    "points": [
+      "A new editor: cut by words, move captions, zoom, colour, sound, speed, and undo.",
+      "See how big the clip will be on a phone before you make it.",
+      "Your own logo or name, an intro, an outro, or no captions at all.",
+      "A one-minute tour, a setup guide, and an AI setup page that shows what each key does.",
+      "Error messages that say what went wrong and what to do."
+    ]
+  },
+  {
+    "version": "1.0",
+    "date": "2026-12-19",
+    "title": "Easier first start",
+    "points": [
+      "The start window shows what it is downloading and how far it has got.",
+      "Speech to text can be installed on your own computer from inside the app.",
+      "Works with AI agents such as Claude Code and Cursor."
+    ]
+  }
+]

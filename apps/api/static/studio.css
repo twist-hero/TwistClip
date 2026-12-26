@@ -31,6 +31,22 @@ body:has(.ved) #toasts{top:68px;bottom:auto;right:16px;width:min(320px,calc(100v
 .errcard-acts:empty{display:none}
 .errcard-acts .nt-act{margin:0}
 
+/* After an update. It hides while a clip is being edited. */
+.news{position:relative;background:#1B1C1F;border:1px solid var(--line2);border-radius:16px;padding:20px;font-size:14px;line-height:21px;color:var(--body);
+  box-shadow:0 18px 50px rgba(0,0,0,.55);animation:nt-in .22s cubic-bezier(.2,.8,.3,1)}
+.news h2{margin:0;padding-right:30px;font-size:17px;line-height:23px;color:var(--fg)}
+.news p{margin:4px 0 0}
+.news .nt-x{position:absolute;top:18px;right:14px}
+.news ul,.news-log ul{margin:12px 0 0;padding-left:18px;list-style:disc}
+.news li+li,.news-log li+li{margin-top:6px}
+.news-acts{display:flex;gap:10px;margin-top:18px}
+.news-acts .fv-make,.news-acts .fv-btn{min-height:40px;padding:6px 18px}
+.news button:focus-visible,.news a:focus-visible{outline:2px solid #fff;outline-offset:3px}
+body:has(.ved) .news{display:none}
+.news-log ul{max-width:44em;color:var(--body)}
+.news-log p,.news-build{margin:4px 0 0;color:var(--muted)}
+.news-build{font-size:14px}
+
 /* ---------- while TwistClip works ---------- */
 .work{max-width:1080px}
 .work-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin:42px 0 26px}

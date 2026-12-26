@@ -26,6 +26,7 @@ import { createPhone } from "/static/phone-view.js";
 import { sendVideo } from "/static/send-video.js";
 
 import { createGuide } from "/static/guide.js";
+import { createNews } from "/static/news.js";
 
 import { createBrand } from "/static/brand-view.js";
 
@@ -455,6 +456,8 @@ async function boot() {
   const keysModalShown = guide.askForKeys();
 
   if (!keysModalShown) guide.start();
+  // The tour and the key question come first. The message then waits for the next start.
+  if (!keysModalShown && !document.getElementById("tour")) news.tell();
 
 }
 
@@ -2553,7 +2556,8 @@ const setup = createSetup({
 
 
 const account = createAccount({ state, api, esc, ic, toast });
-const settings = createSettings({ view, api, API, esc, ic, mb, ago, toast, copyText, confirmAction, setup, account, quietImages: home.quietImages, loader: settingsLoader, nav: navTo });
+const news = createNews({ api, esc, ic });
+const settings = createSettings({ view, api, API, esc, ic, mb, ago, toast, copyText, confirmAction, setup, account, news, quietImages: home.quietImages, loader: settingsLoader, nav: navTo });
 
 const agents = createAgents({ state, view, api, API, esc, ic });
 const phone = createPhone({ state, view, api, esc, ic, ago, toast });
