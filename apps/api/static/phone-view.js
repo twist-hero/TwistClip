@@ -20,14 +20,14 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
 
   function offHtml() {
     if (!now.address) {
-      return `<div class="st-note">${ic("alert", 18)}<p><b>This PC is not on a home network.</b> Connect it to your Wi-Fi or router, then try again.</p>
+      return `<div class="st-note">${ic("alert", 18)}<p><b>This computer is not on a home network.</b> Connect it to your Wi-Fi or router, then try again.</p>
         <button type="button" class="fv-btn" data-ph="again">Try again</button></div>`;
     }
     return `<div class="ph-start"><button type="button" class="fv-make" data-ph="start" ${busy ? "disabled" : ""}>${ic("phone", 18)}${busy ? "Turning on" : "Turn on phone access"}</button>
         <p class="ag-small">Your computer may ask about your network the first time. Choose Allow. In Windows, tick the kind of network you use at home.</p></div>
       <section><h3>What you can do from your phone</h3>
         <ul class="ag-can">${["Send a video from your Photos", "Paste a link and make clips", "Change captions and cuts", "Watch and save finished videos"].map((t) => `<li>${ic("check", 15)}${t}</li>`).join("")}</ul>
-        <p class="ag-small">Keys, settings and posting stay on the PC.</p></section>`;
+        <p class="ag-small">Keys, settings and posting stay on the computer.</p></section>`;
   }
 
   function scanHtml() {
@@ -36,7 +36,7 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
       <div class="ph-qr">${qrSvg(link, "Code to scan with your phone")}</div>
       <div class="ph-how">
         <h3>Scan this with your iPhone</h3>
-        <ol><li>Connect your iPhone to the same Wi-Fi as this PC.</li><li>Open Camera and point it at the code.</li><li>Tap the link. TwistClip opens in Safari.</li></ol>
+        <ol><li>Connect your iPhone to the same Wi-Fi as this computer.</li><li>Open Camera and point it at the code.</li><li>Tap the link. TwistClip opens in Safari.</li></ol>
         <dl class="ph-type"><div><dt>Or type this in Safari</dt><dd>${esc(now.url.replace(/\/$/, ""))}</dd></div><div><dt>Then type this code</dt><dd>${esc(spaced(now.code))}</dd></div></dl>
         <p class="ag-small" id="ph-left"></p>
       </div></div>`;
@@ -44,7 +44,7 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
 
   function onHtml() {
     const many = now.addresses.length > 1;
-    return `${now.moved ? `<div class="st-note">${ic("alert", 18)}<p><b>Your PC has a new network address.</b> Turn phone access on again, then scan the new code.</p>
+    return `${now.moved ? `<div class="st-note">${ic("alert", 18)}<p><b>Your computer has a new network address.</b> Turn phone access on again, then scan the new code.</p>
         <button type="button" class="fv-btn" data-ph="start">Use the new address</button></div>` : now.code ? scanHtml() : `<div class="ph-card ph-ready"><div>
         <h3>Phone access is on</h3><p>${now.phones.length ? "Open TwistClip on a connected phone at this address, or connect another one." : "Make a code to connect your phone."}</p>
         <p class="ph-at">${esc(now.url.replace(/\/$/, ""))}</p>
@@ -53,7 +53,7 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
       <details class="fv-more"><summary>The page does not open on my phone</summary><ul class="ph-help">
         <li>Check that both are on the same Wi-Fi. A guest network does not work, and a VPN on the phone can block it.</li>
         <li>On a Mac, open System Settings, Network, Firewall, and allow Python. In Windows, search for “Allow an app through Windows Firewall”. Find Python and tick Private. If Windows calls your home network Public, tick Public too.</li>
-        ${many ? `<li>This PC has more than one address. Try another one:<span class="ph-other">${now.addresses.filter((a) => a !== now.address).map((a) => `<button type="button" class="fv-btn" data-ph="start" data-address="${esc(a)}">${esc(a)}</button>`).join("")}</span></li>` : ""}
+        ${many ? `<li>This computer has more than one address. Try another one:<span class="ph-other">${now.addresses.filter((a) => a !== now.address).map((a) => `<button type="button" class="fv-btn" data-ph="start" data-address="${esc(a)}">${esc(a)}</button>`).join("")}</span></li>` : ""}
       </ul></details>`;
   }
 
@@ -126,8 +126,8 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
     drawn = "";
     now = null;
     view().innerHTML = `<div class="pg stg" id="ph"><header><h1>Use TwistClip on your phone</h1>
-      <p class="pg-lead">Open it in Safari on your iPhone. Your PC does the work, so it has to be on with TwistClip open.</p></header>
-      <section class="ph-part"><h2>At home</h2><p class="pg-lead">On the same Wi-Fi as this PC. There is nothing to install.</p>
+      <p class="pg-lead">Open it in Safari on your iPhone. Your computer does the work, so it has to be on with TwistClip open.</p></header>
+      <section class="ph-part"><h2>At home</h2><p class="pg-lead">On the same Wi-Fi as this computer. There is nothing to install.</p>
         <div id="ph-box"><div class="ag-wait" role="status"><span class="sr">Reading phone access</span></div></div></section>
       <section class="ph-part"><h2>Away from home</h2><p class="pg-lead">From anywhere, also on mobile data.</p>
         <div id="aw-box"><div class="ag-wait" role="status"><span class="sr">Reading away access</span></div></div></section></div>`;
@@ -146,7 +146,7 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
   function settle() {
     if (!here()) return;
     document.documentElement.classList.add("on-phone");
-    document.querySelector("#pill-engine span").textContent = "On your PC";
+    document.querySelector("#pill-engine span").textContent = "On your computer";
     // Finished videos belong within reach of a thumb.
     document.querySelector(".rail-nav").append(document.querySelector(".quick [data-nav=library]"));
     document.addEventListener("click", (e) => {
@@ -154,10 +154,10 @@ export function createPhone({ state, view, api, esc, ic, ago, toast }) {
     });
   }
 
-  /** Draws a short note instead of a page that only works on the PC. */
+  /** Draws a short note instead of a page that only works on the computer. */
   function blocks(page) {
     if (!here() || !PC_PAGES.has(page)) return false;
-    view().innerHTML = `<div class="pg"><div class="pg-empty"><h2>This part is on your PC</h2>
+    view().innerHTML = `<div class="pg"><div class="pg-empty"><h2>This part is on your computer</h2>
       <p>Keys, settings, brand style and posting stay on the computer. Open TwistClip there to use them.</p><a class="fv-make" href="#/home">Back to Home</a></div></div>`;
     return true;
   }

@@ -34,7 +34,7 @@ const VOICES = { nova: [9, 5], alloy: [7, 4], echo: [9, 3], onyx: [13, 2], fable
 export const jobActive = (job) => Boolean(job && ["queued", "running"].includes(job.status || "queued"));
 
 export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
-  const pc = () => (state.me?.phone ? "your PC" : "this computer");
+  const pc = () => (state.me?.phone ? "your computer" : "this computer");
   const find = (list, id) => (list || []).find((item) => item.id === id) || {};
   let ticker = null;
 
@@ -183,7 +183,7 @@ export function createFacelessView({ state, esc, ic, mmss, mb, ago }) {
     return `${head("Name it and finish", "Leave the name empty and TwistClip will make one from the topic.")}
       <label class="fv-field" for="fl-name"><h3>Name</h3>
         <input id="fl-name" type="text" maxlength="80" value="${esc(spec.name || "")}" placeholder="${esc((spec.topic || "").slice(0, 60) || "Made from the topic")}"></label>
-      ${state.me?.phone ? `<p class="fv-note">The video is saved on your PC. You can watch it and save it from here.</p>` : `<h3>When the video is ready</h3>
+      ${state.me?.phone ? `<p class="fv-note">The video is saved on your computer. You can watch it and save it from here.</p>` : `<h3>When the video is ready</h3>
       <div class="fv-list">${modes.map(([id, name, says]) => set("schedule_mode", id, mode === id, `<b>${name}</b><span>${says}</span>`)).join("")}</div>
       ${mode === "schedule" ? `<label class="fv-field" for="fl-schedule-at"><h3>Date and time</h3><input id="fl-schedule-at" type="datetime-local" value="${esc(spec.schedule_at || "")}"></label>` : ""}
       ${mode === "draft" ? "" : accounts(st)}`}`;

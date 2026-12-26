@@ -176,5 +176,25 @@ packages = run(PYTHON, "-c", "from twistclip.pipeline.speech_install import PACK
 run(PYTHON, "-m", "pip", "install", "--dry-run", "--only-binary", ":all:", "--quiet", *filter(None, packages), env=env, cwd=code)
 print("ok   speech on this computer can be added")
 
+# ---- moving graphics, on a Mac without Chrome and without Node.js ------------------ #
+
+draw = """
+import time
+from twistclip.domain.models import MotionGraphic
+from twistclip.media import motion, motion_engine
+motion_engine.system_browser = lambda: None
+began = time.monotonic()
+motion_engine.install()
+print("ready after", round(time.monotonic() - began), "s with", motion_engine.find_node())
+for path, _ in motion.films([MotionGraphic(kind="title", text="Made on a Mac", start_ms=0, end_ms=2000)], 1080, 1920):
+    print(path)
+"""
+plain = {**env, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+drawn = run(PYTHON, "-X", "utf8", "-c", draw, env=plain, cwd=code)
+film = Path(drawn.strip().splitlines()[-1])
+assert str(data) in drawn.splitlines()[0] and film.stat().st_size > 10_000, drawn
+run(RES / "ffmpeg" / "ffmpeg", "-y", "-v", "error", "-ss", 1, "-i", film, "-frames:v", 1, SHOTS / "5-graphic.png")
+print("ok   it draws moving graphics:", drawn.splitlines()[0])
+
 run("codesign", "--verify", "--strict", APP)
 print("ok   the app itself was not changed by any of this")

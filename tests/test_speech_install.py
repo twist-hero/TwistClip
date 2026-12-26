@@ -59,8 +59,10 @@ def _wait_done(timeout: float = 3.0) -> dict:
 
 def test_installer_uses_fixed_command_without_a_shell(fresh_installer, monkeypatch):
     calls: list[dict] = []
+    looked = threading.Event()
 
     def fake_popen(cmd, **kwargs):
+        looked.wait(5)  # an install never ends before the page has seen it start
         calls.append({"cmd": cmd, "kwargs": kwargs})
         return FakeProc(["Collecting faster-whisper", "Successfully installed faster-whisper-1.1.0"], 0)
 
@@ -74,6 +76,7 @@ def test_installer_uses_fixed_command_without_a_shell(fresh_installer, monkeypat
     monkeypatch.setattr(speech_install, "_installed", fake_installed)
 
     started = fresh_installer.start()
+    looked.set()
     assert started["running"] is True
     snap = _wait_done()
 

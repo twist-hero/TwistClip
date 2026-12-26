@@ -491,7 +491,7 @@ class PhoneGate:
 
         # A page that points its own name at this computer sends its own name here.
         if _header(scope, "host").lower() != netloc:
-            return await _refuse(send, 421, "host_not_allowed", "Open TwistClip with the address shown on your PC.")
+            return await _refuse(send, 421, "host_not_allowed", "Open TwistClip with the address shown on your computer.")
         if ".." in path or "\\" in path or "//" in path or "\x00" in path:
             return await _refuse(send, 404, "not_found", "Page not found.")
         writes = method not in {"GET", "HEAD"}
@@ -551,7 +551,7 @@ class PhoneGate:
 
     @staticmethod
     async def _pc_only(send: Send) -> None:
-        await _refuse(send, 403, "pc_only", "This part works on your PC only. Open TwistClip there to use it.")
+        await _refuse(send, 403, "pc_only", "This part works on your computer only. Open TwistClip there to use it.")
 
     async def _pair(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
@@ -560,9 +560,9 @@ class PhoneGate:
             if not isinstance(code, str):
                 raise ValueError
         except (_TooBig, ValueError, KeyError, TypeError, RecursionError):
-            return await _refuse(send, 400, "invalid_request", "Type the code shown on your PC.")
+            return await _refuse(send, 400, "invalid_request", "Type the code shown on your computer.")
         if not self.door.use_code(code):
-            return await _refuse(send, 403, "wrong_code", "That code is wrong or too old. Check it, or get a new code on your PC.")
+            return await _refuse(send, 403, "wrong_code", "That code is wrong or too old. Check it, or get a new code on your computer.")
         name = device_name(_header(scope, "user-agent"))
         token = self.door.devices.add(name)
         logs.get_logger().info("A phone was connected: %s", name)
@@ -597,7 +597,7 @@ async function pair(code) {
       headers: { "content-type": "application/json", "x-twistclip": "1" } });
     if (res.ok) { location.replace("/"); return; }
     says.textContent = (await res.json()).message;
-  } catch { says.textContent = "TwistClip did not answer. Check that it is open on your PC and that you are on the same Wi-Fi."; }
+  } catch { says.textContent = "TwistClip did not answer. Check that it is open on your computer and that you are on the same Wi-Fi."; }
   go.disabled = false;
 }
 form.addEventListener("submit", (e) => { e.preventDefault(); if (box.value.trim()) pair(box.value); });
@@ -630,8 +630,8 @@ PAIR_PAGE = (
     "<meta name='viewport' content='width=device-width,initial-scale=1'><title>TwistClip</title>"
     f"<style>{_PAIR_STYLE}</style></head><body><main>"
     f"{LOGO}"
-    "<h1>Connect this phone</h1><p>On your PC, open TwistClip and choose Use on your phone. Type the code you see there.</p>"
-    "<form><label for='code'>Code from your PC</label>"
+    "<h1>Connect this phone</h1><p>On your computer, open TwistClip and choose Use on your phone. Type the code you see there.</p>"
+    "<form><label for='code'>Code from your computer</label>"
     "<input id='code' autocomplete='off' autocapitalize='characters' autocorrect='off' spellcheck='false' maxlength='9'>"
     "<button type='submit'>Connect</button></form><p id='says' role='status'></p></main>"
     f"<script>{_PAIR_SCRIPT}</script></body></html>"

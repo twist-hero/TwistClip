@@ -14,7 +14,7 @@ async function put(url, piece) {
   const said = await res.json().catch(() => ({}));
   // 5xx also comes from the service in between while the PC is out of reach.
   const again = res.status >= 500 || ["piece_busy", "piece_short"].includes(said.code);
-  return { again, code: said.code, message: said.message || "Your PC did not answer. Try again." };
+  return { again, code: said.code, message: said.message || "Your computer did not answer. Try again." };
 }
 
 /** Returns the same answer as POST /uploads. `onPart(done)` gets a number from 0 to 1. */

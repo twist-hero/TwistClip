@@ -4,7 +4,7 @@ import { TEMPLATE_LOOK, TEMPLATE_NAMES } from "/static/captions.js";
 
 const TABS = [
   ["overview", "Overview"], ["ai", "AI setup"], ["render", "Exports"], ["usage", "Storage"],
-  ["system", "Your PC"], ["projects", "Projects"], ["account", "Account"], ["logs", "Live log"],
+  ["system", "Your computer"], ["projects", "Projects"], ["account", "Account"], ["logs", "Live log"],
 ];
 const SHAPES = { "9:16": ["Tall", "TikTok, Reels, Shorts"], "4:5": ["Portrait", "Instagram feed"], "1:1": ["Square", "Feeds, WhatsApp"], "16:9": ["Wide", "YouTube, TV"] };
 const SIZES = { 360: "Smallest file", 480: "Small file", 540: "Small file", 720: "Fine on a phone", 1080: "Best for most posts", 1440: "Extra sharp", 2160: "4K, the biggest file" };

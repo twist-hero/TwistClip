@@ -10,6 +10,9 @@ import { explain, errorCard } from "/static/notices.js";
 import { EM, TEMPLATE_LOOK, TEMPLATE_NAMES, assColour, assHtml, placeLogo } from "/static/captions.js";
 
 const FPS = 30;
+// How the shortcuts are written on this computer. On a Mac, Cmd+Y belongs to the browser.
+const MAC = /^Mac/.test(navigator.platform);
+const UNDO = MAC ? "⌘Z" : "Ctrl+Z", REDO = MAC ? "⇧⌘Z" : "Ctrl+Y", SAVE = MAC ? "⌘S" : "Ctrl+S";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -352,8 +355,8 @@ export function createEditor(deps) {
         <input class="ved-title" data-path="@title" value="${esc(ed.doc.title)}" maxlength="120" aria-label="Clip title" spellcheck="false">
         <span class="ved-state" aria-live="polite"></span>
         <span class="ved-undo">
-          <button data-do="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5 4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-3"/></svg></button>
-          <button data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 5 4 4-4 4"/><path d="M20 9H10a5.5 5.5 0 0 0 0 11h3"/></svg></button>
+          <button data-do="undo" aria-label="Undo" title="Undo (${UNDO})"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5 4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-3"/></svg></button>
+          <button data-do="redo" aria-label="Redo" title="Redo (${REDO})"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 5 4 4-4 4"/><path d="M20 9H10a5.5 5.5 0 0 0 0 11h3"/></svg></button>
           <button data-do="keys" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
         </span>
         <button class="btn small" data-do="save">Save</button>
@@ -1166,7 +1169,7 @@ export function createEditor(deps) {
     reload: () => { const w = el(".ved-wait"); w.className = "ved-wait"; w.innerHTML = '<span class="spinner"></span>Getting the clip ready'; el("video").src = `${API}/clips/${ed.clip.id}/preview?again=${Date.now()}`; },
     keys: () => {
       if (el(".ved-ask")) return;
-      const rows = [["Space", "Play or pause"], ["Left, Right", "One frame. With Shift, one second"], ["I, O", "Start or end the clip here"], ["X", "Mark a part, press again to cut it"], ["Delete", "Remove the chosen text, graphic or zoom"], ["Ctrl+Z, Ctrl+Y", "Undo, redo"], ["Ctrl+S", "Save"]];
+      const rows = [["Space", "Play or pause"], ["Left, Right", "One frame. With Shift, one second"], ["I, O", "Start or end the clip here"], ["X", "Mark a part, press again to cut it"], ["Delete", "Remove the chosen text, graphic or zoom"], [`${UNDO}, ${REDO}`, "Undo, redo"], [SAVE, "Save"]];
       const box = document.createElement("div");
       box.className = "ved-ask";
       box.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><dl class="ved-keys">${rows.map(([k, v]) => `<dt>${k.split(", ").map((x) => `<kbd>${x}</kbd>`).join(" ")}</dt><dd>${v}</dd>`).join("")}</dl><div class="foot"><button class="btn primary" data-do="ask-stay">Close</button></div></div>`;

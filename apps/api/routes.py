@@ -1054,7 +1054,7 @@ def retry_job(request: Request, job_id: str) -> dict[str, Any]:
     if job.status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
         raise ValidationError('Only failed or cancelled jobs can be retried.', code='not_retryable')
     if job.kind == 'publish' and request.scope.get(phone.FLAG):
-        raise ValidationError('Posting works on your PC only. Open TwistClip there to try again.', code='pc_only')
+        raise ValidationError('Posting works on your computer only. Open TwistClip there to try again.', code='pc_only')
     payload = repo.job_payload(job.id)
     project = repo.get_project_any(job.project_id) if job.project_id else None
     if job.project_id and project is None:
@@ -1396,7 +1396,7 @@ def system_info(request: Request) -> dict[str, Any]:
         tier = 'strong'
     else:
         tier = 'medium'
-    return {'tier': tier, 'cores': cores, 'ram_gb': ram, 'hw': hardware, 'cpu': platform.processor() or platform.machine() or 'unknown', 'os': f'{platform.system()} {platform.release()}', 'uptime_seconds': round(time.time() - logs.STARTED), **_disk()}
+    return {'tier': tier, 'cores': cores, 'ram_gb': ram, 'hw': hardware, 'cpu': platform.processor() or platform.machine() or 'unknown', 'os': f'macOS {platform.mac_ver()[0]}' if sys.platform == 'darwin' else f'{platform.system()} {platform.release()}', 'uptime_seconds': round(time.time() - logs.STARTED), **_disk()}
 
 @router.get('/usage')
 def usage(request: Request) -> dict[str, Any]:

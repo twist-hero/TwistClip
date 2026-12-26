@@ -781,7 +781,7 @@ async function startAutoEditProject(body) {
 
 
 
-/** A phone sends a video in pieces, because its connection can drop. The PC itself sends it in one go. */
+/** A phone sends a video in pieces, because its connection can drop. The computer itself sends it in one go. */
 async function postVideo(file) {
   if (phone.here()) {
     let shown = 0;

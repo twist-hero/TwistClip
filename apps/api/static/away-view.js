@@ -19,13 +19,13 @@ export function createAway({ api, esc, ic, ago, toast }) {
   function offHtml() {
     const ready = now.tool === "ready";
     const tool = ready ? "" : now.tool === "missing"
-      ? `<p>A free app that connects your phone to this PC. Install it, then sign in.</p><div class="fv-acts"><a class="fv-btn" href="${GET_TAILSCALE}" target="_blank" rel="noopener">Get Tailscale</a></div>`
-      : `<p>Tailscale is on this PC but not connected. Open it next to the clock and sign in.</p>`;
+      ? `<p>A free app that connects your phone to this computer. Install it, then sign in.</p><div class="fv-acts"><a class="fv-btn" href="${GET_TAILSCALE}" target="_blank" rel="noopener">Get Tailscale</a></div>`
+      : `<p>Tailscale is on this computer but not connected. Open it next to the clock and sign in.</p>`;
     const pass = now.has_password && !changing
       ? `<button type="button" class="fv-btn" data-aw="change">Change password</button>`
       : `<p>You type it on your phone. Use one you have nowhere else.</p>${passwordForm("Save password")}`;
     return `<ol class="aw-steps">
-      ${step(ready, 1, ready ? "Tailscale is connected" : now.tool === "missing" ? "Install Tailscale on this PC" : "Sign in to Tailscale", tool)}
+      ${step(ready, 1, ready ? "Tailscale is connected" : now.tool === "missing" ? "Install Tailscale on this computer" : "Sign in to Tailscale", tool)}
       ${step(now.has_password, 2, now.has_password ? "Your password is set" : "Choose a password", pass)}
       ${step(false, 3, "Turn it on", `<button type="button" class="fv-make" data-aw="start" ${ready && now.has_password && !busy ? "" : "disabled"}>${busy === "start" ? "Turning on" : "Turn on away access"}</button>`)}
     </ol>`;
@@ -34,16 +34,16 @@ export function createAway({ api, esc, ic, ago, toast }) {
   function onHtml() {
     const wide = (inner) => `<div class="ph-card ph-ready"><div>${inner}</div></div>`;
     let main;
-    if (now.moved) main = wide(`<h3>Your PC has a new Tailscale name</h3><p>Turn away access on again, then add your phones once more.</p><button type="button" class="fv-make" data-aw="start">Use the new name</button>`);
+    if (now.moved) main = wide(`<h3>Your computer has a new Tailscale name</h3><p>Turn away access on again, then add your phones once more.</p><button type="button" class="fv-make" data-aw="start">Use the new name</button>`);
     else if (now.state === "allow") main = wide(`<h3>Allow it once in Tailscale</h3><p>Tailscale asks you to allow this the first time. Open its page and confirm. This page then goes on by itself.</p><a class="fv-make" href="${esc(now.allow_url)}" target="_blank" rel="noopener">Open Tailscale</a>`);
-    else if (now.state === "waiting") main = wide(`<h3>Not connected right now</h3><p>TwistClip keeps trying by itself. Check that this PC is online and Tailscale is signed in.</p>${now.message ? `<p class="ag-small">Tailscale says: ${esc(now.message)}</p>` : ""}`);
+    else if (now.state === "waiting") main = wide(`<h3>Not connected right now</h3><p>TwistClip keeps trying by itself. Check that this computer is online and Tailscale is signed in.</p>${now.message ? `<p class="ag-small">Tailscale says: ${esc(now.message)}</p>` : ""}`);
     else if (now.state !== "on") main = wide(`<h3>Connecting</h3><p>This can take a minute the first time.</p>`);
     else if (now.link) main = `<div class="ph-card"><div class="ph-qr">${qrSvg(now.link, "Code to scan with the phone you want to add")}</div>
         <div class="ph-how"><h3>Scan this with your iPhone</h3>
         <ol><li>Open Camera and point it at the code.</li><li>Tap the link. TwistClip opens in Safari.</li><li>Type your password.</li></ol>
         <p>Then tap Share and Add Bookmark, so you find it again.</p>
         <p class="ag-small" id="aw-left"></p></div></div>`;
-    else main = wide(`<h3>Away access is on</h3><p>${now.phones.length ? "Open this address on a phone you added, from anywhere." : "Add your phone while you are at this PC. After that it works from anywhere."}</p>
+    else main = wide(`<h3>Away access is on</h3><p>${now.phones.length ? "Open this address on a phone you added, from anywhere." : "Add your phone while you are at this computer. After that it works from anywhere."}</p>
         <p class="ph-at">${esc(now.url.replace(/\/$/, ""))}</p><button type="button" class="fv-make" data-aw="link">${now.phones.length ? "Add another phone" : "Add a phone"}</button>`);
     return `${main}<div class="fv-acts ph-off"><button type="button" class="fv-btn" data-aw="stop" ${busy ? "disabled" : ""}>Turn off away access</button>
       ${changing ? "" : '<button type="button" class="fv-btn" data-aw="change">Change password</button>'}</div>
@@ -66,7 +66,7 @@ export function createAway({ api, esc, ic, ago, toast }) {
       const focus = at.contains(document.activeElement) ? document.activeElement.id || document.activeElement.dataset.aw : "";
       drawn = key;
       at.innerHTML = `${now.state === "off" ? offHtml() : onHtml()}${phonesHtml()}
-        <div class="ph-safe"><h3>Is it safe?</h3><p>Only a phone you add here gets in, and it needs your password too. Everything is encrypted between the phone and this PC, so Tailscale cannot see your videos. Your keys, settings and accounts stay on the PC. It stays on until you turn it off, and works only while TwistClip is open.</p></div>`;
+        <div class="ph-safe"><h3>Is it safe?</h3><p>Only a phone you add here gets in, and it needs your password too. Everything is encrypted between the phone and this computer, so Tailscale cannot see your videos. Your keys, settings and accounts stay on the computer. It stays on until you turn it off, and works only while TwistClip is open.</p></div>`;
       const field = at.querySelector("#aw-pass");
       if (field) field.value = typed;
       if (focus) (focus === "aw-pass" ? field : at.querySelector(`[data-aw="${focus}"]`))?.focus();

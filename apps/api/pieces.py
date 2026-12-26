@@ -72,7 +72,7 @@ def begin(name: object, size: object) -> dict[str, object]:
             raise ValidationError("Too many videos are being sent at once. Wait for one to finish.", code="too_many_uploads")
         waiting = sum(up.size - up.done * PIECE for up in _open.values())
         if shutil.disk_usage(work).free < size + waiting + ROOM:
-            raise ValidationError("Your PC does not have enough free space for this video.", code="disk_full")
+            raise ValidationError("Your computer does not have enough free space for this video.", code="disk_full")
         key = os.urandom(12).hex()
         _open[key] = Upload(work / f"pieces-{key}{suffix}", size)
         _open[key].path.touch()

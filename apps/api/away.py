@@ -408,9 +408,9 @@ class AwayDoor:
                 raise ValidationError("Choose a password first.", code="no_password")
             tool, name = self._tailscale(fresh=True)
             if tool == "missing":
-                raise ValidationError("Install Tailscale on this PC first.", code="no_tailscale")
+                raise ValidationError("Install Tailscale on this computer first.", code="no_tailscale")
             if tool != "ready":
-                raise ValidationError("Open Tailscale on this PC and sign in first.", code="tailscale_signed_out")
+                raise ValidationError("Open Tailscale on this computer and sign in first.", code="tailscale_signed_out")
             self._close()
             sock = phone.bind("127.0.0.1", PORTS)
             port = sock.getsockname()[1]
@@ -509,11 +509,11 @@ class AwayGate(phone.PhoneGate):
             return await phone._refuse(send, 400, "invalid_request", "Type your password.")
         link, password = fields
         if not self.door.link_works(link):
-            return await phone._refuse(send, 403, "old_link", "This code is used or too old. Make a new one on your PC and scan it again.")
+            return await phone._refuse(send, 403, "old_link", "This code is used or too old. Make a new one on your computer and scan it again.")
         if not await run_in_threadpool(self.door.config.is_password, password):
-            return await phone._refuse(send, 403, "wrong_password", "That password is not right. It is the one you chose on your PC.")
+            return await phone._refuse(send, 403, "wrong_password", "That password is not right. It is the one you chose on your computer.")
         if not self.door.use_link(link):
-            return await phone._refuse(send, 403, "old_link", "This code is used or too old. Make a new one on your PC and scan it again.")
+            return await phone._refuse(send, 403, "old_link", "This code is used or too old. Make a new one on your computer and scan it again.")
         name = phone.device_name(phone._header(scope, "user-agent"))
         token = self.door.devices.add(name)
         self.door.devices.sign_in(token)
@@ -528,7 +528,7 @@ class AwayGate(phone.PhoneGate):
         if not self.door.devices.may_try(token):
             return await phone._refuse(send, 429, "wait", "Too many wrong passwords. Wait 15 minutes, then try again.")
         if not await run_in_threadpool(self.door.config.is_password, fields[0]):
-            return await phone._refuse(send, 403, "wrong_password", "That password is not right. It is the one you chose on your PC.")
+            return await phone._refuse(send, 403, "wrong_password", "That password is not right. It is the one you chose on your computer.")
         self.door.devices.sign_in(token)
         await phone._answer(send, 200, b'{"ok": true}', "application/json")
 
@@ -553,7 +553,7 @@ form.addEventListener("submit", async (e) => {
       headers: { "content-type": "application/json", "x-twistclip": "1" } });
     if (res.ok) { location.replace("/"); return; }
     says.textContent = (await res.json()).message;
-  } catch { says.textContent = "Your PC did not answer. Check that it is on, online and has TwistClip open."; }
+  } catch { says.textContent = "Your computer did not answer. Check that it is on, online and has TwistClip open."; }
   go.disabled = false;
 });
 """
@@ -567,7 +567,7 @@ def _page(mode: str, title: str, lead: str) -> bytes:
         "<meta name='viewport' content='width=device-width,initial-scale=1'><meta name='robots' content='noindex'><title>TwistClip</title>"
         f"<style>{_STYLE}</style></head><body data-mode='{mode}'><main>{phone.LOGO}"
         f"<h1>{title}</h1><p id='lead'>{lead}</p>"
-        "<p id='none' hidden>This phone is not added yet. On your PC, open TwistClip, choose Use on your phone, then Add a phone, and scan the code you see.</p>"
+        "<p id='none' hidden>This phone is not added yet. On your computer, open TwistClip, choose Use on your phone, then Add a phone, and scan the code you see.</p>"
         "<form><label for='password'>Password</label>"
         "<input id='password' type='password' autocomplete='current-password' maxlength='200'>"
         "<button type='submit'>Sign in</button></form><p id='says' role='status'></p></main>"
@@ -575,7 +575,7 @@ def _page(mode: str, title: str, lead: str) -> bytes:
     ).encode()
 
 
-ADD_PAGE = _page("add", "Add this phone", "Type the password you chose for TwistClip on your PC.")
+ADD_PAGE = _page("add", "Add this phone", "Type the password you chose for TwistClip on your computer.")
 LOGIN_PAGE = _page("login", "Welcome back", "Type your TwistClip password to sign in.")
 PAGE_CSP = (
     f"default-src 'none'; script-src {phone._csp_hash(_SCRIPT)}; style-src {phone._csp_hash(_STYLE)}; "
